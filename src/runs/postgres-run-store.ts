@@ -10,7 +10,7 @@ import { createRunWatch, NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
 import { createRunReturns } from "./run-returns.ts";
 import { createRunReads } from "./run-reads.ts";
 import { rowToRun } from "./run-rows.ts";
-import { claimRows, claimThenBind, claimThenLoad, type ClaimedRow } from "../tenants/claim.ts";
+import { claimRows, claimThenBind, claimThenLoad, inTenant, type ClaimedRow } from "../tenants/claim.ts";
 
 export interface PostgresRuntime {
   runs: RunStore;
@@ -357,11 +357,14 @@ export function createPostgresRunStore(
       };
       await claimThenBind(() => claimRows(pg, "claim_expired_runs", [now]), reap);
       if (opts?.maxAgeMs !== undefined) {
-        const expired = await claimRows(pg, "expire_unclaimed_claude_code_runs", [now - opts.maxAgeMs, now]);
-        await claimThenBind(
-          async () => expired,
-          async (id) => settle(await getRun(id)),
+        const expired = await loaded(() =>
+          claimRows(pg, "expire_unclaimed_claude_code_runs", [now - opts.maxAgeMs!, now]),
         );
+        const byTenant = Map.groupBy(expired, (run) => run.tenantId);
+        for (const [tenantId, runs] of byTenant)
+          await inTenant(tenantId, async () => {
+            for (const run of runs) settle(run);
+          });
       }
       return { requeued, parked };
     },

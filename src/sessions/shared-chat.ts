@@ -1,4 +1,3 @@
-import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { isSharedChatScope } from "../../plugins/chassis/src/shared-chat-scope.ts";
 import type { AclStore } from "../acl/acl-store.ts";
 import type { FileArtifactStore } from "../files/file-artifact-store.ts";
@@ -116,7 +115,7 @@ export interface SharedChatDeps {
   files: Pick<FileArtifactStore, "resolveByIds">;
   acl: Pick<AclStore, "grant">;
   runs: Pick<RunStore, "rehomeInFlight">;
-  approvals: Pick<DurableMap<PendingApprovalRecord>, "selectEntries" | "mutateMany" | "deleteManyIf">;
+  approvals: Pick<DurableMap<PendingApprovalRecord>, "selectEntries" | "mutateMany">;
   advisoryLock: AdvisoryLock;
   member(principalId: string): Principal | null;
 }
@@ -203,16 +202,6 @@ export function createSharedChats(deps: SharedChatDeps) {
           sharedChatScope(ref),
           metas,
         );
-        const sessionIds = new Set(tree.map((session) => session.id));
-        const pending = await deps.approvals.selectEntries({
-          where: { field: "sessionId", anyOfFold: [...sessionIds] },
-        });
-        const isPrivateClaudeCodeInput = (record: PendingApprovalRecord) =>
-          sessionIds.has(record.sessionId) && record.kind === "input" && isClaudeCodeModel(record.request?.model);
-        await deps.approvals.deleteManyIf(
-          pending.filter(([, record]) => isPrivateClaudeCodeInput(record)).map(([id]) => id),
-          isPrivateClaudeCodeInput,
-        );
         if (!moving) return;
         await deps.runs.rehomeInFlight(
           tenant,
@@ -230,12 +219,14 @@ export function createSharedChats(deps: SharedChatDeps) {
           ),
         );
         const members = next.members.map((externalId) => ({ externalId }));
+        const pending = await deps.approvals.selectEntries({
+          where: { field: "sessionId", anyOfFold: tree.map((session) => session.id) },
+        });
         await deps.approvals.mutateMany(
           pending.map(([id]) => ({
             id,
             apply: (record) => {
               if (!record?.request) return record;
-              if (isPrivateClaudeCodeInput(record)) return null;
               const conversation = sharedConversation(record.request.conversation, ref, members);
               return { ...record, request: { ...record.request, conversation, scopeVersion: next.version } };
             },

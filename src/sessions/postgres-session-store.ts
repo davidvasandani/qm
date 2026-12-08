@@ -1,3 +1,5 @@
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import { sessionPrivacyLockKey } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
@@ -355,6 +357,14 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             [...memberIds],
           ],
         );
+        if (rosterFrom) {
+          await bumpDurableMapVersion(client, "approvals");
+          await client.query(
+            `DELETE FROM approvals WHERE tenant_id = $1 AND json->>'sessionId' = ANY($2::text[])
+               AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`,
+            [tenant.id, [...sessionIds], [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL]],
+          );
+        }
       });
     },
 

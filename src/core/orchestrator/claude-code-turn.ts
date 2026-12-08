@@ -1,6 +1,6 @@
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
-import type { claudeCodeForTenant } from "../../config.ts";
+import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
 import {
   CLAUDE_CODE_MODEL,
@@ -52,7 +52,11 @@ interface ClaudeCodeTurn {
   guidance: ReturnType<typeof turnGuidance>;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (session: Session, writer: SessionWriter) => Promise<TurnResult | undefined>;
-  classifyHistory: (payload: string, sessionId: string) => Promise<SecurityScreenVerdict | undefined>;
+  classifyHistory: (
+    payload: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
 }
@@ -138,12 +142,23 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             const current = JSON.stringify({ role: "user", text: input.text });
             const window = enforceScreen ? messages : claudeCodeHistoryWindow(messages, current, screenChars);
             if (!window.length) return messages;
+            const screeningDeadline = AbortSignal.timeout(
+              deps.securityScreener?.timeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs,
+            );
+            const screeningSignal = AbortSignal.any([signal, screeningDeadline]);
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 window,
                 async (batch) => {
+                  if (screeningDeadline.aborted) return "unavailable";
                   signal.throwIfAborted();
-                  const verdict = await classifyHistory(claudeCodeHistoryPayload(batch, current), session.id);
+                  const verdict = await withAbort(
+                    () => classifyHistory(claudeCodeHistoryPayload(batch, current), session.id, screeningSignal),
+                    screeningSignal,
+                  ).catch((error: unknown) => {
+                    if (screeningDeadline.aborted && !signal.aborted) return undefined;
+                    throw error;
+                  });
                   if (!verdict || verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },

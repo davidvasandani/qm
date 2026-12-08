@@ -68,12 +68,6 @@ export function tenantMap<T>(): DurableMap<T> & { reads: string[] } {
       own().delete(id);
       return true;
     },
-    async deleteManyIf(ids, predicate) {
-      for (const id of ids) {
-        const value = own().get(id);
-        if (value !== undefined && predicate(value)) own().delete(id);
-      }
-    },
     async delete(id) {
       own().delete(id);
     },

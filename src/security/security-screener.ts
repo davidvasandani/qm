@@ -17,6 +17,7 @@ export interface SecurityScreenClassification {
 export interface SecurityScreener {
   readonly provider: string;
   readonly singlePayloadChars?: number;
+  readonly timeoutMs?: number;
   classify(input: {
     payload: string;
     hook: SecurityScreenHook;
@@ -142,6 +143,7 @@ export function createSecurityScreenProxy(opts: {
   const request = opts.fetch ?? fetch;
   return {
     provider: opts.provider,
+    timeoutMs: opts.timeoutMs,
     singlePayloadChars: SECURITY_SCREEN_CHUNK_CHARS,
     async classify(input) {
       if (input.payload.length > MAX_SECURITY_SCREEN_CHARS) {
