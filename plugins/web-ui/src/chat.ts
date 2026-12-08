@@ -820,7 +820,7 @@ export function createChatSurface(
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
     const promise = api<{ model: "claude-code" | null; available?: false }>(`/api/turn?${query}`)
       .then(({ model, available }) => {
-        if (agent !== chatState.agent) return;
+        if (agent !== chatState.agent || claudeCodeLookup?.promise !== promise) return;
         chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
         if (model === "claude-code" && available === false) chatState.claudeCodeRoute = "unavailable";
         const selected = ctx.composer.currentModelOption();
@@ -828,7 +828,12 @@ export function createChatSurface(
         drawActiveChat(agent);
       })
       .catch((error: unknown) => {
-        if (agent !== chatState.agent || chatState.claudeCodeRoute !== "checking") return;
+        if (
+          agent !== chatState.agent ||
+          claudeCodeLookup?.promise !== promise ||
+          chatState.claudeCodeRoute !== "checking"
+        )
+          return;
         ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
         drawActiveChat(agent);
       })
@@ -1123,6 +1128,15 @@ export function createChatSurface(
 
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
+    if (page.session && page.session.id === chatState.sessionId) {
+      const route = page.session.claudeCodeRoute ?? "standard";
+      if (route !== chatState.claudeCodeRoute) {
+        claudeCodeLookup = undefined;
+        chatState.claudeCodeRoute = route;
+        const selected = ctx.composer.currentModelOption();
+        if (selected) agent.state.model = selected.model;
+      }
+    }
     chatState.pins = page.pins ?? [];
     chatState.goal = page.goal ?? null;
     if (page.runtime) chatState.turnRuntime = page.runtime;

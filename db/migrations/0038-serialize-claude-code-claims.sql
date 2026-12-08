@@ -46,16 +46,25 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
 CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH serving AS MATERIALIZED (
+    AS $_$ WITH RECURSIVE serving AS MATERIALIZED (
          SELECT id FROM qm_serving_tenants() AS tenants(id)
-       ), queued_claude_tenants AS MATERIALIZED (
-         SELECT tenant.id AS tenant_id FROM serving tenant
+       ), queue_probes(tenant_id) AS (
+         (SELECT pending.tenant_id FROM runs pending
+          WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          ORDER BY pending.tenant_id LIMIT 1)
+         UNION ALL
+         SELECT pending.tenant_id FROM queue_probes probe
          CROSS JOIN LATERAL (
-           SELECT 1 FROM runs pending WHERE pending.tenant_id=tenant.id
-            AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
-           LIMIT 1
+           SELECT tenant.id FROM serving tenant WHERE tenant.id > probe.tenant_id ORDER BY tenant.id LIMIT 1
+         ) next_serving
+         CROSS JOIN LATERAL (
+           SELECT queued.tenant_id FROM runs queued
+           WHERE queued.status='pending' AND qm_run_uses_claude_code(queued.request)
+             AND queued.tenant_id >= next_serving.id
+           ORDER BY queued.tenant_id LIMIT 1
          ) pending
-         WHERE EXISTS (SELECT 1 FROM runs WHERE status='pending' AND qm_run_uses_claude_code(request))
+       ), queued_claude_tenants AS MATERIALIZED (
+         SELECT tenant_id FROM queue_probes WHERE tenant_id IN (SELECT id FROM serving)
        ), eligible AS NOT MATERIALIZED (
          SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
            AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))

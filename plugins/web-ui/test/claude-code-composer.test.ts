@@ -167,6 +167,29 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
   }
 });
 
+test("a refreshed transcript switches the open composer to the regular route after sharing", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "claude-code" as const };
+  const h = await harness({ path: "/", listSessions: [session], session });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.openSession(session);
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    const { claudeCodeRoute: _route, ...shared } = session;
+    await conversation.applyTranscript(
+      session,
+      { session: { ...shared, type: "group", scopeId: `group:${session.threadRef}` }, items: [] },
+      null,
+      conversation.transcriptAnchor(),
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.notEqual(conversation.composer.currentModelOption()?.model.id, "claude-code");
+  } finally {
+    await h.close();
+  }
+});
+
 test("Fire and Forget shows and sends the regular model in an owner chat", async () => {
   let stallRegular = false;
   const waiting = Promise.withResolvers<Response>();
