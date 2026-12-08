@@ -1,3 +1,4 @@
+import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import { rosterIds } from "../directory/person.ts";
 import { type PgPool, type PoolClient, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
@@ -98,6 +99,7 @@ export function createSessionItems(deps: {
   | "appendMany"
   | "appendEdit"
   | "appendCopies"
+  | "consumeApprovalAndAppend"
   | "countItemsBefore"
   | "latestToolSteps"
   | "latestItemSeq"
@@ -253,6 +255,18 @@ export function createSessionItems(deps: {
       );
     },
 
+    async consumeApprovalAndAppend(writer, item) {
+      return withSessionLock(writer, async (client) => {
+        await bumpDurableMapVersion(client, "approvals");
+        const consumed = await client.query(
+          "DELETE FROM approvals WHERE id = $1 AND json->>'sessionId' = $2 RETURNING id",
+          [item.elicitId, writer.sessionId],
+        );
+        if (!consumed.rowCount) return null;
+        return (await insertItems(client, writer.sessionId, [item], writer.turnId))[0]!;
+      });
+    },
+
     async appendCopies(writer, items) {
       return withSessionLock(writer, async (client) => {
         const sources = new Set(items.map((item) => item.seq));
@@ -263,7 +277,7 @@ export function createSessionItems(deps: {
           ...item,
           targetSeq: item.targetSeq === null ? null : seqs.get(item.targetSeq)!,
         }));
-        return insertItems(client, writer.sessionId, copies, writer.turnId);
+        return insertItems(client, writer.sessionId, copies, writer.turnId, writer.claudeCodeChat);
       });
     },
 

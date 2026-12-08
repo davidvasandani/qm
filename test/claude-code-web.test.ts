@@ -63,9 +63,13 @@ assert.ok(args.includes("--no-session-persistence"));
 let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
+const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
+if (existsSync(process.env.HOME + "/expect-guidance")) {
+  assert.ok(messages.some(message => message.role === "system" && message.text.includes("Answer precisely.")));
+}
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
-assert.ok(["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
+assert.ok(revising || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
@@ -80,7 +84,7 @@ mkdirSync(lock);
 try {
   while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
-  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply from CLI"}));
+  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : "reply from CLI"}));
 } finally {
   rmdirSync(lock);
 }
@@ -104,6 +108,7 @@ try {
     });
   }
   let claimRuns = true;
+  let checks = 0;
   const built = buildApp(
     testConfig({
       anthropicApiKey: undefined,
@@ -114,7 +119,8 @@ try {
       canClaimRuns: () => claimRuns,
       decisionBackend: {
         async choose() {
-          return { "cli-reply-check": { revise: 1, keep: 0 } };
+          const retry = checks++ === 0;
+          return { "cli-reply-check": { revise: retry ? 1 : 0, keep: retry ? 0 : 1 } };
         },
       },
     },
@@ -196,10 +202,27 @@ try {
   assert.ok(finished.result?.sessionId);
   assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
   await built.config.setIndividualModelAuth(false);
+  const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
+  assert.ok(privateFork);
+  assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");
   const held = await send("!security-risk");
   assert.equal(held.result?.status, "pending_approval");
   const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalId);
+  await assert.rejects(
+    built.sessions.consumeApprovalAndAppend(
+      { sessionId: held.result.sessionId! },
+      {
+        kind: "ElicitationResponse",
+        elicitId: approvalId,
+        approved: true,
+        author: "alice",
+        step: 2 ** 31,
+      },
+    ),
+    /out of range/,
+  );
+  assert.ok(await built.app.getApproval(approvalId, "alice"));
   assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
   const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
   assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
@@ -668,9 +691,15 @@ try {
       },
       by,
     );
-    const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
-    assert.equal(checked.result?.status, "refused");
-    assert.match(checked.result.reason ?? "", /reply check requires a revision/);
+    await built.config.setSoul(personalScope("alice"), "Answer precisely.");
+    await writeFile(join(home, "expect-guidance"), "");
+    try {
+      const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
+      assert.equal(checked.result?.status, "ok");
+      assert.equal(checked.result.reply, "revised reply from CLI");
+    } finally {
+      await unlink(join(home, "expect-guidance"));
+    }
   }
 });
 

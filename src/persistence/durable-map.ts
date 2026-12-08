@@ -48,6 +48,15 @@ function assertTableName(table: string): void {
   if (!/^[a-z_][a-z0-9_]*$/i.test(table)) throw new Error(`invalid table name: ${table}`);
 }
 
+export async function bumpDurableMapVersion(client: PoolClient, table: string): Promise<void> {
+  assertTableName(table);
+  await client.query(
+    `INSERT INTO ${VERSIONS_TABLE} (tbl, v) VALUES ($1, 1)
+     ON CONFLICT (tenant_id, tbl) DO UPDATE SET v = ${VERSIONS_TABLE}.v + 1`,
+    [table],
+  );
+}
+
 export function createPostgresMap<T>(
   pg: PgPool,
   table: string,
@@ -57,11 +66,9 @@ export function createPostgresMap<T>(
   assertTableName(table);
   const key = tenanted ? "tenant_id, id" : "id";
   const trackVersion = tenanted && versioned;
-  const bumpSql = `INSERT INTO ${VERSIONS_TABLE} (tbl, v) VALUES ('${table}', 1)
-     ON CONFLICT (tenant_id, tbl) DO UPDATE SET v = ${VERSIONS_TABLE}.v + 1`;
   async function withBump<R>(fn: (client: PoolClient) => Promise<R>): Promise<R> {
     return withPgTransaction(await pg.pool(), async (client) => {
-      if (trackVersion) await client.query(bumpSql);
+      if (trackVersion) await bumpDurableMapVersion(client, table);
       return fn(client);
     });
   }

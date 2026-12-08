@@ -1,3 +1,4 @@
+import { isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { isSideChatAnchor } from "../sessions/side-chat.ts";
 import { composeSoul } from "../resolution/resolution-service.ts";
 import type { CapabilityClaims } from "../auth/capability-token.ts";
@@ -1528,7 +1529,12 @@ export function createSessionMethods(
           source.channelName,
           "web",
         );
-        const copiedItems = await deps.sessions.appendCopies({ sessionId: forked.id }, copied);
+        const keepClaudeCode =
+          source.claudeCodeChat && !opts?.sideChat && isPersonalClaudeCodeSession(source, personalScope(principalId));
+        const copiedItems = await deps.sessions.appendCopies(
+          { sessionId: forked.id, ...(keepClaudeCode ? { claudeCodeChat: true } : {}) },
+          copied,
+        );
         const forkBoundarySeq = copiedItems.at(-1)?.seq ?? null;
         if (forkBoundarySeq !== null) {
           await deps.sessions.updateForkProvenance(forked.id, {

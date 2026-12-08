@@ -1,8 +1,15 @@
+import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { LRUCache } from "lru-cache";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import type { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
-import { CLAUDE_CODE_MODEL, ClaudeCodeError, claudeCodePrompt, runClaudeCode } from "../../model/claude-code-cli.ts";
+import {
+  CLAUDE_CODE_MODEL,
+  ClaudeCodeError,
+  claudeCodePrompt,
+  claudeCodeRevisionPrompt,
+  runClaudeCode,
+} from "../../model/claude-code-cli.ts";
 import {
   claudeCodeHistory,
   claudeCodeHistoryPayload,
@@ -129,6 +136,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       ],
       64,
     );
+    const standingGuidance = await guidance();
     let historyUnavailable = false;
     let historyCannotFit = false;
     const prepared = await withAbort(
@@ -168,6 +176,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             historyUnavailable = screened.unavailable;
             return screened.allowed;
           },
+          standingGuidance,
         ),
       signal,
     );
@@ -217,26 +226,27 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       };
     if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
     if (!session.title && !session.ephemeral) await titleSession(session);
-    const text = await deps.advisoryLock.withLock(
-      `model:claude-code:${tenant.id}`,
-      () =>
-        runClaudeCode(claudeCode, prepared, {
-          signal,
-          idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
-          dispatch: async (spawn) => {
-            const dispatched = await whilePrivate(async () => {
-              spawn();
-              return true;
-            });
-            if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
-          },
-        }),
-      signal,
-    );
-    const reply = pgTextSafe(text);
+    const ask = (prompt: string) =>
+      deps.advisoryLock.withLock(
+        `model:claude-code:${tenant.id}`,
+        () =>
+          runClaudeCode(claudeCode, prompt, {
+            signal,
+            idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
+            dispatch: async (spawn) => {
+              const dispatched = await whilePrivate(async () => {
+                spawn();
+                return true;
+              });
+              if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
+            },
+          }),
+        signal,
+      );
+    let reply = pgTextSafe(await ask(prepared));
     const replyCheck = await deps.replyCheck?.({
       surfaceName: "web",
-      guidance: guidance,
+      guidance: async () => standingGuidance,
       input: input.text,
       turn: {
         tenant,
@@ -247,12 +257,23 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         cancel: signal,
       },
     });
-    if (replyCheck?.enforce && (await replyCheck.check(reply)))
-      return {
-        status: "refused",
-        sessionId: session.id,
-        reason: "QM's reply check requires a revision. Try rephrasing your request.",
-      };
+    if (replyCheck?.enforce) {
+      for (let revision = 0; ; revision++) {
+        const verdict = await withAbort(() => replyCheck.check(reply), signal);
+        if (verdict?.action !== "retry") break;
+        const prompt =
+          revision < REPLY_CHECK_LIMITS.retry
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict.message, MAX_CONTEXT_TOKENS)
+            : null;
+        if (!prompt)
+          return {
+            status: "refused",
+            sessionId: session.id,
+            reason: "QM's reply check could not get a passing revision. Try rephrasing your request.",
+          };
+        reply = pgTextSafe(await ask(prompt));
+      }
+    }
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
     signal.throwIfAborted();

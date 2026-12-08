@@ -198,10 +198,14 @@ export async function claudeCodePrompt(
   text: string,
   maxTokens: number,
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
+  guidance?: string,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
-  let bytes = Buffer.byteLength(current) + 2;
-  let tokens = countTokens(`[${current}]`);
+  const instructions = guidance?.trim() ? [JSON.stringify({ role: "system", text: guidance })] : [];
+  const envelope = (prior: readonly string[]) => `[${[...instructions, ...prior, current].join(",")}]`;
+  const required = envelope([]);
+  let bytes = Buffer.byteLength(required);
+  let tokens = countTokens(required);
   if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
   const candidates: string[] = [];
   for await (const item of history) {
@@ -213,10 +217,19 @@ export async function claudeCodePrompt(
   }
   const chronological = candidates.reverse();
   let start = 0;
-  const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   while (start < chronological.length && countTokens(envelope(chronological.slice(start))) > maxTokens) start++;
   const prior = chronological.slice(start);
   return envelope(prior.length ? await admitHistory(prior) : prior);
+}
+
+export function claudeCodeRevisionPrompt(prepared: string, draft: string, feedback: string, maxTokens: number) {
+  const revision = JSON.stringify({
+    role: "user",
+    text: `QM's reply check requested a revision. ${feedback} Write the full reply again.`,
+  });
+  const earlierDraft = JSON.stringify({ role: "assistant", text: draft });
+  const prompt = `${prepared.slice(0, -1)},${earlierDraft},${revision}]`;
+  return Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countTokens(prompt) <= maxTokens ? prompt : null;
 }
 
 export async function runClaudeCode(
