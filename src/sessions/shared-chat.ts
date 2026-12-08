@@ -233,7 +233,8 @@ export function createSharedChats(deps: SharedChatDeps) {
           pending.map(([id]) => ({
             id,
             apply: (record) => {
-              if (!record?.request || isPrivateClaudeCodeInput(record)) return null;
+              if (!record?.request) return record;
+              if (isPrivateClaudeCodeInput(record)) return null;
               const conversation = sharedConversation(record.request.conversation, ref, members);
               return { ...record, request: { ...record.request, conversation, scopeVersion: next.version } };
             },

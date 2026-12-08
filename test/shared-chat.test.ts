@@ -209,6 +209,8 @@ test("a subagent's pending approval moves with the chat, and sessions started fr
   await built.sessions.addParticipant(child.id, "owner");
   const request = { surface: "web", actor: { externalId: "owner" }, conversation: solo, text: "run it" };
   await built.approvals.put("HELD", { sessionId: child.id, command: "echo hi", createdAt: Date.now(), request });
+  const requestlessApproval = { sessionId: session.id, command: "saved sign-off", createdAt: Date.now() };
+  await built.approvals.put("REQUESTLESS", requestlessApproval);
   for (const model of ["claude-code", "claude-code:auto"]) {
     await built.approvals.put(model, {
       sessionId: session.id,
@@ -236,6 +238,7 @@ test("a subagent's pending approval moves with the chat, and sessions started fr
   );
   assert.equal(await built.approvals.get("claude-code"), null);
   assert.equal(await built.approvals.get("claude-code:auto"), null);
+  assert.deepEqual(await built.approvals.get("REQUESTLESS"), requestlessApproval);
   assert.equal((await say("member", shared, "hello?")).status, "ok");
   const fork = await built.app.forkSession(child.id, "owner");
   const spawned = await built.app.spawnSession("member", { scopeId: sharedChatScope(threadRef) });
