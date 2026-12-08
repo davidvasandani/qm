@@ -38,6 +38,7 @@ export interface SessionWriter {
   turnId?: string;
   runLeaseToken?: string;
   claudeCodeChat?: true;
+  claudeCodeReplySaved?: true;
 }
 
 export interface StoreOptions {

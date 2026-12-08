@@ -38,7 +38,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
 
   before(async () => {
     [A, B] = db.tenants;
-    store = createPostgresRunStore(db.appDatabaseUrl);
+    store = createPostgresRunStore(db.appDatabaseUrl, { claudeCodeTenant: A });
     signals = createPostgresRunSignalStore(db.appDatabaseUrl);
   });
 
@@ -94,16 +94,16 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     const [first, second] = await withTenant(A, (tenant) =>
       db.owner.forTenant(tenant).transaction(async (client) => {
         const now = Date.now();
-        const { rows } = await client.query<{ tenant_id: string; id: string }>("SELECT * FROM claim_runs($1,$2,$3,1)", [
-          now + 60_000,
-          "cli-first-worker",
-          now,
-        ]);
+        const { rows } = await client.query<{ tenant_id: string; id: string }>(
+          "SELECT * FROM claim_runs($1,$2,$3,1,$4)",
+          [now + 60_000, "cli-first-worker", now, A],
+        );
         assert.equal(rows.length, 1);
-        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [
+        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
           now + 60_000,
           "cli-second-worker",
           now,
+          B,
         ]);
         assert.ok(other);
         assert.notEqual(other.tenant_id, rows[0]!.tenant_id);
@@ -131,10 +131,31 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       });
     }
 
-    const remaining = await store.runs.claim("cli-slots", 60_000, 4);
-    assert.deepEqual(remaining.map((run) => run.tenantId).sort(), [A, B].sort());
-    for (const run of remaining)
-      await withTenant(run.tenantId!, () => store.runs.complete(run.id, run.leaseToken!, { status: "silent" }));
+    const withoutProfile = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [
+      Date.now() + 60_000,
+      "regular-only-worker",
+      Date.now(),
+    ]);
+    assert.deepEqual(withoutProfile, []);
+    const [remaining] = await store.runs.claim("cli-slots", 60_000, 4);
+    assert.equal(remaining?.tenantId, A);
+    const [remainingB] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
+      Date.now() + 60_000,
+      "cli-b",
+      Date.now(),
+      B,
+    ]);
+    assert.equal(remainingB?.tenant_id, B);
+    for (const [tenantId, id] of [
+      [A, remaining!.id],
+      [B, String(remainingB!.id)],
+    ] as const) {
+      await withTenant(tenantId, async () => {
+        const run = await store.runs.get(id);
+        assert.ok(run?.leaseToken);
+        await store.runs.complete(id, run.leaseToken, { status: "silent" });
+      });
+    }
   });
 
   it("does not lock a regular run outside the selected Claude Code claim batch", async () => {
@@ -145,7 +166,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     await withTenant(A, (tenant) =>
       db.owner.forTenant(tenant).transaction(async (client) => {
         const now = Date.now();
-        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "one-slot", now]);
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [now + 60_000, "one-slot", now, A]);
         assert.equal(first.rows[0]?.id, cli.id);
         const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second-slot", now]);
         assert.equal(second[0]?.id, regular.id);

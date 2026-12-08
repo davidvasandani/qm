@@ -586,7 +586,10 @@ try {
     { ...replayWriter, claudeCodeChat: true },
     { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
   );
-  await built.sessions.append(replayWriter, { kind: "AgentMessage", text: "already saved" });
+  await built.sessions.append(
+    { ...replayWriter, claudeCodeReplySaved: true },
+    { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
+  );
   delete process.env.CLAUDE_CODE_BIN;
   claimRuns = true;
   try {

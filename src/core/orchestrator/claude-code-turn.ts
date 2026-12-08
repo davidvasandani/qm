@@ -140,6 +140,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const standingGuidance = await guidance();
     let historyUnavailable = false;
     let historyTruncated = false;
+    let historySizeLimited = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
@@ -177,6 +178,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           },
           standingGuidance,
           enforceScreen ? screenChars : Infinity,
+          () => {
+            historySizeLimited = session.hasEntries === true;
+          },
         ),
       signal,
     );
@@ -277,17 +281,22 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
+    if (historySizeLimited)
+      reply = `QM omitted some earlier messages because they did not fit within one screening request.\n\n${reply}`;
     if (historyTruncated)
       reply = `QM omitted some earlier messages because screening reached its review limit.
 
 ${reply}`;
     signal.throwIfAborted();
     const answer = await whilePrivate(() =>
-      deps.sessions.append(writer, {
-        kind: "AgentMessage",
-        text: reply,
-        body: { model: CLAUDE_CODE_MODEL },
-      }),
+      deps.sessions.append(
+        { ...writer, claudeCodeReplySaved: true },
+        {
+          kind: "AgentMessage",
+          text: reply,
+          body: { model: CLAUDE_CODE_MODEL },
+        },
+      ),
     );
     audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
     if (!answer)

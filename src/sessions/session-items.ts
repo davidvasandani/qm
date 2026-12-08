@@ -164,7 +164,7 @@ export function createSessionItems(deps: {
       await lockSession(client, writer.sessionId);
       if (writer.turnId && writer.runLeaseToken) {
         const held = await client.query(
-          "SELECT 1 FROM runs WHERE id = $1 AND lease_token = $2 AND status = 'running' FOR SHARE",
+          `SELECT 1 FROM runs WHERE id = $1 AND lease_token = $2 AND status = 'running' ${writer.claudeCodeReplySaved ? "FOR NO KEY UPDATE" : "FOR SHARE"}`,
           [writer.turnId, writer.runLeaseToken],
         );
         if (!held.rowCount) throw new Error(`run ${writer.turnId} no longer holds its claim; write refused`);
@@ -251,9 +251,15 @@ export function createSessionItems(deps: {
     },
 
     async appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]> {
-      return withSessionLock(writer, (client) =>
-        insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat),
-      );
+      return withSessionLock(writer, async (client) => {
+        const appended = await insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat);
+        if (appended.length && writer.claudeCodeReplySaved && writer.turnId && writer.runLeaseToken)
+          await client.query(
+            "UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text WHERE id = $1",
+            [writer.turnId],
+          );
+        return appended;
+      });
     },
 
     async pinClaudeCodeChat(writer) {

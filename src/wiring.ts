@@ -95,6 +95,7 @@ import { join, resolve } from "node:path";
 import {
   baseModelProviders,
   companySubscriptionAuth,
+  claudeCodeConfig,
   legacyClaudeOAuthEnabled,
   configuredModel,
   providerKeysPresent,
@@ -1626,7 +1627,10 @@ export function buildApp(
 
   const leaseTtlMs = config.leaseTtlMs;
   const maxAttempts = config.maxAttempts;
-  const runStore = createPostgresRunStore(databaseUrl, { maxClaims: config.maxClaims });
+  const runStore = createPostgresRunStore(databaseUrl, {
+    maxClaims: config.maxClaims,
+    claudeCodeTenant: claudeCodeConfig()?.tenant,
+  });
   const blockingApprovalSessions = async (sessionIds: readonly string[]): Promise<Set<string>> => {
     if (!sessionIds.length) return new Set();
     const wanted = new Set(sessionIds);

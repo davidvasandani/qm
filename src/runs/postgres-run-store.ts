@@ -27,8 +27,12 @@ const claimable = (now: string, behindRunning = false) =>
 
 const FENCE_HOLD_MS = 600_000;
 
-export function createPostgresRunStore(connectionString: string, opts?: { maxClaims?: number }): PostgresRuntime {
+export function createPostgresRunStore(
+  connectionString: string,
+  opts?: { maxClaims?: number; claudeCodeTenant?: string },
+): PostgresRuntime {
   const maxClaims = opts?.maxClaims ?? Number.POSITIVE_INFINITY;
+  const claudeCodeTenant = opts?.claudeCodeTenant ?? null;
 
   const pg = createPgPool(connectionString);
   const { query: q, close: closePool } = pg;
@@ -101,13 +105,13 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
              AND CASE WHEN qm_run_uses_claude_code(candidate.request)
-               THEN qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
+               THEN candidate.tenant_id=$6::uuid AND qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
            attempts=attempts+1, started_at=COALESCE(started_at,$3)
          FROM picked WHERE runs.id = picked.id RETURNING runs.*`,
-        [now + ttlMs, workerId, now, target.runId ?? null, target.limit ?? 1],
+        [now + ttlMs, workerId, now, target.runId ?? null, target.limit ?? 1, claudeCodeTenant],
       );
       return rows.map(rowToRun);
     } catch (err) {
@@ -150,22 +154,25 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
 
     async claim(workerId, ttlMs, limit = 1) {
       const now = Date.now();
-      const claimed = await claimRows(pg, "claim_runs", [now + ttlMs, workerId, now, limit]).catch((err: unknown) => {
-        if (isUniqueViolation(err)) return [];
-        throw err;
-      });
+      const claimed = await claimRows(pg, "claim_runs", [now + ttlMs, workerId, now, limit, claudeCodeTenant]).catch(
+        (err: unknown) => {
+          if (isUniqueViolation(err)) return [];
+          throw err;
+        },
+      );
       return loaded(async () => claimed);
     },
     claimById: async (runId, workerId, ttlMs) => (await claim(workerId, ttlMs, { runId }))[0] ?? null,
     async personWaiting(createdBefore) {
-      return (await claimRows(pg, "claim_waiting_runs", [createdBefore, Date.now()])).length > 0;
+      return (await claimRows(pg, "claim_waiting_runs", [createdBefore, Date.now(), claudeCodeTenant])).length > 0;
     },
     async personWaitingIn(sessionIds, createdBefore) {
       const { rows } = await q(
         `SELECT DISTINCT candidate.session_id FROM runs candidate WHERE candidate.session_id = ANY($1::text[])
            AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}
-           AND qm_claude_code_slot_available(candidate.tenant_id, qm_run_uses_claude_code(candidate.request))`,
-        [sessionIds, createdBefore, Date.now()],
+           AND (NOT qm_run_uses_claude_code(candidate.request) OR
+             (candidate.tenant_id=$4::uuid AND qm_claude_code_slot_available(candidate.tenant_id, true)))`,
+        [sessionIds, createdBefore, Date.now(), claudeCodeTenant],
       );
       return new Set(rows.map((row) => row.session_id as string));
     },

@@ -1,3 +1,4 @@
+import { testTenant } from "./support/test-tenant.ts";
 import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../plugins/chassis/src/portal-identity.ts";
 import "./support/auto-fake-sprites.ts";
 
@@ -521,7 +522,8 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
     request: steererRequest("web-eve", apprThread, "approve"),
     call: { tool: "bash", input: { command: "echo hi" } },
   });
-  const cli = await live(apprThread, { actor: eve, origin: { kind: "human" }, model: "claude-code" });
+  const cli = await live(apprThread, { actor: eve, origin: { kind: "human" } });
+  await built.runs.rehome(testTenant, cli.run.id, cli.token, { model: "claude-code" });
   const cliApproval = await built.app.turn({
     ...steererRequest("web-eve", apprThread, "approve"),
     approval: { requestId: cliApprovalId, approved: true },

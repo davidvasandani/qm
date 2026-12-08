@@ -220,6 +220,7 @@ export async function claudeCodePrompt(
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
   guidance?: string,
   historyScreenChars = Infinity,
+  onHistorySizeLimit?: () => void,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const instructions = guidance?.trim() ? [JSON.stringify({ role: "system", text: guidance })] : [];
@@ -230,12 +231,18 @@ export async function claudeCodePrompt(
   if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
-  if (screenChars >= historyScreenChars) return required;
+  if (screenChars >= historyScreenChars) {
+    onHistorySizeLimit?.();
+    return required;
+  }
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
     if (Number.isFinite(historyScreenChars)) {
       screenChars += claudeCodeHistoryEntryChars(message, candidates.length > 0);
-      if (screenChars > historyScreenChars) break;
+      if (screenChars > historyScreenChars) {
+        onHistorySizeLimit?.();
+        break;
+      }
     }
     bytes += Buffer.byteLength(message) + 1;
     tokens += countTokens(`${message},`);

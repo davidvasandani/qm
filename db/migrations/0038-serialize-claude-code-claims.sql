@@ -76,7 +76,7 @@ CREATE FUNCTION public.qm_claim_regular_runs(
 
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(bigint, text, bigint, integer, uuid[], integer, bigint, bigint) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
+CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$
@@ -89,40 +89,13 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
       IF remaining <= 0 THEN RETURN; END IF;
       serving_ids := ARRAY(SELECT qm_serving_tenants());
       FOR cli IN
-        WITH RECURSIVE queue_probes(tenant_id) AS (
-         (SELECT pending.tenant_id FROM runs pending
-          WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
-          ORDER BY pending.tenant_id LIMIT 1)
-         UNION ALL
-         SELECT pending.tenant_id FROM queue_probes probe
-         CROSS JOIN LATERAL (
-           SELECT tenant.id FROM tenants tenant
-           WHERE tenant.id > probe.tenant_id AND tenant.id = ANY(serving_ids)
-           ORDER BY tenant.id LIMIT 1
-         ) next_serving
-         CROSS JOIN LATERAL (
-           SELECT queued.tenant_id FROM runs queued
-           WHERE queued.status='pending' AND qm_run_uses_claude_code(queued.request)
-             AND queued.tenant_id >= next_serving.id
-           ORDER BY queued.tenant_id LIMIT 1
-         ) pending
-       ), queued_claude_tenants AS MATERIALIZED (
-         SELECT probe.tenant_id FROM queue_probes probe WHERE probe.tenant_id = ANY(serving_ids)
-       ), eligible AS NOT MATERIALIZED (
-         SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
-           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
-       ), available_tenants AS MATERIALIZED (
-         SELECT queued.tenant_id FROM queued_claude_tenants queued
-         WHERE qm_claude_code_slot_available(queued.tenant_id, true)
-        )
-        SELECT head.* FROM available_tenants tenants
-        CROSS JOIN LATERAL (
-          SELECT waiting.tenant_id, waiting.id, waiting.claim_priority, waiting.created_at, waiting.seq
-          FROM eligible waiting
-          WHERE waiting.tenant_id=tenants.tenant_id AND qm_run_uses_claude_code(waiting.request)
-          ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
-        ) head
-        ORDER BY head.claim_priority, head.created_at, head.seq
+        SELECT pending.tenant_id, pending.id, pending.claim_priority, pending.created_at, pending.seq
+        FROM runs pending
+        WHERE pending.tenant_id=$5 AND $5=ANY(serving_ids)
+          AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          AND pending.retry_after <= $3 AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(pending, $3, false))
+          AND qm_claude_code_slot_available($5, true)
+        ORDER BY pending.claim_priority, pending.created_at, pending.seq LIMIT 1
       LOOP
         RETURN QUERY SELECT * FROM qm_claim_regular_runs(
           $1, $2, $3, remaining, serving_ids, cli.claim_priority, cli.created_at, cli.seq
@@ -152,7 +125,13 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
     END
     $$;
 
-CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
+CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer)
+    RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$ SELECT * FROM claim_runs($1, $2, $3, $4, NULL) $$;
+
+CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$ WITH eligible AS NOT MATERIALIZED (
@@ -165,6 +144,13 @@ CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now 
       WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
     UNION ALL
     (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE qm_run_uses_claude_code(candidate.request)
+      WHERE candidate.tenant_id=$3 AND qm_run_uses_claude_code(candidate.request)
         AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
     LIMIT 1 $_$;
+
+
+CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint)
+    RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$ SELECT * FROM claim_waiting_runs($1, $2, NULL) $$;

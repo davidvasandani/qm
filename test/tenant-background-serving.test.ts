@@ -34,7 +34,7 @@ function turn(threadRef: string): OrchestratorInput {
 before(async () => {
   if (skip) return;
   url = testDatabaseUrl();
-  runtime = createPostgresRunStore(url);
+  runtime = createPostgresRunStore(url, { claudeCodeTenant: serving });
   deliveries = createPostgresDeliveryStore(url);
   maps = createPostgresMapFactory(url);
   await createTestMapTables(url, { serving_probe: [] });
