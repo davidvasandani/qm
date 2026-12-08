@@ -20,7 +20,7 @@ test("the authenticated owner’s browser DM uses Claude Code and refuses withou
     bin,
     `#!${process.execPath}
 import assert from "node:assert/strict";
-import { appendFileSync, readdirSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdirSync } from "node:fs";
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
 assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
@@ -42,7 +42,14 @@ assert.ok(args.includes("--no-session-persistence"));
 let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 assert.ok(["hello", "!security-risk"].includes(JSON.parse(stdin).at(-1).text));
-console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply from CLI"}));
+const lock = process.env.HOME + "/chat-active";
+mkdirSync(lock);
+try {
+  await new Promise(resolve => setTimeout(resolve, 250));
+  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply from CLI"}));
+} finally {
+  rmdirSync(lock);
+}
 `,
   );
   await chmod(bin, 0o700);
@@ -57,7 +64,10 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
       else process.env[key] = prior;
     });
   }
-  const built = buildApp(testConfig({ signingSecret: "claude-code-web-signing-secret-0123456" }));
+  let claimRuns = true;
+  const built = buildApp(testConfig({ signingSecret: "claude-code-web-signing-secret-0123456" }), {
+    canClaimRuns: () => claimRuns,
+  });
   built.runtime.start();
   const server = createServer(built.app, { ...built, ...browserSessionDeps });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -108,6 +118,31 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
   assert.ok(approvalId);
   const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
   assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
+  claimRuns = false;
+  const retried = (await built.runs.enqueue({ sessionId: approved.sessionId, request: approved.request })).run;
+  const claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  assert.ok(claimed?.leaseToken);
+  assert.ok(approved.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: approved.result.sessionId, turnId: retried.id, runLeaseToken: claimed.leaseToken },
+    {
+      kind: "ElicitationResponse",
+      elicitId: approvalId,
+      approved: true,
+      author: "alice",
+      body: { command: "security-screen" },
+    },
+  );
+  claimRuns = true;
+  assert.ok(await built.runs.releaseLease(retried.id, claimed.leaseToken));
+  const recovered = await built.runs.waitFor(retried.id, 20_000);
+  assert.equal(recovered.result?.status === "ok" ? recovered.result.reply : undefined, "reply from CLI");
+
+  const newThread = `web:alice:${randomUUID()}`;
+  const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
+  assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
+  const continued = await post("alice", { threadRef: newThread }).then(waitFor);
+  assert.equal(continued.request.model, "claude-code");
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
@@ -133,4 +168,12 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
   assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
   const standard = await post("alice", { threadRef }).then(waitFor);
   assert.notEqual(standard.request.model, "claude-code");
+  const legacyThread = `web:alice:${randomUUID()}`;
+  const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
+  await built.sessions.append(
+    { sessionId: legacy.id },
+    { kind: "UserMessage", author: "alice", text: "existing history" },
+  );
+  const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
+  assert.notEqual(continuedLegacy.request.model, "claude-code");
 });

@@ -852,6 +852,22 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       ].sort();
       const approvalSession = input.approval ? storedSession : null;
       const approvalRecord = input.approval ? await pending.get(input.approval.requestId) : undefined;
+      const recoveredClaudeApproval = !!(
+        claudeCode &&
+        approvalSession &&
+        !approvalRecord &&
+        input.runId &&
+        (input.attempt ?? 1) > 1 &&
+        input.approval?.approved &&
+        (await deps.sessions.getItems(approvalSession.id, { turnId: input.runId })).some(
+          (item) =>
+            item.kind === "ElicitationResponse" &&
+            item.approved === true &&
+            item.elicitId === input.approval?.requestId &&
+            item.body.command === "security-screen" &&
+            samePerson(item.author, actor.id),
+        )
+      );
       const heldPeople = new Set(approvalRecord?.people);
       const approvalReplaysFlaggedRequest =
         !!approvalRecord?.request &&
@@ -866,12 +882,17 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ? actor.id
           : undefined;
       const replaysHeldInput =
-        ((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
-        people.every((name) => heldPeople.has(name));
+        recoveredClaudeApproval ||
+        (((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
+          people.every((name) => heldPeople.has(name)));
       if (
         claudeCode &&
         input.approval &&
-        (!replaysHeldInput || approvalRecord?.kind !== "input" || approvalRecord.request?.model !== CLAUDE_CODE_MODEL)
+        (input.approval.also?.length ||
+          (!recoveredClaudeApproval &&
+            (!replaysHeldInput ||
+              approvalRecord?.kind !== "input" ||
+              approvalRecord.request?.model !== CLAUDE_CODE_MODEL)))
       )
         return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
       const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
@@ -1345,7 +1366,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         };
         await deps.sessions.addParticipant(session.id, actor.id);
         await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
-        if (input.approval || input.declinePendingApprovals) {
+        if (!recoveredClaudeApproval && (input.approval || input.declinePendingApprovals)) {
           const approvalTurn: ApprovalDecisionTurn = {
             deps,
             input,
@@ -1369,7 +1390,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         const history = (await deps.sessions.getContextWindow(session.id)).items;
         const turnItems = history.filter((item) => input.runId && item.turnId === input.runId);
         const priorReply = turnItems.find(isAgentReply);
-        if (priorReply?.text) return { status: "ok", sessionId: session.id, reply: priorReply.text };
+        if (priorReply?.text) {
+          const priorUser = turnItems.find(isUserItem);
+          return {
+            status: "ok",
+            sessionId: session.id,
+            reply: priorReply.text,
+            sourceUserSeq: priorUser?.seq,
+            sourceAssistantEntrySeq: priorReply.seq,
+          };
+        }
         const user =
           turnItems.find(isUserItem) ??
           (await deps.sessions.append(writer, {
@@ -1392,7 +1422,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
         let reply: string;
         try {
-          reply = pgTextSafe(await runClaudeCode(claudeCode, JSON.stringify(messages), AbortSignal.any(signals)));
+          const signal = AbortSignal.any(signals);
+          const text = await deps.advisoryLock.withLock("model:claude-code", () =>
+            runClaudeCode(claudeCode, JSON.stringify(messages), signal),
+          );
+          reply = pgTextSafe(text);
         } catch (error) {
           audit({ action: "model.claude-code", resource: session.id, status: "refused" });
           if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };

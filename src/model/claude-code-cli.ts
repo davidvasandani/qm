@@ -26,7 +26,13 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
           signal,
         },
         (error, stdout) => {
-          if (error && !(args[0] === "auth" && error.code === 1)) {
+          if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
+            console.warn("[claude-code] process failed", {
+              operation: args[0] === "auth" ? "auth-status" : "chat",
+              code: error.code ?? null,
+              signal: error.signal ?? null,
+              killed: error.killed ?? false,
+            });
             reject(new Error("Claude Code on this server did not complete the request."));
           } else resolve(stdout);
         },
@@ -69,54 +75,46 @@ function parseCliJson(text: string) {
   }
 }
 
-let active = false;
-
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {
-  if (active) throw new Error("Claude Code is busy. Try again after the current reply.");
-  active = true;
-  try {
-    signal?.throwIfAborted();
-    await checkClaudeCodeAuth(config);
-    signal?.throwIfAborted();
-    const stdout = await invoke(
-      config,
-      [
-        "--print",
-        "--verbose",
-        "--output-format",
-        "stream-json",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--mcp-config",
-        '{"mcpServers":{}}',
-        "--setting-sources",
-        "",
-        "--settings",
-        '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
-        "--permission-mode",
-        "dontAsk",
-        "--disable-slash-commands",
-        "--no-session-persistence",
-      ],
-      120_000,
-      signal,
-      prompt,
-    );
-    const result = stdout
-      .trim()
-      .split("\n")
-      .map(parseCliJson)
-      .findLast((event) => event.type === "result");
-    if (
-      result?.subtype === "success" &&
-      result.is_error === false &&
-      typeof result.result === "string" &&
-      result.result.trim()
-    )
-      return result.result;
-    throw new Error("Claude Code on this server did not return a reply.");
-  } finally {
-    active = false;
-  }
+  signal?.throwIfAborted();
+  await checkClaudeCodeAuth(config);
+  signal?.throwIfAborted();
+  const stdout = await invoke(
+    config,
+    [
+      "--print",
+      "--verbose",
+      "--output-format",
+      "stream-json",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--setting-sources",
+      "",
+      "--settings",
+      '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
+      "--permission-mode",
+      "dontAsk",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+    ],
+    120_000,
+    signal,
+    prompt,
+  );
+  const result = stdout
+    .trim()
+    .split("\n")
+    .map(parseCliJson)
+    .findLast((event) => event.type === "result");
+  if (
+    result?.subtype === "success" &&
+    result.is_error === false &&
+    typeof result.result === "string" &&
+    result.result.trim()
+  )
+    return result.result;
+  throw new Error("Claude Code on this server did not return a reply.");
 }
