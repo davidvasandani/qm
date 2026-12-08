@@ -822,7 +822,7 @@ export function createChatSurface(
   }
 
   function useRegularChat(): void {
-    if (chatState.sessionId || !chatState.agent) return;
+    if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
     regularChat = true;
     claudeCodeLookup = undefined;
     chatState.claudeCodeRoute = "standard";

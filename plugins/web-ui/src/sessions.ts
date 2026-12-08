@@ -2457,7 +2457,7 @@ function mountTranscript(
       s.scopeId,
       itemsToMessages(split.current, transcriptModel()),
       s.channelName ?? null,
-      { ...s, claudeCodeRoute: page.session?.claudeCodeRoute },
+      { ...s, claudeCodeRoute: page.session?.claudeCodeRoute, claudeCodeChat: page.session?.claudeCodeChat },
       itemsToMessages(split.inherited, transcriptModel()),
     );
     const rawEarlier = page.earlierItems ?? 0;

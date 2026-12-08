@@ -142,6 +142,41 @@ test("a started Claude Code chat sends while regular runtime configuration is lo
   }
 });
 
+test("a newly saved to-do chat sends through the regular agent", async () => {
+  let regular = false;
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    session,
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") {
+        regular = (JSON.parse(String(init?.body)) as { regularChat?: boolean }).regularChat === true;
+        return Response.json({ status: "silent" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.sendInStartedChat(session, "Open the referenced resource", [], { regular: true });
+    await settle(() => regular);
+    assert.equal(regular, true, JSON.stringify(h.requests));
+  } finally {
+    await h.close();
+  }
+});
+
 test("a direct agent prompt waits for the owner route", async () => {
   const ownerRoute = Promise.withResolvers<Response>();
   const h = await harness({

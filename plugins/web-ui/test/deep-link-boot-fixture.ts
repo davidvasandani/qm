@@ -9,7 +9,7 @@ export interface Harness {
   requests: string[];
   setTranscriptStatus: (status: number) => void;
   openSession: (session: CoreSession, prefetch?: Promise<TranscriptPage | null>) => Promise<void>;
-  sendInStartedChat: (session: CoreSession, draft: string) => Promise<void>;
+  sendInStartedChat: typeof import("../src/new-chat.ts").sendInStartedChat;
   setConnections: (items: unknown[], status?: number) => void;
   releaseSessions: () => void;
   releaseTranscript: () => void;
