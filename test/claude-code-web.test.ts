@@ -35,6 +35,7 @@ import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
 import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
 import { buildApp } from "./support/build-app.ts";
+import { createMockAgent } from "./support/mock-agent.ts";
 import { testConfig } from "./support/test-config.ts";
 
 test("the authenticated owner’s browser DM uses Claude Code and refuses without a profile", async (t) => {
@@ -130,6 +131,7 @@ try {
       budgetUsdPerWindow: 1_000,
     }),
     {
+      agent: { ...createMockAgent(), generateTitle: async () => "Shared conversation summary" },
       canClaimRuns: () => claimRuns,
       decisionBackend: {
         async choose() {
@@ -520,6 +522,7 @@ try {
   assert.equal(isClaudeCodeModel(defaultFallback.request.model), false);
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
+  assert.deepEqual(await built.app.regenerateTitle(sharedId!, "alice"), { title: "Shared conversation summary" });
   const fork = await built.app.forkSession(sharedId!, "bob");
   assert.ok(fork);
   assert.ok(fork.items.some((item) => item.kind === "UserMessage" && item.body.model === "claude-code"));
@@ -1221,7 +1224,7 @@ test("a split deadline keeps the newest independently cleared history", async ()
     if (batch.length > 1) return "flagged";
     return batch[0] === "cleared recent text" ? "clean" : "deferred";
   });
-  assert.deepEqual(result, { allowed: ["cleared recent text"], unavailable: false });
+  assert.deepEqual(result, { allowed: ["cleared recent text"], unavailable: false, deferred: true });
 });
 
 test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {

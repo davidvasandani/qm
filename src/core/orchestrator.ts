@@ -529,7 +529,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const fallbackEntry = items.find((item) => isUserItem(item) && !isOverheard(item));
       const title = await titles.generateAndStore(session.id, session.scopeId, transcript, {
         ...(personal ? { principalId } : {}),
-        ...(session.claudeCodeChat ? { generate: false } : {}),
+        ...(isPinnedPrivateClaudeCodeChat(session, session.scopeId) ? { generate: false } : {}),
         ...(fallbackEntry ? { fallbackText: visibleTitleEntryText(fallbackEntry) } : {}),
       });
       return { title: title ?? (personal ? null : (session.title ?? null)) };

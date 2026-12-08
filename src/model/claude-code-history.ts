@@ -68,7 +68,7 @@ export async function screenClaudeCodeHistory(
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
   splitFlagged = true,
-): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
+): Promise<{ allowed: readonly string[]; unavailable: boolean; deferred?: true }> {
   let unavailable = false;
   let deferred = false;
   const verdicts = new Map<string, HistoryVerdict>();
@@ -108,5 +108,5 @@ export async function screenClaudeCodeHistory(
     start--;
   }
   const allowed = await review(messages.slice(start));
-  return { allowed, unavailable };
+  return { allowed, unavailable, ...(deferred ? { deferred: true as const } : {}) };
 }

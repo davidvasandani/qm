@@ -130,6 +130,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     let historyUnavailable = false;
     let historySizeLimited = false;
     let historyFlagged = false;
+    let historyDeferred = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
@@ -174,7 +175,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
-            historyFlagged = screened.allowed.length < window.length;
+            historyDeferred = screened.deferred === true;
+            historyFlagged = !historyDeferred && screened.allowed.length < window.length;
             return screened.allowed;
           },
           standingGuidance,
@@ -288,6 +290,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (historySizeLimited)
       reply = `QM omitted some earlier messages because they did not fit within one screening request.\n\n${reply}`;
     if (historyFlagged) reply = `QM omitted some earlier messages that did not pass screening.\n\n${reply}`;
+    if (historyDeferred)
+      reply = `QM omitted some earlier messages because history screening ran out of time.\n\n${reply}`;
     signal.throwIfAborted();
     const answer = await whilePrivate(() =>
       deps.sessions.append(
