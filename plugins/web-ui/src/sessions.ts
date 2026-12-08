@@ -714,6 +714,12 @@ export function startNewChat(
   }
 }
 
+export async function promptNewRegularChat(text: string): Promise<void> {
+  const conversation = startNewChat();
+  conversation?.useRegularChat();
+  await conversation?.state.agent?.prompt(userSendMessage(text));
+}
+
 export function openNewChat(scopeId: string | null, name: string | null, threadRef?: string): Conversation | null {
   if (scopeId) sessionsState.collapsedProjectScopes.delete(scopeId);
   const pane = startNewChatInCanvas(scopeId ?? undefined, threadRef);
@@ -2333,7 +2339,7 @@ export async function openSessionInto(
           void refreshSessions({ silent: true });
           showMeetingsPage();
         },
-        (prompt) => void startNewChat()?.state.agent?.prompt(userSendMessage(prompt)),
+        (prompt) => void promptNewRegularChat(prompt),
       ),
     );
     renderList();

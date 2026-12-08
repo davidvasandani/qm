@@ -234,7 +234,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           }),
         signal,
       );
-    let reply = pgTextSafe(await ask(prepared));
     const replyCheck = await deps.replyCheck?.({
       surfaceName: "web",
       guidance: async () => standingGuidance,
@@ -248,6 +247,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         cancel: signal,
       },
     });
+    let reply = pgTextSafe(await ask(prepared));
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
       for (;;) {

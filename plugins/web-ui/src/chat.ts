@@ -753,7 +753,7 @@ export function createChatSurface(
     });
     chatState.agent = agent;
     const prompt = agent.prompt.bind(agent) as Agent["prompt"];
-    agent.prompt = async (input, images) => {
+    agent.prompt = async (input: string | AgentMessage | AgentMessage[], images?: Parameters<Agent["prompt"]>[1]) => {
       if (chatState.claudeCodeRoute === "checking") await refreshClaudeCodeRoute();
       if (agent !== chatState.agent) return;
       if (!ctx.composer.currentModelOption() && chatState.claudeCodeRoute === "standard")

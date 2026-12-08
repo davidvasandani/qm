@@ -52,6 +52,18 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
     OFFSET 0
     $$;
 
+CREATE FUNCTION public.qm_tenant_is_serving(settings jsonb, boot_tenant uuid) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT settings->>'serving' IS DISTINCT FROM 'false' OR boot_tenant IS NOT NULL $$;
+
+CREATE OR REPLACE FUNCTION public.qm_serving_tenants() RETURNS SETOF uuid
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      BEGIN
+        RETURN QUERY SELECT id FROM tenants WHERE qm_tenant_is_serving(settings, qm_boot_tenant());
+      END $$;
+
 CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -64,7 +76,9 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
          UNION ALL
          SELECT pending.tenant_id FROM queue_probes probe
          CROSS JOIN LATERAL (
-           SELECT tenant.id FROM serving tenant WHERE tenant.id > probe.tenant_id ORDER BY tenant.id LIMIT 1
+           SELECT tenant.id FROM tenants tenant
+           WHERE tenant.id > probe.tenant_id AND qm_tenant_is_serving(tenant.settings, qm_boot_tenant())
+           ORDER BY tenant.id LIMIT 1
          ) next_serving
          CROSS JOIN LATERAL (
            SELECT queued.tenant_id FROM runs queued

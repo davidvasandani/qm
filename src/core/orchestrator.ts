@@ -678,6 +678,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
       const wantsClaudeCode = isClaudeCodeModel(input.model);
+      if (
+        !wantsClaudeCode &&
+        !input.approval &&
+        input.surface === "web" &&
+        input.clientSurface === "browser" &&
+        input.origin.kind === "human" &&
+        storedSession?.claudeCodeChat &&
+        isPersonalClaudeCodeSession(storedSession, scopeId)
+      )
+        return { status: "refused", reason: "Start a new chat for this request. This chat uses Claude Code." };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (

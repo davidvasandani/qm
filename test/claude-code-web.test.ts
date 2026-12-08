@@ -345,6 +345,10 @@ try {
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
   const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });
+  const pinnedFirstThread = claimThread();
+  const firstCli = await post("alice", { threadRef: pinnedFirstThread });
+  const secondRegularResponse = await post("alice", { threadRef: pinnedFirstThread, regularChat: true });
+  assert.equal(secondRegularResponse.status, 202);
   claimRuns = true;
   const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
   assert.equal(firstRegular.result?.status, "ok");
@@ -352,6 +356,10 @@ try {
   assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
   assert.equal(secondRegular.result?.status, "ok");
   assert.notEqual(secondRegular.result?.reply, "reply from CLI");
+  const [pinnedFirst, refusedRegular] = await Promise.all([waitFor(firstCli), waitFor(secondRegularResponse)]);
+  assert.equal(pinnedFirst.result?.reply, "reply from CLI");
+  assert.equal(refusedRegular.result?.status, "refused");
+  assert.match(refusedRegular.result?.reason ?? "", /Start a new chat/);
   const sharedThread = `web:alice:${randomUUID()}`;
   const pauseFile = join(home, "pause-chat");
   await writeFile(pauseFile, "");

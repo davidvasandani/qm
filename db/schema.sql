@@ -938,7 +938,9 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
          UNION ALL
          SELECT pending.tenant_id FROM queue_probes probe
          CROSS JOIN LATERAL (
-           SELECT tenant.id FROM serving tenant WHERE tenant.id > probe.tenant_id ORDER BY tenant.id LIMIT 1
+           SELECT tenant.id FROM tenants tenant
+           WHERE tenant.id > probe.tenant_id AND qm_tenant_is_serving(tenant.settings, qm_boot_tenant())
+           ORDER BY tenant.id LIMIT 1
          ) next_serving
          CROSS JOIN LATERAL (
            SELECT queued.tenant_id FROM runs queued
@@ -1832,8 +1834,7 @@ CREATE FUNCTION public.qm_serving_tenants() RETURNS SETOF uuid
     SET search_path TO 'public', 'pg_temp'
     AS $$
       BEGIN
-        RETURN QUERY SELECT id FROM tenants
-          WHERE settings->>'serving' IS DISTINCT FROM 'false' OR qm_boot_tenant() IS NOT NULL;
+        RETURN QUERY SELECT id FROM tenants WHERE qm_tenant_is_serving(settings, qm_boot_tenant());
       END $$;
 
 CREATE FUNCTION public.qm_set_tenant_handle(handle text) RETURNS void
@@ -1963,6 +1964,10 @@ CREATE FUNCTION public.qm_tenant_handle(settings jsonb) RETURNS text
         FROM (SELECT coalesce(settings->>'handle',
           regexp_replace(lower(coalesce(settings->>'orgSlug', '')), '[^a-z0-9-]', '', 'g')) AS h) picked
     $_$;
+
+CREATE FUNCTION public.qm_tenant_is_serving(settings jsonb, boot_tenant uuid) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$ SELECT settings->>'serving' IS DISTINCT FROM 'false' OR boot_tenant IS NOT NULL $$;
 
 CREATE FUNCTION public.qm_tenants_for_email(email text) RETURNS TABLE(tenant_id uuid)
     LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -5814,6 +5819,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '36a38efd4db8959fa73c62cf07e813049436bf81b57462071526002940591df9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '932ef07fdbfaee1a2d36a06da42d2ed237cdb2e884fc980ff1adf2d45b45ca8e');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'ad183e48b632b2b543c08c0af41922e154e9c8388dba7748760a8b28c0916cff');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');

@@ -155,7 +155,7 @@ test("a direct agent prompt waits for the owner route", async () => {
           org: "test",
           claudeCodeChat: true,
         });
-      if (path.startsWith("/api/turn?")) return ownerRoute.promise;
+      if (path.startsWith("/api/turn?")) return ownerRoute.promise.then((response) => response.clone());
       if (path === "/api/turn") return Response.json({ status: "silent" });
       return undefined;
     },
@@ -171,7 +171,7 @@ test("a direct agent prompt waits for the owner route", async () => {
     assert.ok(!h.requests.includes("/api/turn"));
     ownerRoute.resolve(Response.json({ model: "claude-code" }));
     await send;
-    assert.ok(h.requests.includes("/api/turn"));
+    assert.ok(h.requests.includes("/api/turn"), JSON.stringify(h.requests));
   } finally {
     ownerRoute.resolve(Response.json({ model: "claude-code" }));
     await h.close();
