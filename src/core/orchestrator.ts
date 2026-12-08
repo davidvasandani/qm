@@ -705,6 +705,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         try {
           const recovered = await withPrivateClaudeCodeSession(
             deps,
+            tenant.id,
             storedSession.id,
             scopeId,
             actor.id,
@@ -1144,6 +1145,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             if (claudeCode && claudeSignal) {
               const pinned = await withPrivateClaudeCodeSession(
                 deps,
+                tenant.id,
                 session.id,
                 scopeId,
                 actor.id,

@@ -24,7 +24,7 @@ import {
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
 import type { Item } from "../../sessions/items.ts";
-import type { SessionWriter } from "../../sessions/session-store.ts";
+import { sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
@@ -63,6 +63,7 @@ interface ClaudeCodeTurn {
 
 export function withPrivateClaudeCodeSession<T>(
   deps: Pick<OrchestratorDeps, "advisoryLock" | "sessions">,
+  tenantId: string,
   sessionId: string,
   scopeId: ScopeId,
   actorId: string,
@@ -70,7 +71,7 @@ export function withPrivateClaudeCodeSession<T>(
   fn: () => Promise<T>,
 ): Promise<T | null> {
   return deps.advisoryLock.withLock(
-    "session-tree-admission",
+    sessionPrivacyLockKey(tenantId, sessionId),
     async () => {
       const current = await deps.sessions.get(sessionId);
       const privateChat =
@@ -114,7 +115,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   const session =
     storedSession ?? (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
-    withPrivateClaudeCodeSession(deps, session.id, scopeId, actorId, signal, fn);
+    withPrivateClaudeCodeSession(deps, tenant.id, session.id, scopeId, actorId, signal, fn);
   try {
     if (!(await whilePrivate(async () => true))) {
       return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };

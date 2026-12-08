@@ -27,10 +27,12 @@ export async function sendInStartedChat(
   session: CoreSession,
   draft: string,
   attachments: Attachment[] = [],
+  options: { regular?: boolean } = {},
 ): Promise<void> {
   const conversation = await openStartedChat(session, draft);
   const agent = conversation?.state.agent;
   if (!conversation || !agent) return;
+  if (options.regular) conversation.useRegularChat();
   if (attachments.length) conversation.composer.restageAttachments(attachments, "");
   await conversation.refreshClaudeCodeRoute();
   if (conversation.state.claudeCodeRoute === "standard")

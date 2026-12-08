@@ -45,7 +45,7 @@ async function closeTodo(frame: HTMLIFrameElement, id: string, status: unknown, 
 
 async function openTodo(id: string): Promise<void> {
   const todo = todos.find((candidate) => candidate.id === id);
-  if (todo) await sendInStartedChat(await startPrivateChat(), todo.prompt);
+  if (todo) await sendInStartedChat(await startPrivateChat(), todo.prompt, [], { regular: true });
 }
 
 export function handleTodosMessage(frame: HTMLIFrameElement, data: TodosMessage, failed: Failed): void {

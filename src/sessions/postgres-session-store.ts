@@ -1,3 +1,4 @@
+import { sessionPrivacyLockKey } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
@@ -323,8 +324,13 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     },
 
     async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta) {
-      await db.forTenant(tenant).q(
-        `WITH moved AS (
+      await db.forTenant(tenant).transaction(async (client) => {
+        if (rosterFrom)
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            sessionPrivacyLockKey(tenant.id, rosterFrom),
+          ]);
+        await client.query(
+          `WITH moved AS (
            UPDATE sessions s
               SET type = 'group', fire_and_forget = false, scope_id = $4, spawn_meta = COALESCE(m.meta, s.spawn_meta)
              FROM unnest($3::text[], $5::text[]) AS m(id, meta)
@@ -337,18 +343,19 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
          INSERT INTO participants(tenant_id, session_id, principal_id)
          SELECT $1, moved.id, roster.principal_id FROM moved CROSS JOIN roster
          ON CONFLICT (tenant_id, session_id, principal_id) DO NOTHING`,
-        [
-          tenant.id,
-          rosterFrom,
-          [...sessionIds],
-          scopeId,
-          sessionIds.map((id) => {
-            const meta = spawnMeta.get(id);
-            return meta ? JSON.stringify(meta) : null;
-          }),
-          [...memberIds],
-        ],
-      );
+          [
+            tenant.id,
+            rosterFrom,
+            [...sessionIds],
+            scopeId,
+            sessionIds.map((id) => {
+              const meta = spawnMeta.get(id);
+              return meta ? JSON.stringify(meta) : null;
+            }),
+            [...memberIds],
+          ],
+        );
+      });
     },
 
     unshareChat: (tenant, sessionIds, memberId) => participants.removeParticipants(sessionIds, [memberId], tenant),

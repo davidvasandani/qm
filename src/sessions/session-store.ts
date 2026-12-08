@@ -33,6 +33,10 @@ interface ContextWindow {
   totalItems: number;
 }
 
+export function sessionPrivacyLockKey(tenantId: string, sessionId: string): string {
+  return `session-privacy:${tenantId}:${sessionId}`;
+}
+
 export interface SessionWriter {
   sessionId: string;
   turnId?: string;
