@@ -323,7 +323,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   function persistDraft(): void {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
-    saveDraft(ctx.chat.state.threadRef, composerState.draft);
+    saveDraft(ctx.chat.state.threadRef, composerState.draft, generatedDraft);
     if (!generatedDraft && isUnsentNewChat()) saveDraft(newChatDraftKey(appState.me?.user), composerState.draft);
   }
 
@@ -420,8 +420,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     return composerState.fastMode === true;
   }
 
-  function resetComposer(): void {
-    generatedDraft = false;
+  function resetComposer(restoreGenerated = false): void {
+    generatedDraft = restoreGenerated;
     composerState.draft = "";
     composerState.attachments = [];
     composerState.pasteView = null;
@@ -1917,7 +1917,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const attachments = composerState.attachments;
     const sentFromThread = beginSend();
     clearActiveDraft();
-    resetComposer();
+    resetComposer(generatedDraft);
     ctx.chat.drawActiveChat(agent);
     clearComposerDom(agent);
     try {

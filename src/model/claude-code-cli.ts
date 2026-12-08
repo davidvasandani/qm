@@ -317,10 +317,6 @@ export async function claudeCodePrompt(
   if (tokens > maxTokens) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
-  if (screenChars >= historyScreenChars) {
-    onHistorySizeLimit?.();
-    return required;
-  }
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
     if (Number.isFinite(historyScreenChars)) {

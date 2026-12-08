@@ -169,7 +169,7 @@ export interface ComposerSurface {
   waitingSteers(agent: Agent): SteeringRun[];
   queuedRunsFor(threadRef: string | null): QueuedRun[];
   setQueuedRuns(threadRef: string, runs: QueuedRun[]): void;
-  resetComposer(): void;
+  resetComposer(restoreGenerated?: boolean): void;
   focusComposerEnd(): void;
   canFireAndForget(): boolean;
   fillSuggestedPrompt(prompt: string, agent: Agent): void;

@@ -845,6 +845,8 @@ try {
   );
   const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
   assert.equal(shortFollowUp.result?.status, "ok");
+  assert.match(shortFollowUp.result.reply ?? "", /omitted some earlier messages because they did not fit/);
+  assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
 
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
@@ -1030,7 +1032,7 @@ test("Claude Code screening bounds transcript reads before tokenization", async 
   ]);
   const text = "long ".repeat(100);
   const currentOnly = await claudeCodePrompt(entries(), text, Infinity, undefined, undefined, 250);
-  assert.equal(reads, 2);
+  assert.equal(reads, 3);
   assert.deepEqual(JSON.parse(currentOnly!), [{ role: "user", text }]);
 });
 

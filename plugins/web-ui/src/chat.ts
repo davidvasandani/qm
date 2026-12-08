@@ -234,6 +234,7 @@ import { ackKey, subagentRows, subagentSummary, visibleSubagents, type SubagentR
 import { createSwarmStrip } from "./swarm-strip.ts";
 import {
   forgetRegularDraftRoute,
+  isGeneratedDraft,
   isRegularDraft,
   markRegularDraft,
   newChatDraftKey,
@@ -714,7 +715,7 @@ export function createChatSurface(
     preserveOutgoingWorkingDot(threadRef);
     dropAbandonedNewChat(threadRef);
     detachActiveChat();
-    ctx.composer.resetComposer();
+    ctx.composer.resetComposer(!ephemeral && isGeneratedDraft(threadRef));
     forkOriginController.reset();
     chatState.ephemeral = ephemeral;
     chatState.fireAndForget = false;

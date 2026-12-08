@@ -180,7 +180,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           standingGuidance,
           enforceScreen ? screenChars : Infinity,
           () => {
-            historySizeLimited = session.hasEntries === true;
+            historySizeLimited = true;
           },
         ),
       signal,

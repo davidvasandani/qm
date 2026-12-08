@@ -3,7 +3,7 @@ const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
 
-type Draft = { text: string; regular?: true };
+type Draft = { text: string; regular?: true; generated?: true };
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -38,7 +38,11 @@ function loadDrafts(): Map<string, Draft> {
     if (Array.isArray(parsed)) {
       for (const entry of parsed.slice(-DRAFTS_CAP)) {
         if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
-        cache.set(entry[0], { text: entry[1], ...(entry[2] === true ? { regular: true } : {}) });
+        cache.set(entry[0], {
+          text: entry[1],
+          ...(entry[2] === true ? { regular: true } : {}),
+          ...(entry[3] === true ? { generated: true } : {}),
+        });
       }
     }
   } catch {
@@ -51,7 +55,7 @@ function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
   try {
-    const raw = JSON.stringify([...cache].map(([key, draft]) => [key, draft.text, ...(draft.regular ? [true] : [])]));
+    const raw = JSON.stringify([...cache].map(([key, draft]) => [key, draft.text, draft.regular, draft.generated]));
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
   } catch {
@@ -93,16 +97,25 @@ export function isRegularDraft(key: string): boolean {
   return loadDrafts().get(key)?.regular === true;
 }
 
+export function isGeneratedDraft(key: string): boolean {
+  return loadDrafts().get(key)?.generated === true;
+}
+
 export function markRegularDraft(key: string): void {
-  writeDraft(key, { text: storedDraft(key), regular: true });
+  writeDraft(key, { ...loadDrafts().get(key), text: storedDraft(key), regular: true });
 }
 
 export function forgetRegularDraftRoute(key: string): void {
-  if (isRegularDraft(key)) writeDraft(key, { text: storedDraft(key) });
+  const previous = loadDrafts().get(key);
+  if (previous?.regular) writeDraft(key, { text: previous.text, generated: previous.generated });
 }
 
-export function saveDraft(key: string, text: string): void {
-  writeDraft(key, { text: text.slice(0, DRAFT_MAX_CHARS), ...(isRegularDraft(key) ? { regular: true } : {}) });
+export function saveDraft(key: string, text: string, generated = false): void {
+  writeDraft(key, {
+    text: generated ? text : text.slice(0, DRAFT_MAX_CHARS),
+    ...(isRegularDraft(key) ? { regular: true } : {}),
+    ...(generated && text.trim() ? { generated: true } : {}),
+  });
 }
 
 function writeDraft(key: string, draft: Draft): void {
