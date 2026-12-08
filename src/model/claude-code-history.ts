@@ -10,8 +10,10 @@ export async function* claudeCodeHistory(
   sessionId: string,
   policyKey: string,
   beforeSeq?: number,
+  signal?: AbortSignal,
 ) {
   for (;;) {
+    signal?.throwIfAborted();
     const page = await sessions.getItems(sessionId, {
       messagesOnly: true,
       transcript: true,
@@ -43,32 +45,34 @@ export async function screenClaudeCodeHistory(
 ): Promise<{ allowed: ReadonlySet<string>; unavailable: boolean }> {
   const allowed = new Set<string>();
   let unavailable = false;
-  const pending = messages.flatMap((message) => {
-    const key = hashId([policyKey, message], 64);
+  async function check(batch: readonly string[]): Promise<HistoryVerdict> {
+    const key = hashId([policyKey, JSON.stringify(batch)], 64);
     const known = cache.get(key);
-    if (known === true) allowed.add(message);
-    return known === undefined ? [{ message, key }] : [];
-  });
-  async function review(batch: typeof pending): Promise<void> {
-    const verdict = await classify(batch.map(({ message }) => message));
-    if (verdict === "unavailable") {
-      unavailable = true;
-      return;
-    }
-    if (verdict !== "clean" && batch.length > 1) {
-      const midpoint = Math.ceil(batch.length / 2);
-      await review(batch.slice(0, midpoint));
-      if (!unavailable) await review(batch.slice(midpoint));
-      return;
-    }
-    for (const { message, key } of batch) {
-      const clean = verdict === "clean";
-      cache.set(key, clean);
-      if (clean) allowed.add(message);
-    }
+    if (known !== undefined) return known ? "clean" : "flagged";
+    const verdict = await classify(batch);
+    if (verdict === "unavailable") unavailable = true;
+    if (verdict === "clean" || verdict === "flagged") cache.set(key, verdict === "clean");
+    return verdict;
   }
-  for (let index = 0; index < pending.length && !unavailable; index += SCREENING_BATCH_SIZE) {
-    await review(pending.slice(index, index + SCREENING_BATCH_SIZE));
+
+  async function review(batch: readonly string[]): Promise<readonly string[]> {
+    if (!batch.length || unavailable) return [];
+    const verdict = await check(batch);
+    if (verdict === "clean") return batch;
+    if (unavailable || batch.length === 1) return [];
+    const midpoint = Math.ceil(batch.length / 2);
+    const left = await review(batch.slice(0, midpoint));
+    const right = await review(batch.slice(midpoint));
+    if (!left.length) return right;
+    if (!right.length) return left;
+
+    const combined = [...left, ...right];
+    if (combined.length < batch.length && (await check(combined)) === "clean") return combined;
+    return left.length >= right.length ? left : right;
+  }
+
+  for (let index = 0; index < messages.length && !unavailable; index += SCREENING_BATCH_SIZE) {
+    for (const message of await review(messages.slice(index, index + SCREENING_BATCH_SIZE))) allowed.add(message);
   }
   return { allowed, unavailable };
 }

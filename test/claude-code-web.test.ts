@@ -57,6 +57,7 @@ appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
 assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
+assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-risk"));
 
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
@@ -206,6 +207,11 @@ try {
   claimRuns = false;
   const claimThread = () => `web:alice:${randomUUID()}`;
   await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  assert.equal(
+    (await post("alice", { threadRef: claimThread(), model: "claude-code", surfaceBriefing: { name: "Briefing" } }))
+      .status,
+    403,
+  );
   const blockedThread = claimThread();
   const queuedDesktop = await post("alice", { threadRef: blockedThread }, "/api/turn", "desktop");
   assert.equal(queuedDesktop.status, 202);
@@ -235,6 +241,10 @@ try {
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
   assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
+  const briefed = await post("alice", { threadRef: claimThread(), surfaceBriefing: { name: "Briefing" } }).then(
+    waitFor,
+  );
+  assert.equal(isClaudeCodeModel(briefed.request.model), false);
   await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
   const active = await post("alice", { threadRef: newThread });
   const desktopSend = await post(
@@ -379,6 +389,13 @@ try {
   assert.equal(historyTimeout.result?.status, "refused");
   assert.match(historyTimeout.result.reason ?? "", /turn's time limit/);
   assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  const inboundTimeout = await post("alice", {
+    threadRef: claimThread(),
+    text: "!security-screen-hang",
+  }).then(waitFor);
+  assert.equal(inboundTimeout.result?.status, "refused");
+  assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
+  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
@@ -454,4 +471,14 @@ test("history screening isolates flagged text and reuses verdicts under the same
   assert.equal(calls, 0);
   await screenClaudeCodeHistory(messages, "other policy", cache, classify);
   assert.ok(calls > 0);
+});
+
+test("history screening never reconstructs a flagged combination from individually clean messages", async () => {
+  const cache = new LRUCache<string, boolean>({ max: 16 });
+  const messages = ["first", "second"];
+  const classify = async (batch: readonly string[]) => (batch.length > 1 ? ("flagged" as const) : ("clean" as const));
+  for (let i = 0; i < 2; i++) {
+    const result = await screenClaudeCodeHistory(messages, "policy", cache, classify);
+    assert.equal(result.allowed.size, 1);
+  }
 });

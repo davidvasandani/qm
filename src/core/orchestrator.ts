@@ -1,11 +1,5 @@
-import {
-  AUTOMATIC_CLAUDE_CODE_MODEL,
-  CLAUDE_CODE_MODEL,
-  claudeCodePrompt,
-  isClaudeCodeModel,
-  runClaudeCode,
-} from "../model/claude-code-cli.ts";
-import { claudeCodeHistory, screenClaudeCodeHistory } from "../model/claude-code-history.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
+import { handleClaudeCodeTurn } from "./orchestrator/claude-code-turn.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
@@ -252,7 +246,7 @@ import {
   renderProjectHomeChannel,
   type SystemContextBlocks,
 } from "./orchestrator/prompt-blocks.ts";
-import { createCompaction, MAX_CONTEXT_TOKENS } from "./orchestrator/compaction.ts";
+import { createCompaction } from "./orchestrator/compaction.ts";
 import { mintTurnCapabilities } from "./orchestrator/capability-tokens.ts";
 import {
   admitAudienceAndBudget,
@@ -949,6 +943,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reportFailure("orchestrator: persist security screen request snapshot", err);
         }
       };
+      const wallClockMs =
+        input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+      const deadline =
+        claudeCode && wallClockMs > 0
+          ? AbortSignal.timeout(Math.min(2_147_483_647, Math.ceil(wallClockMs)))
+          : undefined;
+      const claudeSignal = claudeCode
+        ? AbortSignal.any([input.cancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
+        : undefined;
+      const cancelledClaudeTurn = (sessionId?: string): TurnResult =>
+        input.shutdown?.aborted
+          ? { status: "queued", sessionId }
+          : {
+              status: "refused",
+              sessionId,
+              reason: deadline?.aborted
+                ? "Claude Code reached this turn's time limit."
+                : errMessage(claudeSignal?.reason),
+            };
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,
@@ -957,30 +970,42 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         (chunk: string) =>
           classifySecurityData(tenant, chunk, actor.id, scopeId, record, {
             ...screenTrace,
+            signal: claudeSignal,
             origin: input.origin.kind,
             ...context,
           });
-      const { flaggedScreenedInput, inputUnscreened, screenedClean } = await screenInboundInput({
-        deps,
-        input,
-        actor,
-        conversation,
-        homeChannelName: homeChannel?.channelName,
-        people,
-        scopeId,
-        resolution,
-        screenInbound,
-        replaysHeldInput,
-        enforceScreen,
-        failClosed: !!claudeCode,
-        ambientTurn,
-        sessionTurn,
-        swarmBinding,
-        classifyAs,
-        recordScreenRequest,
-        audit,
-        approvalGrantsFor,
-      });
+      let inbound: Awaited<ReturnType<typeof screenInboundInput>>;
+      try {
+        inbound = await withAbort(
+          () =>
+            screenInboundInput({
+              deps,
+              input,
+              actor,
+              conversation,
+              homeChannelName: homeChannel?.channelName,
+              people,
+              scopeId,
+              resolution,
+              screenInbound,
+              replaysHeldInput,
+              enforceScreen,
+              failClosed: !!claudeCode,
+              ambientTurn,
+              sessionTurn,
+              swarmBinding,
+              classifyAs,
+              recordScreenRequest,
+              audit,
+              approvalGrantsFor,
+            }),
+          claudeSignal,
+        );
+      } catch (error) {
+        if (!claudeSignal?.aborted) throw error;
+        return cancelledClaudeTurn(storedSession?.id);
+      }
+      const { flaggedScreenedInput, inputUnscreened, screenedClean } = inbound;
       if (claudeCode && enforceScreen && inputUnscreened)
         return {
           status: "refused",
@@ -1028,6 +1053,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               return unavailableApprovalRefusal(audit, session.id, "security-screen", heldReason, botRequester);
             const held = replayableRequest(input);
             const heldId = inputApprovalId(session.id, { ...held, origin: { ...held.origin, id: undefined } });
+            if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
             const approval = await issueApproval(heldId, {
               sessionId: session.id,
               command: "security-screen",
@@ -1083,207 +1109,36 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           }
         );
       }
-      if (claudeCode) {
-        const wallClockMs =
-          input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-        const deadline =
-          wallClockMs > 0 ? AbortSignal.timeout(Math.min(2_147_483_647, Math.ceil(wallClockMs))) : undefined;
-        const signal = AbortSignal.any(
-          [input.cancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value),
-        );
-        const session =
-          storedSession ??
-          (await deps.sessions.getOrCreateByThread(
-            conversation.threadRef,
-            "dm",
-            scopeId,
-            undefined,
-            "web",
-            sessionMode,
-          ));
-        screenSession.id = session.id;
-        const remainsPrivate = async () => {
-          const current = await deps.sessions.get(session.id);
-          return (
-            current &&
-            isPersonalClaudeCodeSession(current, scopeId) &&
-            (await deps.sessions.participantsOf(session.id)).every((participant) => samePerson(participant, actor.id))
-          );
-        };
-        const whilePrivate = <T>(fn: () => Promise<T>) =>
-          deps.advisoryLock.withLock("session-tree-admission", async () => ((await remainsPrivate()) ? fn() : null));
-        if (!(await remainsPrivate())) {
-          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
-        }
-        const writer: SessionWriter = {
-          sessionId: session.id,
-          ...(input.runId ? { turnId: input.runId } : {}),
-          ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
-        };
-        await deps.sessions.addParticipant(session.id, actor.id);
-        await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
-        if (!recoveredClaudeApproval && (input.approval || input.declinePendingApprovals)) {
-          const outcome = await applyClaudeCodeApprovals(session, writer);
-          if (outcome) return outcome;
-        }
-        const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
-        const priorReply = turnItems.find(isAgentReply);
-        if (priorReply?.text && (await whilePrivate(async () => true))) {
-          const priorUser = turnItems.find(isUserItem);
-          return {
-            status: "ok",
-            sessionId: session.id,
-            reply: priorReply.text,
-            sourceUserSeq: priorUser?.seq,
-            sourceAssistantEntrySeq: priorReply.seq,
-          };
-        }
-        const priorUser = turnItems.find(isUserItem);
-        const policyKey = hashId(
-          [
-            canonicalJson([
-              tenant.id,
-              scopeId,
-              deps.securityScreener?.policyIdentity ?? deps.securityScreener?.provider,
-              securityPolicy,
-            ]),
-          ],
-          64,
-        );
-        try {
-          let historyUnavailable = false;
-          const prepared = await withAbort(
-            () =>
-              claudeCodePrompt(
-                claudeCodeHistory(deps.sessions, session.id, policyKey, priorUser?.seq),
-                input.text,
-                MAX_CONTEXT_TOKENS,
-                async (messages) => {
-                  if (securityPolicy.screening === "off") return new Set(messages);
-                  const reviewHistory = () =>
-                    screenClaudeCodeHistory(messages, policyKey, claudeHistoryVerdicts, async (batch) => {
-                      signal.throwIfAborted();
-                      const payloads = securityScreenPayloads({
-                        text: "",
-                        externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
-                      });
-                      if (!payloads) return enforceScreen ? "oversize" : "clean";
-                      const verdict = await screenChunks(
-                        payloads,
-                        classifyAs({ hook: "user_input", surface: "web", sessionId: session.id, signal }),
-                        { batch: 4, stopOnStrict: false, signal },
-                      );
-                      if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
-                      return verdict.decision === "auto" ? "clean" : "flagged";
-                    });
-                  if (!enforceScreen) {
-                    void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
-                    return new Set(messages);
-                  }
-                  const screened = await reviewHistory();
-                  historyUnavailable = screened.unavailable;
-                  return screened.allowed;
-                },
-              ),
-            signal,
-          );
-          if (!prepared)
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "This message exceeds the Claude Code chat context limit.",
-            };
-          if (historyUnavailable)
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "QM could not screen earlier messages for Claude Code.",
-            };
-          const user =
-            priorUser ??
-            (await whilePrivate(() =>
-              deps.sessions.append(writer, {
-                kind: "UserMessage",
-                author: actor.id,
-                text: pgTextSafe(input.text),
-                body: {
-                  speakerId: actor.id,
-                  model: CLAUDE_CODE_MODEL,
-                  ...(enforceScreen ? { claudeCodeScreenedPolicy: policyKey } : {}),
-                },
-              }),
-            ));
-          if (!user)
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "Claude Code requires a private personal chat.",
-            };
-          if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
-          if (!session.title && !session.ephemeral)
+      if (claudeCode && claudeSignal) {
+        return handleClaudeCodeTurn({
+          deps,
+          input,
+          claudeCode,
+          signal: claudeSignal,
+          deadline,
+          tenant,
+          actorId: actor.id,
+          scopeId,
+          threadRef: conversation.threadRef,
+          storedSession,
+          sessionMode,
+          securityPolicy,
+          screenedClean,
+          recoveredApproval: recoveredClaudeApproval,
+          historyVerdicts: claudeHistoryVerdicts,
+          guidance: turnGuidance(resolution.guidance, undefined),
+          bindScreenSession: async (id) => {
+            screenSession.id = id;
+            await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
+          },
+          applyApprovals: applyClaudeCodeApprovals,
+          classifyHistory: (payload, sessionId) =>
+            classifyAs({ hook: "user_input", surface: "web", sessionId })(payload),
+          titleSession: async (session) => {
             await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
-          const text = await deps.advisoryLock.withLock(
-            `model:claude-code:${tenant.id}`,
-            async () => {
-              if (!(await whilePrivate(async () => true)))
-                throw new Error("Claude Code requires a private personal chat.");
-              return runClaudeCode(claudeCode, prepared, signal);
-            },
-            signal,
-          );
-          const reply = pgTextSafe(text);
-          const replyCheck = await deps.replyCheck?.({
-            surfaceName: "web",
-            guidance: turnGuidance(resolution.guidance, undefined),
-            input: input.text,
-            turn: {
-              tenant,
-              actorId: actor.id,
-              scopeLabel: scopeId,
-              sessionId: session.id,
-              runId: input.runId,
-              cancel: signal,
-            },
-          });
-          if (replyCheck?.enforce && (await replyCheck.check(reply)))
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "QM's reply check requires a revision. Try rephrasing your request.",
-            };
-          if (replyCheck && !replyCheck.enforce)
-            void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
-          signal.throwIfAborted();
-          const answer = await whilePrivate(() =>
-            deps.sessions.append(writer, {
-              kind: "AgentMessage",
-              text: reply,
-              body: { model: CLAUDE_CODE_MODEL },
-            }),
-          );
-          audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
-          if (!answer)
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "Claude Code requires a private personal chat.",
-            };
-          return {
-            status: "ok",
-            sessionId: session.id,
-            reply,
-            sourceUserSeq: user.seq,
-            sourceAssistantEntrySeq: answer.seq,
-          };
-        } catch (error) {
-          audit({ action: "model.claude-code", resource: session.id, status: "refused" });
-          if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
-          return {
-            status: "refused",
-            sessionId: session.id,
-            reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
-          };
-        }
+          },
+          audit,
+        });
       }
       const notebookOnly =
         input.memoryNotebookOnly === true ||

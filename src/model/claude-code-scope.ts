@@ -24,6 +24,7 @@ export function allowsClaudeCode(
     | "fireAndForget"
     | "conversationHeader"
     | "surfaceOrigin"
+    | "surfaceBriefing"
   > & { surface?: string; conversation: Pick<TurnRequest["conversation"], "kind" | "threadRef" | "audience"> },
 ): boolean {
   const { threadRef, kind, audience } = input.conversation;
@@ -51,6 +52,7 @@ export function allowsClaudeCode(
     !input.attachments?.length &&
     !input.fireAndForget &&
     !input.conversationHeader &&
+    !input.surfaceBriefing &&
     !input.surfaceOrigin
   );
 }
