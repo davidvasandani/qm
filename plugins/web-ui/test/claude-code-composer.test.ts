@@ -165,6 +165,41 @@ test("a generated regular prompt stays in the draft behind the model connection 
   }
 });
 
+test("a generated prompt edited during runtime setup is left unsent", async () => {
+  let runtimeStalled = false;
+  const configured = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config"))
+        return runtimeStalled ? configured.promise.then((response) => response.clone()) : Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    runtimeStalled = true;
+    window.dispatchEvent(new Event("model-account-changed"));
+    const pending = h.promptNewRegularChat("Compare the results");
+    await settle(() => h.visibleConversation().composer.state.draft === "Compare the results");
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.composer.state.draft, "Compare the results");
+    conversation.composer.state.draft = "Review this edit before sending";
+    configured.resolve(Response.json(runtimeConfig));
+    await pending;
+    assert.equal(conversation.composer.state.draft, "Review this edit before sending");
+    assert.equal(h.requests.includes("/api/turn"), false);
+  } finally {
+    configured.resolve(Response.json(runtimeConfig));
+    await h.close();
+  }
+});
+
 test("a started Claude Code chat sends while regular runtime configuration is loading", async () => {
   let runtimeStalled = false;
   const stalled = Promise.withResolvers<Response>();

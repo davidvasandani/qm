@@ -720,7 +720,12 @@ export async function promptNewRegularChat(text: string): Promise<void> {
   conversation.useRegularChat();
   conversation.composer.stageGeneratedDraft(text);
   await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
-  if (conversation.state.agent === agent && conversation.composer.currentModelOption())
+  if (
+    conversation.state.agent === agent &&
+    conversation.composer.state.draft === text &&
+    conversation.composer.state.attachments.length === 0 &&
+    conversation.composer.currentModelOption()
+  )
     await conversation.composer.submit();
 }
 
