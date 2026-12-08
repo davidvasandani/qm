@@ -43,14 +43,12 @@ interface ClaudeCodeTurn {
   guidance: ReturnType<typeof turnGuidance>;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (session: Session, writer: SessionWriter) => Promise<TurnResult | undefined>;
-  classifyHistory: (
-    payload: string,
-    sessionId: string,
-    signal: AbortSignal,
-  ) => Promise<SecurityScreenVerdict | undefined>;
+  classifyHistory: (payload: string, sessionId: string) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
 }
+
+const DEFAULT_CLAUDE_CODE_IDLE_MS = 10 * 60_000;
 
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {
   const {
@@ -152,10 +150,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
               screenClaudeCodeHistory(
                 messages,
                 hashId([policyKey, ...current], 64),
-                historyVerdicts,
-                async (batch, splitDeadline) => {
-                  const screenSignal = splitDeadline ? AbortSignal.any([signal, splitDeadline]) : signal;
-                  screenSignal.throwIfAborted();
+                enforceScreen ? historyVerdicts : undefined,
+                async (batch) => {
+                  signal.throwIfAborted();
                   const payloads = securityScreenPayloads({
                     text: "",
                     externalPromptData: [
@@ -169,12 +166,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                       const key = hashId([policyKey, "chunk", payload], 64);
                       const cached = historyVerdicts.get(key);
                       if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
-                      const result = await classifyHistory(payload, session.id, screenSignal);
+                      const result = await classifyHistory(payload, session.id);
                       if (enforceScreen && result && !result.unscreened)
                         historyVerdicts.set(key, result.decision === "auto");
                       return result;
                     },
-                    { batch: 4, stopOnStrict: false, signal: screenSignal },
+                    { batch: 4, stopOnStrict: false, signal },
                   );
                   if (verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";
@@ -228,12 +225,16 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const text = await deps.advisoryLock.withLock(
       `model:claude-code:${tenant.id}`,
       () =>
-        runClaudeCode(claudeCode, prepared, signal, async (spawn) => {
-          const dispatched = await whilePrivate(async () => {
-            spawn();
-            return true;
-          });
-          if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
+        runClaudeCode(claudeCode, prepared, {
+          signal,
+          idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
+          dispatch: async (spawn) => {
+            const dispatched = await whilePrivate(async () => {
+              spawn();
+              return true;
+            });
+            if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
+          },
         }),
       signal,
     );
@@ -285,6 +286,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (!signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
     audit({ action: "model.claude-code", resource: session.id, status: "refused" });
     if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
+    if (input.cancel?.aborted) return { status: "silent", sessionId: session.id, stopped: true };
     return {
       status: "refused",
       sessionId: session.id,

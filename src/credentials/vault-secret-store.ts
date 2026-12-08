@@ -18,7 +18,7 @@ export interface VaultSettings {
 const REQUEST_TIMEOUT_MS = 10_000;
 const LOGIN_RENEW_MARGIN_MS = 60_000;
 
-class VaultError extends Error {
+export class VaultError extends Error {
   readonly status: number;
   constructor(status: number, method: string, path: string, detail: string) {
     super(`Vault answered ${method} ${path} with ${status}: ${detail.slice(0, 200)}`);

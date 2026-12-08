@@ -7,6 +7,8 @@ import {
   deleteReplacedSecrets,
   type SecretStoreFactory,
 } from "../credentials/secret-store.ts";
+import { VaultError } from "../credentials/vault-secret-store.ts";
+import { errMessage } from "../util/errors.ts";
 import type { DurableMap } from "../persistence/durable-map.ts";
 import type { ModelProviderAvailability } from "./pi-models.ts";
 import { MODEL_PROVIDERS, type ModelProvider } from "./provider-endpoints.ts";
@@ -35,6 +37,15 @@ export interface ModelCredentialStore {
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
   statuses(): Promise<ModelCredentialStatus[]>;
   availability(): Promise<ModelProviderAvailability>;
+}
+
+function credentialReadFailure(error: unknown): string {
+  if (error instanceof VaultError) return `Vault HTTP ${error.status}`;
+  const detail = errMessage(error);
+  if (/VAULT_ADDR is not set|Vault token auth needs/.test(detail)) return "Vault is not configured";
+  if (/malformed encrypted secret|authenticate data/.test(detail)) return "encrypted credential could not be decoded";
+  if (error instanceof TypeError && detail === "fetch failed") return "credential backend connection failed";
+  return "credential backend read failed";
 }
 
 export function createModelCredentialStore(input: {
@@ -102,8 +113,10 @@ export function createModelCredentialStore(input: {
           if (filterLegacy)
             configured =
               saved?.legacyClaudeSubscription === undefined
-                ? await resolve(provider, saved).then(Boolean, () => {
-                    console.warn("[model] Could not classify the stored Anthropic credential");
+                ? await resolve(provider, saved).then(Boolean, (error: unknown) => {
+                    console.warn("[model] Could not classify the stored Anthropic credential", {
+                      reason: credentialReadFailure(error),
+                    });
                     return false;
                   })
                 : !saved.disabled && !saved.legacyClaudeSubscription;

@@ -28,12 +28,15 @@ async function invoke(
   signal?: AbortSignal,
   prompt?: string,
   dispatch?: Dispatch,
+  idleMs?: number,
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
   try {
     return await new Promise<string>((resolve, reject) => {
       const spawn = () => {
         signal?.throwIfAborted();
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        let timedOut = false;
         const child = execFile(
           config.bin,
           args,
@@ -46,6 +49,11 @@ async function invoke(
             signal,
           },
           (error, stdout, stderr) => {
+            clearTimeout(idleTimer);
+            if (timedOut) {
+              reject(new ClaudeCodeError("Claude Code stopped responding. Try again."));
+              return;
+            }
             if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
               const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(stdout));
               console.warn("[claude-code] process failed", {
@@ -62,6 +70,14 @@ async function invoke(
             } else resolve(stdout);
           },
         );
+        if (idleMs) {
+          idleTimer = setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGKILL");
+          }, idleMs);
+          idleTimer.unref();
+          child.stdout?.on("data", () => idleTimer?.refresh());
+        }
         child.stdin?.on("error", () => undefined);
         child.stdin?.end(prompt);
       };
@@ -171,7 +187,11 @@ export async function claudeCodePrompt(
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
-export async function runClaudeCode(config: Config, prompt: string, signal: AbortSignal, dispatch: Dispatch) {
+export async function runClaudeCode(
+  config: Config,
+  prompt: string,
+  { signal, dispatch, idleMs }: { signal: AbortSignal; dispatch: Dispatch; idleMs?: number },
+) {
   await withAbort(() => checkClaudeCodeAuth(config), signal);
   const stdout = await invoke(
     config,
@@ -198,6 +218,7 @@ export async function runClaudeCode(config: Config, prompt: string, signal: Abor
     signal,
     prompt,
     dispatch,
+    idleMs,
   );
   const result = terminalResult(stdout);
   if (

@@ -15,7 +15,12 @@ import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
-import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel, claudeCodePrompt } from "../src/model/claude-code-cli.ts";
+import {
+  AUTOMATIC_CLAUDE_CODE_MODEL,
+  isClaudeCodeModel,
+  claudeCodePrompt,
+  runClaudeCode,
+} from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
@@ -414,6 +419,45 @@ try {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
+  await writeFile(pauseFile, "");
+  try {
+    const stopping = await post("alice", { threadRef: claimThread() });
+    assert.equal(stopping.status, 202);
+    const { runId } = (await stopping.json()) as { runId: string };
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(20);
+    }
+    await access(join(home, "chat-active"));
+    assert.equal((await post("alice", { kind: "abort" }, `/api/runs/${runId}/signal`)).status, 200);
+    const stopped = await built.runs.waitFor(runId, 20_000);
+    assert.equal(stopped.result?.stopped, true);
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  await writeFile(pauseFile, "");
+  try {
+    await assert.rejects(
+      runClaudeCode(
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        JSON.stringify([{ role: "user", text: "hello" }]),
+        { signal: new AbortController().signal, dispatch: async (spawn) => spawn(), idleMs: 100 },
+      ),
+      /Claude Code stopped responding/,
+    );
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
   const retryThread = claimThread();
   const retrySession = await built.sessions.getOrCreateByThread(
     retryThread,

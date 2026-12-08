@@ -952,16 +952,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const claudeSignal = claudeCode
         ? AbortSignal.any([input.cancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
         : undefined;
-      const cancelledClaudeTurn = (sessionId?: string): TurnResult =>
-        input.shutdown?.aborted
-          ? { status: "queued", sessionId }
-          : {
-              status: "refused",
-              sessionId,
-              reason: deadline?.aborted
-                ? "Claude Code reached this turn's time limit."
-                : errMessage(claudeSignal?.reason),
-            };
+      const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
+        if (input.shutdown?.aborted) return { status: "queued", sessionId };
+        if (input.cancel?.aborted) return { status: "silent", sessionId, stopped: true };
+        return {
+          status: "refused",
+          sessionId,
+          reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
+        };
+      };
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,
@@ -1133,8 +1132,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
           },
           applyApprovals: applyClaudeCodeApprovals,
-          classifyHistory: (payload, sessionId, signal) =>
-            classifyAs({ hook: "user_input", surface: "web", sessionId, signal })(payload),
+          classifyHistory: (payload, sessionId) =>
+            classifyAs({ hook: "user_input", surface: "web", sessionId })(payload),
           titleSession: async (session) => {
             await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
           },
