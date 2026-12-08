@@ -399,11 +399,10 @@ try {
     "/api/turn",
     "desktop",
   );
-  const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
-  assert.notEqual(activeRun.id, desktop.id);
-  assert.equal(isClaudeCodeModel(desktop.request.model), false);
-  assert.equal(desktop.result?.status, "refused");
-  assert.match(desktop.result.reason ?? "", /Start a new chat/);
+  const activeRun = await waitFor(active);
+  assert.equal(activeRun.result?.status, "ok");
+  assert.equal(desktopSend.status, 400);
+  assert.match(await desktopSend.text(), /Start a new chat/);
   const newSession = await built.sessions.getByThread(newThread);
   assert.ok(newSession);
   await built.sessions.appendMany(

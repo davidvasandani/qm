@@ -9,7 +9,11 @@ import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { claudeCodeRoute, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
+import {
+  claudeCodeRoute,
+  isPersonalClaudeCodeSession,
+  isPinnedPrivateClaudeCodeChat,
+} from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -290,15 +294,18 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       error: "forbidden",
       message: "Claude Code is reserved for the owner’s personal web chat.",
     });
-  const claudeRoute =
-    approval || !browser
-      ? "regular"
-      : claudeCodeRoute(
-          tenantOf(ctx).id,
-          user,
-          { ...turn, attachments: undefined, regularChat: p.regularChat === true },
-          resolved.stored,
-        );
+  let claudeRoute: ReturnType<typeof claudeCodeRoute> = "regular";
+  if (!approval) {
+    if (browser)
+      claudeRoute = claudeCodeRoute(
+        tenantOf(ctx).id,
+        user,
+        { ...turn, attachments: undefined, regularChat: p.regularChat === true },
+        resolved.stored,
+      );
+    else if (resolved.stored && isPinnedPrivateClaudeCodeChat(resolved.stored, personalScope(user)))
+      claudeRoute = "incompatible";
+  }
   if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
   if (claudeRoute === "incompatible")
     return sendJson(ctx.res, 400, {
