@@ -1,4 +1,4 @@
-import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { samePerson } from "../directory/person.ts";
 import type { Run } from "../runs/run-store.ts";
 import type { TurnOrigin } from "../types.ts";
@@ -75,7 +75,7 @@ export function liveTurnOf(run: Run, handlesThisMessage = false): LiveTurn {
     modelAccount: run.request.modelAccount ?? "company",
     dedupKey: run.dedupKey ?? null,
     handlesThisMessage,
-    ...(run.request.model === CLAUDE_CODE_MODEL ? { steerable: false as const } : {}),
+    ...(isClaudeCodeModel(run.request.model) ? { steerable: false as const } : {}),
     ...(run.request.botActor ? { bot: true } : {}),
   };
 }

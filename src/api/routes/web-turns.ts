@@ -6,7 +6,7 @@ const FAILURE_HEADER_LINES = 5;
 import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type TurnRequest } from "../../types.ts";
-import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
 import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
@@ -268,7 +268,13 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   return submitTurn(
     ctx,
-    ownerClaudeCode ? { ...turn, model: CLAUDE_CODE_MODEL, midTurn: "queue" } : turn,
+    ownerClaudeCode
+      ? {
+          ...turn,
+          model: turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+          midTurn: "queue",
+        }
+      : turn,
     ownerClaudeCode,
   );
 }

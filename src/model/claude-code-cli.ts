@@ -9,6 +9,10 @@ import type { claudeCodeConfig } from "../config.ts";
 type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
 
 export const CLAUDE_CODE_MODEL = "claude-code";
+export const AUTOMATIC_CLAUDE_CODE_MODEL = "claude-code:auto";
+
+export const isClaudeCodeModel = (model: string | undefined): boolean =>
+  model === CLAUDE_CODE_MODEL || model === AUTOMATIC_CLAUDE_CODE_MODEL;
 const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue.";
 
 async function invoke(config: Config, args: string[], timeout: number, signal?: AbortSignal, prompt?: string) {
@@ -119,25 +123,26 @@ export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
   maxTokens: number,
-) {
-  const current = { message: JSON.stringify({ role: "user", text }), needsScreening: false };
-  let tokens = countTokens(`[${current.message}]`);
+  admitHistory: (message: string) => Promise<boolean> = async () => true,
+): Promise<string | null> {
+  const current = JSON.stringify({ role: "user", text });
+  let tokens = countTokens(`[${current}]`);
   if (tokens > maxTokens) return null;
   const newestFirst = [current];
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
-    tokens += countTokens(`${message},`);
-    if (tokens > maxTokens) break;
-    newestFirst.push({ message, needsScreening: item.needsScreening === true });
+    const next = tokens + countTokens(`${message},`);
+    if (next > maxTokens) break;
+    if (item.needsScreening && !(await admitHistory(message))) continue;
+    tokens = next;
+    newestFirst.push(message);
   }
   while (newestFirst.length > 1) {
-    const ordered = newestFirst.toReversed();
-    const prompt = `[${ordered.map((item) => item.message).join(",")}]`;
-    if (countTokens(prompt) <= maxTokens)
-      return { prompt, historyToScreen: ordered.filter((item) => item.needsScreening).map((item) => item.message) };
+    const prompt = `[${newestFirst.toReversed().join(",")}]`;
+    if (countTokens(prompt) <= maxTokens) return prompt;
     newestFirst.pop();
   }
-  return { prompt: `[${current.message}]`, historyToScreen: [] };
+  return `[${current}]`;
 }
 
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {

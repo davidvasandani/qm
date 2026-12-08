@@ -15,7 +15,7 @@ import type {
   TurnRequest,
   TurnResult,
 } from "../types.ts";
-import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { orgId as orgIdOf } from "../config.ts";
 import {
   actsAsScope,
@@ -1437,7 +1437,7 @@ export function createAppHelpers(deps: AppDeps, app: App) {
                   ...base,
                   ...(base.model === undefined &&
                   prior?.model !== undefined &&
-                  (prior.model !== CLAUDE_CODE_MODEL || base.clientSurface === "browser")
+                  (!isClaudeCodeModel(prior.model) || base.clientSurface === "browser")
                     ? { model: prior.model }
                     : {}),
                   ...(base.thinkingLevel === undefined && prior?.thinkingLevel !== undefined
@@ -1450,7 +1450,7 @@ export function createAppHelpers(deps: AppDeps, app: App) {
                 };
           } else if (
             completed &&
-            completed.request.model !== CLAUDE_CODE_MODEL &&
+            !isClaudeCodeModel(completed.request.model) &&
             !isSubagentThreadRef(completed.sessionId) &&
             signal.text?.trim()
           ) {

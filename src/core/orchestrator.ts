@@ -1,4 +1,10 @@
-import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
+import {
+  AUTOMATIC_CLAUDE_CODE_MODEL,
+  CLAUDE_CODE_MODEL,
+  claudeCodePrompt,
+  isClaudeCodeModel,
+  runClaudeCode,
+} from "../model/claude-code-cli.ts";
 import { claudeCodeHistory } from "../model/claude-code-history.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import {
@@ -356,6 +362,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const blobTransfer = deps.blobTransfer;
 
   const pendingCaptures = new Map<ScopeId, Promise<void>>();
+  const claudeHistoryVerdicts = new LRUCache<string, boolean>({ max: 1024 });
 
   const DIRECTORY_INDEX_TTL_MS = 5 * 60_000;
   const directoryIndexCache = new LRUCache<string, Map<string, DirectoryMember>>({
@@ -674,14 +681,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (admissionRefusal) return admissionRefusal;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
-      const claudeCode = input.model === CLAUDE_CODE_MODEL ? claudeCodeForTenant(tenant.id) : undefined;
+      const wantsClaudeCode = isClaudeCodeModel(input.model);
+      const cli = wantsClaudeCode ? claudeCodeForTenant(tenant.id) : undefined;
       if (
-        input.model === CLAUDE_CODE_MODEL &&
-        (!claudeCode ||
+        wantsClaudeCode &&
+        (!cli ||
           external ||
           sessionTurn ||
           input.swarm ||
-          !allowsClaudeCode(claudeCode.owner, actor.id, scopeId, {
+          !allowsClaudeCode(cli.owner, actor.id, scopeId, {
             ...input,
             conversation: {
               ...conversation,
@@ -691,8 +699,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       ) {
         return { status: "refused", reason: "Claude Code is reserved for the owner’s personal web chat." };
       }
-      if (claudeCode && !(await usesClaudeCodeRoute(deps.sessions, storedSession, scopeId)))
+      const claudeCode = cli && (await usesClaudeCodeRoute(deps.sessions, storedSession, scopeId)) ? cli : undefined;
+      if (
+        wantsClaudeCode &&
+        !claudeCode &&
+        (input.model !== AUTOMATIC_CLAUDE_CODE_MODEL ||
+          !storedSession ||
+          !isPersonalClaudeCodeSession(storedSession, scopeId))
+      )
         return { status: "refused", reason: "This conversation already uses its original chat model." };
+      if (wantsClaudeCode) input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : undefined };
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;
@@ -1084,10 +1100,41 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           };
         }
         const priorUser = turnItems.find(isUserItem);
+        let historyUnavailable = false;
         const prepared = await claudeCodePrompt(
           claudeCodeHistory(deps.sessions, session.id, priorUser?.seq),
           input.text,
           MAX_CONTEXT_TOKENS,
+          async (message) => {
+            if (securityPolicy.screening === "off") return true;
+            const key = hashId(
+              [tenant.id, scopeId, deps.securityScreener?.provider ?? "", canonicalJson(securityPolicy), message],
+              64,
+            );
+            const known = claudeHistoryVerdicts.get(key);
+            if (known !== undefined) return known;
+            const payloads = securityScreenPayloads({
+              text: "",
+              externalPromptData: [{ source: "claude-code-chat-history", content: message }],
+            });
+            const verdict = payloads?.length
+              ? await screenChunks(
+                  payloads,
+                  classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }),
+                  {
+                    batch: 4,
+                    stopOnStrict: false,
+                  },
+                )
+              : undefined;
+            if (!verdict || verdict.unscreened) {
+              if (enforceScreen) historyUnavailable = true;
+              return !enforceScreen;
+            }
+            const allowed = verdict.decision === "auto";
+            claudeHistoryVerdicts.set(key, allowed);
+            return allowed;
+          },
         );
         if (!prepared)
           return {
@@ -1095,24 +1142,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             sessionId: session.id,
             reason: "This message exceeds the Claude Code chat context limit.",
           };
-        if (securityPolicy.screening !== "off" && prepared.historyToScreen.length) {
-          const payloads = securityScreenPayloads({
-            text: "",
-            externalPromptData: [{ source: "claude-code-chat-history", content: prepared.historyToScreen.join("\n") }],
-          });
-          const verdict = payloads?.length
-            ? await screenChunks(payloads, classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }), {
-                batch: 4,
-                stopUnclean: enforceScreen,
-              })
-            : undefined;
-          if (enforceScreen && (verdict?.decision !== "auto" || verdict.unscreened))
-            return {
-              status: "refused",
-              sessionId: session.id,
-              reason: "QM could not clear earlier messages for Claude Code under the current screening policy.",
-            };
-        }
+        if (historyUnavailable)
+          return {
+            status: "refused",
+            sessionId: session.id,
+            reason: "QM could not screen earlier messages for Claude Code.",
+          };
         const user =
           priorUser ??
           (await whilePrivate(() =>
@@ -1141,7 +1176,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             async () => {
               if (!(await whilePrivate(async () => true)))
                 throw new Error("Claude Code requires a private personal chat.");
-              return runClaudeCode(claudeCode, prepared.prompt, signal);
+              return runClaudeCode(claudeCode, prepared, signal);
             },
             signal,
           );

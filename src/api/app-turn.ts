@@ -3,7 +3,7 @@ import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-s
 import { externalSlackRequestAllowed } from "../resolution/external-slack.ts";
 import { createPersonNames } from "../identity/person-names.ts";
 import { cleanDisplayName } from "../identity/user-store.ts";
-import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { turnModelRefusal } from "./runtime-config.ts";
 import type { Run } from "../runs/run-store.ts";
 import {
@@ -1008,8 +1008,8 @@ export function createTurnMethods(
         const own = await methods.turn({
           ...request,
           text: signal.text ?? "",
-          ...(run.request.model === CLAUDE_CODE_MODEL && request.clientSurface === "browser"
-            ? { model: CLAUDE_CODE_MODEL }
+          ...(isClaudeCodeModel(run.request.model) && request.clientSurface === "browser"
+            ? { model: AUTOMATIC_CLAUDE_CODE_MODEL }
             : {}),
           ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),
           midTurn: route.reason === "bot-turn" && !remark ? "steer" : "queue",

@@ -13,7 +13,7 @@ import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
-import { claudeCodePrompt } from "../src/model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel, claudeCodePrompt } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
@@ -54,6 +54,7 @@ const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
+assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
 
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
@@ -154,7 +155,7 @@ try {
   await writeFile(authMethod, "oauth_token");
   assert.equal((await built.modelCredentials.availability()).anthropic, false);
   const welcome = await post("alice", { threadRef: `web:alice:welcome:${randomUUID()}` }).then(waitFor);
-  assert.equal(welcome.request.model, "claude-code");
+  assert.equal(welcome.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(welcome.result?.status, "ok");
   const finished = await send();
   assert.equal(
@@ -205,7 +206,7 @@ try {
   );
   const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
   assert.notEqual(activeRun.id, desktop.id);
-  assert.notEqual(desktop.request.model, "claude-code");
+  assert.equal(isClaudeCodeModel(desktop.request.model), false);
   const newSession = await built.sessions.getByThread(newThread);
   assert.ok(newSession);
   await built.sessions.appendMany(
@@ -216,8 +217,16 @@ try {
       body: { model: "claude-code" },
     })),
   );
+  await built.sessions.append(
+    { sessionId: newSession.id },
+    {
+      kind: "AgentMessage",
+      text: "exclude this historical !security-risk",
+      body: { model: "claude-code" },
+    },
+  );
   const continued = await post("alice", { threadRef: newThread }).then(waitFor);
-  assert.equal(continued.request.model, "claude-code");
+  assert.equal(continued.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(continued.result?.status, "ok", JSON.stringify(continued.result));
   assert.equal(await readFile(join(home, "desktop-seen"), "utf8"), "yes");
   const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
@@ -225,6 +234,16 @@ try {
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
+  claimRuns = false;
+  const newMixedThread = `web:alice:${randomUUID()}`;
+  const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
+  const browserSecond = await post("alice", { threadRef: newMixedThread });
+  claimRuns = true;
+  const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
+  assert.equal(firstRegular.result?.status, "ok");
+  assert.equal(secondRegular.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(secondRegular.result?.status, "ok");
+  assert.notEqual(secondRegular.result?.reply, "reply from CLI");
   const sharedThread = `web:alice:${randomUUID()}`;
   const pauseFile = join(home, "pause-chat");
   await writeFile(pauseFile, "");
@@ -278,7 +297,7 @@ try {
   });
   assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
   const standard = await post("alice", { threadRef }).then(waitFor);
-  assert.notEqual(standard.request.model, "claude-code");
+  assert.equal(isClaudeCodeModel(standard.request.model), false);
   const legacyThread = `web:alice:${randomUUID()}`;
   const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.append(
@@ -288,14 +307,14 @@ try {
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
-  assert.notEqual(continuedLegacy.request.model, "claude-code");
+  assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {
   const text = "current";
   const current = JSON.stringify([{ role: "user", text }]);
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
-  assert.equal((await claudeCodePrompt(older, text, countTokens(current)))?.prompt, current);
+  assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
 });
 

@@ -287,7 +287,7 @@ export function validateWebTurnModelOptions(
   return null;
 }
 
-import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 
 export async function turnModelRefusal(
   deps: AppDeps,
@@ -296,7 +296,7 @@ export async function turnModelRefusal(
   individualAuth: boolean,
   purpose: TurnRuntimePurpose | undefined,
 ): Promise<string | null> {
-  if (req.model === CLAUDE_CODE_MODEL && req.surface === "web") return null;
+  if (isClaudeCodeModel(req.model) && req.surface === "web") return null;
   const org = orgScope();
   const scope = conversationScope(req.conversation, actorId);
   const requested: Partial<RuntimeChoice> = {
