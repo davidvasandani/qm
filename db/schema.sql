@@ -4387,6 +4387,8 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
+CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (((request)::jsonb ->> 'model'::text) = ANY (ARRAY['claude-code'::text, 'claude-code:auto'::text])));
+
 CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND (((request)::jsonb ->> 'model'::text) = ANY (ARRAY['claude-code'::text, 'claude-code:auto'::text])));
 
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
@@ -5742,4 +5744,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-index-claude-code-claims', 'a2826f8a758355f96831be6ebce78a34b3a31d8e0df13cb812e1ff2e7c7a1953');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-serialize-claude-code-claims', '8cc2aaee5760d8e59e7683a791f773dfa18eee1984ad5cbe96d5602a685a339d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-pending-claude-code-claims', 'c054d6b364992c9194c8267bdf5f0ce8535bd2fdd573cc0069c478e43c470af7');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-serialize-claude-code-claims', '8cc2aaee5760d8e59e7683a791f773dfa18eee1984ad5cbe96d5602a685a339d');

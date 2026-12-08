@@ -19,6 +19,7 @@ import { hashId } from "../../util/crypto.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
 import { canonicalJson } from "../../../cli/src/canonical-json.ts";
 import { pgTextSafe } from "../../util/text.ts";
+import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
 import type { turnGuidance } from "./reply-check.ts";
 import { screenChunks } from "./security-screen.ts";
@@ -132,29 +133,35 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
             const reviewHistory = () =>
-              screenClaudeCodeHistory(messages, policyKey, historyVerdicts, async (batch) => {
-                signal.throwIfAborted();
-                const payloads = securityScreenPayloads({
-                  text: "",
-                  externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
-                });
-                if (!payloads) return enforceScreen ? "oversize" : "clean";
-                const verdict = await screenChunks(
-                  payloads,
-                  async (payload) => {
-                    const key = hashId([policyKey, "chunk", payload], 64);
-                    const cached = historyVerdicts.get(key);
-                    if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
-                    const result = await classifyHistory(payload, session.id);
-                    if (enforceScreen && result && !result.unscreened)
-                      historyVerdicts.set(key, result.decision === "auto");
-                    return result;
-                  },
-                  { batch: 4, stopOnStrict: false, signal },
-                );
-                if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
-                return verdict.decision === "auto" ? "clean" : "flagged";
-              });
+              screenClaudeCodeHistory(
+                messages,
+                policyKey,
+                historyVerdicts,
+                async (batch) => {
+                  signal.throwIfAborted();
+                  const payloads = securityScreenPayloads({
+                    text: "",
+                    externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
+                  });
+                  if (!payloads) return enforceScreen ? "oversize" : "clean";
+                  const verdict = await screenChunks(
+                    payloads,
+                    async (payload) => {
+                      const key = hashId([policyKey, "chunk", payload], 64);
+                      const cached = historyVerdicts.get(key);
+                      if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
+                      const result = await classifyHistory(payload, session.id);
+                      if (enforceScreen && result && !result.unscreened)
+                        historyVerdicts.set(key, result.decision === "auto");
+                      return result;
+                    },
+                    { batch: 4, stopOnStrict: false, signal },
+                  );
+                  if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
+                  return verdict.decision === "auto" ? "clean" : "flagged";
+                },
+                MAX_DOCUMENT_TEXT_CHARS,
+              );
             if (!enforceScreen) {
               void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
               return messages;

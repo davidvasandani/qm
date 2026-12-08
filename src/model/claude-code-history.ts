@@ -39,6 +39,7 @@ export async function screenClaudeCodeHistory(
   policyKey: string,
   cache: LRUCache<string, boolean>,
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
+  maxChars = Number.POSITIVE_INFINITY,
 ): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
@@ -64,9 +65,17 @@ export async function screenClaudeCodeHistory(
 
     const combined = [...left, ...right];
     if (combined.length < batch.length && (await check(combined)) === "clean") return combined;
-    return left.length >= right.length ? left : right;
+    return left.length > right.length ? left : right;
   }
 
-  const allowed = await review(messages);
+  let start = messages.length;
+  let chars = 0;
+  while (start > 0) {
+    const next = messages[start - 1]!.length + (start === messages.length ? 0 : 1);
+    if (chars + next > maxChars) break;
+    chars += next;
+    start--;
+  }
+  const allowed = await review(messages.slice(start));
   return { allowed, unavailable };
 }

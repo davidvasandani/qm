@@ -330,10 +330,10 @@ async function buildInboundScreen(turn: InboundScreenTurn) {
   const screened = screenedFields(input, turn.homeChannelName, turn.people);
   const blobTransfer = deps.blobTransfer;
   let overheard: OverheardEntryPayload[] = [];
-  if (screenInbound) {
+  if (screenInbound && conversation.kind !== "dm" && screened.overheard.length) {
     const existingSession = await deps.sessions.getByThread(conversation.threadRef);
     const recorded = recordedMessageTimestamps(existingSession ? await deps.sessions.getItems(existingSession.id) : []);
-    overheard = conversation.kind === "dm" ? [] : selectOverheardToImport(screened.overheard, recorded);
+    overheard = selectOverheardToImport(screened.overheard, recorded);
   }
   let hasUnscreenableAttachment = false;
   const screenedAttachments: string[] = [];

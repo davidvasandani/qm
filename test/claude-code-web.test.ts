@@ -516,3 +516,17 @@ test("history screening sees chronological order and repeated messages", async (
     ["old", "old", "new", "current"],
   );
 });
+
+test("history screening keeps the newest complete messages within the screener limit", async () => {
+  const result = await screenClaudeCodeHistory(
+    ["an older message", "newer", "newest"],
+    "policy",
+    new LRUCache<string, boolean>({ max: 16 }),
+    async (batch) => {
+      assert.equal(batch.join("\n").length, 12);
+      return "clean";
+    },
+    12,
+  );
+  assert.deepEqual(result.allowed, ["newer", "newest"]);
+});
