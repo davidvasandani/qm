@@ -64,12 +64,13 @@ let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
 const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
+const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
 if (existsSync(process.env.HOME + "/expect-guidance")) {
   assert.ok(messages.some(message => message.role === "system" && message.text.includes("Answer precisely.")));
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
-assert.ok(revising || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
+assert.ok(revising || continuing || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
@@ -84,7 +85,7 @@ mkdirSync(lock);
 try {
   while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
-  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : "reply from CLI"}));
+  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : continuing ? "continued reply from CLI" : "reply from CLI"}));
 } finally {
   rmdirSync(lock);
 }
@@ -675,28 +676,40 @@ try {
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
-    await built.decisions.saveRule(
-      testTenant,
-      {
-        id: "cli-reply-check",
-        hook: "turn_end",
-        question: "Should the draft be revised?",
-        options: {
-          keep: { description: "Keep", action: "keep" },
-          revise: { description: "Revise", action: "retry", message: "Revise the draft" },
-        },
-        model: { provider: "gw", model: "test" },
-        mode: "enforce",
-        onError: "keep",
+    const rule = {
+      id: "cli-reply-check",
+      hook: "turn_end",
+      question: "Should the draft be revised?",
+      options: {
+        keep: { description: "Keep", action: "keep" },
+        revise: { description: "Revise", action: "retry", message: "Revise the draft" },
       },
-      by,
-    );
+      model: { provider: "gw", model: "test" },
+      mode: "enforce",
+      onError: "keep",
+    } as const;
+    await built.decisions.saveRule(testTenant, rule, by);
     await built.config.setSoul(personalScope("alice"), "Answer precisely.");
     await writeFile(join(home, "expect-guidance"), "");
     try {
       const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
       assert.equal(checked.result?.status, "ok");
       assert.equal(checked.result.reply, "revised reply from CLI");
+      checks = 0;
+      await built.decisions.saveRule(
+        testTenant,
+        {
+          ...rule,
+          options: {
+            ...rule.options,
+            revise: { description: "Continue", action: "prod", message: "Continue the draft" },
+          },
+        },
+        by,
+      );
+      const continuedReply = await post("alice", { threadRef: claimThread() }).then(waitFor);
+      assert.equal(continuedReply.result?.status, "ok");
+      assert.equal(continuedReply.result.reply, "continued reply from CLI");
     } finally {
       await unlink(join(home, "expect-guidance"));
     }

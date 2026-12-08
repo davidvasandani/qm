@@ -978,14 +978,35 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
            WHERE waiting.tenant_id=tenants.tenant_id
              AND waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
            ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
-         ) head       ), candidates AS MATERIALIZED (
+         ) head
+       ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
-         FROM eligible e JOIN runs candidate USING (tenant_id,id)
-         WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
-           COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
-         )
-         ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
+         FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
+  AND NOT EXISTS (
+    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
+      AND (sibling.status='running' OR (sibling.status='pending'
+        AND (sibling.retry_after > $3 OR (CASE
+    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
+    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
+    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
+    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
+    OFFSET 0
+  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+           AND CASE WHEN NOT EXISTS (SELECT 1 FROM queued_claude_tenants) THEN true
+             ELSE COALESCE(candidate.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
+               OR (candidate.tenant_id,candidate.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
+           END
+         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+         FOR UPDATE SKIP LOCKED LIMIT $4
        ), picked AS (
          SELECT c.tenant_id, c.id FROM candidates c
          WHERE CASE WHEN c.model IN ('claude-code','claude-code:auto')
@@ -5785,5 +5806,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-index-claude-code-claims', 'a2826f8a758355f96831be6ebce78a34b3a31d8e0df13cb812e1ff2e7c7a1953');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-pending-claude-code-claims', 'c054d6b364992c9194c8267bdf5f0ce8535bd2fdd573cc0069c478e43c470af7');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-serialize-claude-code-claims', '4a7d4af5aca53cac429bd963b59fa237443e9d7d313b22ae13107efe51934a92');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-serialize-claude-code-claims', 'fc2693baf4917619cc9eaaf98e3ba9558ab862aa588a5e9129f3c5ac287b8775');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-session-claude-code-route', 'a76e2d4ad254cb95a081aadf440cf47f40dcbcdf518091e49244287fc88e3188');

@@ -73,14 +73,35 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
            WHERE waiting.tenant_id=tenants.tenant_id
              AND waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
            ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
-         ) head       ), candidates AS MATERIALIZED (
+         ) head
+       ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
-         FROM eligible e JOIN runs candidate USING (tenant_id,id)
-         WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
-           COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
-         )
-         ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
+         FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
+  AND NOT EXISTS (
+    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
+      AND (sibling.status='running' OR (sibling.status='pending'
+        AND (sibling.retry_after > $3 OR (CASE
+    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
+    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
+    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
+    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
+    OFFSET 0
+  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+           AND CASE WHEN NOT EXISTS (SELECT 1 FROM queued_claude_tenants) THEN true
+             ELSE COALESCE(candidate.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
+               OR (candidate.tenant_id,candidate.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
+           END
+         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+         FOR UPDATE SKIP LOCKED LIMIT $4
        ), picked AS (
          SELECT c.tenant_id, c.id FROM candidates c
          WHERE CASE WHEN c.model IN ('claude-code','claude-code:auto')

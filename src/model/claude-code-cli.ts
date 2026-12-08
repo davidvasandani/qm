@@ -1,3 +1,4 @@
+import type { ReplyVerdict } from "../agent/agent.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -222,10 +223,13 @@ export async function claudeCodePrompt(
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
-export function claudeCodeRevisionPrompt(prepared: string, draft: string, feedback: string, maxTokens: number) {
+export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdict: ReplyVerdict, maxTokens: number) {
   const revision = JSON.stringify({
     role: "user",
-    text: `QM's reply check requested a revision. ${feedback} Write the full reply again.`,
+    text:
+      verdict.action === "prod"
+        ? `QM's reply check requested that you continue. ${verdict.message} Return the complete reply, including the draft above.`
+        : `QM's reply check requested a revision. ${verdict.message} Write the full reply again.`,
   });
   const earlierDraft = JSON.stringify({ role: "assistant", text: draft });
   const prompt = `${prepared.slice(0, -1)},${earlierDraft},${revision}]`;

@@ -258,19 +258,23 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       },
     });
     if (replyCheck?.enforce) {
-      for (let revision = 0; ; revision++) {
+      const checked = { retry: 0, prod: 0 };
+      for (;;) {
         const verdict = await withAbort(() => replyCheck.check(reply), signal);
-        if (verdict?.action !== "retry") break;
+        if (!verdict) break;
         const prompt =
-          revision < REPLY_CHECK_LIMITS.retry
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict.message, MAX_CONTEXT_TOKENS)
+          checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, MAX_CONTEXT_TOKENS)
             : null;
-        if (!prompt)
+        if (!prompt) {
+          if (verdict.action === "prod") break;
           return {
             status: "refused",
             sessionId: session.id,
             reason: "QM's reply check could not get a passing revision. Try rephrasing your request.",
           };
+        }
+        checked[verdict.action]++;
         reply = pgTextSafe(await ask(prompt));
       }
     }

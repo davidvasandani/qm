@@ -66,7 +66,7 @@ export async function getModelProviders(ctx: ApiCtx): Promise<void> {
   const cached =
     ctx.url.searchParams.get("catalog") === "cached" ? cachedModelCatalog(ctx.deps.modelCredentialFetch) : undefined;
   const [providers, models] = await Promise.all([
-    ctx.deps.modelCredentials.statuses(),
+    ctx.deps.modelCredentials.statuses(true),
     cached?.models ?? selectableModelCatalog(ctx.deps.modelCredentialFetch),
   ]);
   return sendJson(ctx.res, 200, {
@@ -105,7 +105,7 @@ export async function putModelProvider(ctx: ApiCtx): Promise<void> {
     scopeLabel: orgScope(ctx.deps),
     ...(moved.length ? { detail: moved.map((m) => `${m.setting}: ${m.from} -> ${m.to}`).join("; ") } : {}),
   });
-  const status = (await ctx.deps.modelCredentials.statuses()).find((item) => item.provider === provider);
+  const status = (await ctx.deps.modelCredentials.statuses(true)).find((item) => item.provider === provider);
   return sendJson(ctx.res, 200, { ok: true, status, moved });
 }
 
