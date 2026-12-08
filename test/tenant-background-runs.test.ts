@@ -160,6 +160,29 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("fills a regular claim when another worker holds the oldest regular row", async () => {
+    const [firstRun, secondRun] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: "regular-first", request: turn("first") })).run,
+      (await store.runs.enqueue({ sessionId: "regular-second", request: turn("second") })).run,
+    ]);
+    await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "first", now]);
+        assert.equal(first.rows[0]?.id, firstRun.id);
+        const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second", now]);
+        assert.equal(second[0]?.id, secondRun.id);
+      }),
+    );
+    await withTenant(A, async () => {
+      for (const { id } of [firstRun, secondRun]) {
+        const claimed = await store.runs.get(id);
+        assert.ok(claimed?.leaseToken);
+        await store.runs.complete(id, claimed.leaseToken, { status: "silent" });
+      }
+    });
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });

@@ -927,11 +927,19 @@ CREATE FUNCTION public.claim_render_scratch_bodies_tenants() RETURNS TABLE(tenan
     AS $$ SELECT DISTINCT tenant_id, 'render_scratch_bodies'::text FROM render_scratch_bodies WHERE true AND tenant_id IN (SELECT qm_serving_tenants()) $$;
 
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH RECURSIVE serving AS MATERIALIZED (
-         SELECT id FROM qm_serving_tenants() AS tenants(id)
-       ), queue_probes(tenant_id) AS (
+    AS $_$
+    DECLARE
+      cli record;
+      claimed integer;
+      remaining integer := $4;
+      serving_ids uuid[];
+    BEGIN
+      IF remaining <= 0 THEN RETURN; END IF;
+      serving_ids := ARRAY(SELECT qm_serving_tenants());
+      FOR cli IN
+        WITH RECURSIVE queue_probes(tenant_id) AS (
          (SELECT pending.tenant_id FROM runs pending
           WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
           ORDER BY pending.tenant_id LIMIT 1)
@@ -939,7 +947,7 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
          SELECT pending.tenant_id FROM queue_probes probe
          CROSS JOIN LATERAL (
            SELECT tenant.id FROM tenants tenant
-           WHERE tenant.id > probe.tenant_id AND qm_tenant_is_serving(tenant.settings, qm_boot_tenant())
+           WHERE tenant.id > probe.tenant_id AND tenant.id = ANY(serving_ids)
            ORDER BY tenant.id LIMIT 1
          ) next_serving
          CROSS JOIN LATERAL (
@@ -949,54 +957,49 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
            ORDER BY queued.tenant_id LIMIT 1
          ) pending
        ), queued_claude_tenants AS MATERIALIZED (
-         SELECT tenant_id FROM queue_probes WHERE tenant_id IN (SELECT id FROM serving)
+         SELECT probe.tenant_id FROM queue_probes probe WHERE probe.tenant_id = ANY(serving_ids)
        ), eligible AS NOT MATERIALIZED (
          SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
            AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
        ), available_tenants AS MATERIALIZED (
          SELECT queued.tenant_id FROM queued_claude_tenants queued
          WHERE qm_claude_code_slot_available(queued.tenant_id, true)
-       ), waiting_claude AS MATERIALIZED (
-         SELECT head.tenant_id, head.id
-         FROM available_tenants tenants
-         CROSS JOIN LATERAL (
-           SELECT waiting.tenant_id, waiting.id FROM eligible waiting
-           WHERE waiting.tenant_id=tenants.tenant_id
-             AND qm_run_uses_claude_code(waiting.request)
-           ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
-         ) head
-       ), regular_candidates AS MATERIALIZED (
-         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
-           false AS uses_claude_code
-         FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
-           AND NOT qm_run_uses_claude_code(candidate.request)
-           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
-           AND candidate.tenant_id IN (SELECT id FROM serving)
-         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
-         LIMIT $4
-       ), claude_candidates AS MATERIALIZED (
-         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
-           true AS uses_claude_code
-         FROM waiting_claude waiting JOIN runs candidate USING (tenant_id, id)
-         WHERE candidate.status='pending'
-       ), ordered_candidates AS (
-         SELECT * FROM regular_candidates
-         UNION ALL
-         SELECT * FROM claude_candidates
-       ), candidates AS MATERIALIZED (
-         SELECT candidate.tenant_id, candidate.id, ordered.uses_claude_code
-         FROM ordered_candidates ordered JOIN runs candidate USING (tenant_id, id)
-         WHERE candidate.status='pending'
-         ORDER BY ordered.claim_priority, ordered.created_at, ordered.seq
-         FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
-       ), picked AS (
-         SELECT c.tenant_id, c.id FROM candidates c
-         WHERE CASE WHEN c.uses_claude_code
-           THEN qm_try_claude_code_slot(c.tenant_id) ELSE true END
-       )
-       UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
-         attempts=attempts+1, started_at=COALESCE(started_at,$3)
-       FROM picked WHERE runs.tenant_id = picked.tenant_id AND runs.id = picked.id RETURNING runs.tenant_id, runs.id $_$;
+        )
+        SELECT head.* FROM available_tenants tenants
+        CROSS JOIN LATERAL (
+          SELECT waiting.tenant_id, waiting.id, waiting.claim_priority, waiting.created_at, waiting.seq
+          FROM eligible waiting
+          WHERE waiting.tenant_id=tenants.tenant_id AND qm_run_uses_claude_code(waiting.request)
+          ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
+        ) head
+        ORDER BY head.claim_priority, head.created_at, head.seq
+      LOOP
+        RETURN QUERY SELECT * FROM qm_claim_regular_runs(
+          $1, $2, $3, remaining, serving_ids, cli.claim_priority, cli.created_at, cli.seq
+        );
+        GET DIAGNOSTICS claimed = ROW_COUNT;
+        remaining := remaining - claimed;
+        IF remaining <= 0 THEN RETURN; END IF;
+
+        RETURN QUERY
+          WITH picked AS (
+            SELECT candidate.tenant_id, candidate.id FROM runs candidate
+            WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
+              AND qm_run_uses_claude_code(candidate.request)
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
+            attempts=attempts+1, started_at=COALESCE(started_at,$3)
+          FROM picked WHERE runs.tenant_id=picked.tenant_id AND runs.id=picked.id
+            AND qm_try_claude_code_slot(picked.tenant_id)
+          RETURNING runs.tenant_id, runs.id;
+        IF FOUND THEN remaining := remaining - 1; END IF;
+        IF remaining <= 0 THEN RETURN; END IF;
+      END LOOP;
+
+      RETURN QUERY SELECT * FROM qm_claim_regular_runs($1, $2, $3, remaining, serving_ids);
+    END
+    $_$;
 
 CREATE FUNCTION public.claim_sandbox_defaults() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1507,6 +1510,25 @@ BEGIN
   RETURN bound::uuid;
 END $$;
 
+CREATE FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer DEFAULT NULL::integer, before_created bigint DEFAULT NULL::bigint, before_seq bigint DEFAULT NULL::bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH picked AS (
+        SELECT candidate.tenant_id, candidate.id FROM runs candidate
+        WHERE candidate.status='pending' AND candidate.retry_after <= $3
+          AND NOT qm_run_uses_claude_code(candidate.request)
+          AND candidate.tenant_id = ANY($5)
+          AND ($6 IS NULL OR (candidate.claim_priority, candidate.created_at, candidate.seq) < ($6, $7, $8))
+          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
+        ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+        FOR UPDATE SKIP LOCKED LIMIT $4
+      )
+      UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
+        attempts=attempts+1, started_at=COALESCE(started_at,$3)
+      FROM picked WHERE runs.tenant_id=picked.tenant_id AND runs.id=picked.id RETURNING runs.tenant_id, runs.id
+    $_$;
+
 CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, uses_claude_code boolean) RETURNS boolean
     LANGUAGE sql STABLE
     SET search_path TO 'public', 'pg_temp'
@@ -1837,7 +1859,8 @@ CREATE FUNCTION public.qm_serving_tenants() RETURNS SETOF uuid
     SET search_path TO 'public', 'pg_temp'
     AS $$
       BEGIN
-        RETURN QUERY SELECT id FROM tenants WHERE qm_tenant_is_serving(settings, qm_boot_tenant());
+        RETURN QUERY SELECT id FROM tenants
+          WHERE settings->>'serving' IS DISTINCT FROM 'false' OR qm_boot_tenant() IS NOT NULL;
       END $$;
 
 CREATE FUNCTION public.qm_set_tenant_handle(handle text) RETURNS void
@@ -1967,10 +1990,6 @@ CREATE FUNCTION public.qm_tenant_handle(settings jsonb) RETURNS text
         FROM (SELECT coalesce(settings->>'handle',
           regexp_replace(lower(coalesce(settings->>'orgSlug', '')), '[^a-z0-9-]', '', 'g')) AS h) picked
     $_$;
-
-CREATE FUNCTION public.qm_tenant_is_serving(settings jsonb, boot_tenant uuid) RETURNS boolean
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    AS $$ SELECT settings->>'serving' IS DISTINCT FROM 'false' OR boot_tenant IS NOT NULL $$;
 
 CREATE FUNCTION public.qm_tenants_for_email(email text) RETURNS TABLE(tenant_id uuid)
     LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -5780,6 +5799,8 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_tenant(issuer text, org text, brand text) FROM PUBLIC;
@@ -5822,6 +5843,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '36a38efd4db8959fa73c62cf07e813049436bf81b57462071526002940591df9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'bd2c0b058ce987f3d57c375fe485af0485ffbae1887ed9e2b0b9776faf0e0677');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'c2e1174d3b2a973bc849e78c325f027839d85b1b4c908e68e4a9f17853fcf690');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');

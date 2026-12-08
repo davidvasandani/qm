@@ -273,9 +273,19 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
 export async function runClaudeCode(
   config: Config,
   prompt: string,
-  { signal, dispatch, idleMs }: { signal: AbortSignal; dispatch: Dispatch; idleMs?: number },
+  {
+    signal,
+    dispatch,
+    idleMs,
+    authChecked,
+  }: {
+    signal: AbortSignal;
+    dispatch: Dispatch;
+    idleMs?: number;
+    authChecked?: boolean;
+  },
 ) {
-  await withAbort(() => checkClaudeCodeAuth(config), signal);
+  if (!authChecked) await withAbort(() => checkClaudeCodeAuth(config), signal);
   const stdout = await invoke(
     config,
     [

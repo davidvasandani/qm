@@ -6,6 +6,7 @@ import { samePerson } from "../../directory/person.ts";
 import {
   CLAUDE_CODE_MODEL,
   ClaudeCodeError,
+  checkClaudeCodeAuth,
   claudeCodePrompt,
   claudeCodeRevisionPrompt,
   runClaudeCode,
@@ -138,6 +139,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     );
     const standingGuidance = await guidance();
     let historyUnavailable = false;
+    let historyTruncated = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
@@ -170,6 +172,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
+            historyTruncated = screened.truncated === true;
             return screened.allowed;
           },
           standingGuidance,
@@ -189,6 +192,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
       };
+    if (historyTruncated)
+      return {
+        status: "refused",
+        sessionId: session.id,
+        reason: "QM reached the limit for screening earlier messages. Start a new chat to send this request.",
+      };
+    const authChecked = !recoveredApproval && input.approval?.approved === true;
+    if (authChecked) await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);
       if (outcome) return outcome;
@@ -223,6 +234,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         () =>
           runClaudeCode(claudeCode, prompt, {
             signal,
+            authChecked,
             idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
             dispatch: async (spawn) => {
               const dispatched = await whilePrivate(async () => {

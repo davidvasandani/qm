@@ -232,6 +232,14 @@ try {
   );
   assert.ok(await built.app.getApproval(approvalId, "alice"));
   assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
+  await writeFile(join(home, "signed-out"), "");
+  try {
+    const signedOutApproval = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
+    assert.equal(signedOutApproval.result?.status, "refused");
+    assert.ok(await built.app.getApproval(approvalId, "alice"));
+  } finally {
+    await unlink(join(home, "signed-out"));
+  }
   const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
   assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
   claimRuns = false;
@@ -971,6 +979,19 @@ test("history screening limits repeated checks when many messages are flagged", 
   assert.deepEqual(result.allowed, []);
   assert.equal(result.unavailable, false);
   assert.ok(checks <= 13);
+});
+
+test("history screening reports when its split limit excludes unreviewed history", async () => {
+  const result = await screenClaudeCodeHistory(
+    ["first", "second", "third", "fourth"],
+    "policy",
+    undefined,
+    async () => "flagged",
+    Infinity,
+    1,
+  );
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.allowed, []);
 });
 
 test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {

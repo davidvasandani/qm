@@ -72,8 +72,9 @@ export async function screenClaudeCodeHistory(
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
   maxSplits = 6,
-): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
+): Promise<{ allowed: readonly string[]; unavailable: boolean; truncated?: true }> {
   let unavailable = false;
+  let truncated = false;
   let splitsRemaining = maxSplits;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = hashId([policyKey, JSON.stringify(batch)], 64);
@@ -89,7 +90,11 @@ export async function screenClaudeCodeHistory(
     if (!batch.length || unavailable) return [];
     const verdict = await check(batch);
     if (verdict === "clean") return batch;
-    if (unavailable || batch.length === 1 || splitsRemaining === 0) return [];
+    if (unavailable || batch.length === 1) return [];
+    if (splitsRemaining === 0) {
+      if (maxSplits > 0) truncated = true;
+      return [];
+    }
     splitsRemaining--;
     const midpoint = Math.ceil(batch.length / 2);
     const right = await review(batch.slice(midpoint));
@@ -111,5 +116,5 @@ export async function screenClaudeCodeHistory(
     start--;
   }
   const allowed = await review(messages.slice(start));
-  return { allowed, unavailable };
+  return { allowed, unavailable, ...(truncated ? { truncated: true as const } : {}) };
 }
