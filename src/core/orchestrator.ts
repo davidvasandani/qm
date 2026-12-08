@@ -1072,17 +1072,35 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           };
         }
         const priorUser = turnItems.find(isUserItem);
-        const prompt = await claudeCodePrompt(
+        const prepared = await claudeCodePrompt(
           claudeCodeHistory(deps.sessions, session.id, priorUser?.seq),
           input.text,
           MAX_CONTEXT_TOKENS,
         );
-        if (!prompt)
+        if (!prepared)
           return {
             status: "refused",
             sessionId: session.id,
             reason: "This message exceeds the Claude Code chat context limit.",
           };
+        if (securityPolicy.screening !== "off" && prepared.historyToScreen.length) {
+          const payloads = securityScreenPayloads({
+            text: "",
+            origin: { kind: "automation", screenData: prepared.historyToScreen.join("\n") },
+          });
+          const verdict = payloads?.length
+            ? await screenChunks(payloads, classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }), {
+                batch: 4,
+                stopUnclean: enforceScreen,
+              })
+            : undefined;
+          if (enforceScreen && (verdict?.decision !== "auto" || verdict.unscreened))
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "QM could not clear earlier messages for Claude Code under the current screening policy.",
+            };
+        }
         const user =
           priorUser ??
           (await deps.sessions.append(writer, {
@@ -1098,8 +1116,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         let reply: string;
         try {
           const signal = AbortSignal.any(signals);
-          const text = await deps.advisoryLock.withLock("model:claude-code", () =>
-            runClaudeCode(claudeCode, prompt, signal),
+          const text = await deps.advisoryLock.withLock(
+            "model:claude-code",
+            () => runClaudeCode(claudeCode, prepared.prompt, signal),
+            signal,
           );
           reply = pgTextSafe(text);
         } catch (error) {

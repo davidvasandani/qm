@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PgPool, PoolClient } from "./pg-pool.ts";
-import { sleep } from "../util/async.ts";
+import { setTimeout as delay } from "node:timers/promises";
 import { swallow } from "../util/errors.ts";
 
 export interface AdvisoryLock {
-  withLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  withLock<T>(key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T>;
   withSharedLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
   tryWithLocks<T>(keys: string[], fn: () => Promise<T>): Promise<T | null>;
   tryWithLock<T>(key: string, fn: () => Promise<T>): Promise<T | null>;
@@ -14,11 +14,14 @@ function withMultiLocks(lock: Omit<AdvisoryLock, "tryWithLocks">, isBroken?: () 
   const multi = new AsyncLocalStorage<{ keys: Set<string>; active: boolean; pending: Set<Promise<unknown>> }>();
   return {
     ...lock,
-    withLock: (key, fn) => {
+    withLock: (key, fn, signal) => {
       const scope = multi.getStore();
-      if (!scope?.active || !scope.keys.has(key)) return lock.withLock(key, fn);
+      if (!scope?.active || !scope.keys.has(key)) return lock.withLock(key, fn, signal);
       if (isBroken?.()) return Promise.reject(new Error("advisory lock session is broken"));
-      const work = Promise.resolve().then(fn);
+      const work = Promise.resolve().then(() => {
+        signal?.throwIfAborted();
+        return fn();
+      });
       scope.pending.add(work);
       void work.then(
         () => scope.pending.delete(work),
@@ -54,7 +57,8 @@ const DEFAULT_ADVISORY_LOCK_POLL_MS = 300;
 
 export function createNoopAdvisoryLock(): AdvisoryLock {
   return withMultiLocks({
-    async withLock<T>(_key: string, fn: () => Promise<T>): Promise<T> {
+    async withLock<T>(_key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+      signal?.throwIfAborted();
       return fn();
     },
     async withSharedLock<T>(_key: string, fn: () => Promise<T>): Promise<T> {
@@ -95,9 +99,16 @@ export function createPostgresAdvisoryLock(
       if (--context.references === 0) context.client.release(context.broken);
     }
   };
-  const run = async <T>(key: string, fn: () => Promise<T>, shared: boolean, wait: boolean): Promise<T | null> => {
+  const run = async <T>(
+    key: string,
+    fn: () => Promise<T>,
+    shared: boolean,
+    wait: boolean,
+    signal?: AbortSignal,
+  ): Promise<T | null> => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
+      signal?.throwIfAborted();
       const attempt = await withClient(async (context): Promise<{ acquired: false } | { acquired: true; value: T }> => {
         const { client, keys } = context;
         const held = keys.get(key);
@@ -125,6 +136,7 @@ export function createPostgresAdvisoryLock(
           let callbackErr: unknown;
           let callbackFailed = false;
           try {
+            signal?.throwIfAborted();
             value = await fn();
           } catch (err) {
             callbackFailed = true;
@@ -161,12 +173,13 @@ export function createPostgresAdvisoryLock(
       if (attempt.acquired) return attempt.value;
       if (!wait) return null;
       if (Date.now() >= deadline) throw new Error(`timeout acquiring advisory lock for ${key}`);
-      await sleep(pollMs);
+      await delay(pollMs, undefined, { signal });
     }
   };
   return withMultiLocks(
     {
-      withLock: <T>(key: string, fn: () => Promise<T>) => run(key, fn, false, true) as Promise<T>,
+      withLock: <T>(key: string, fn: () => Promise<T>, signal?: AbortSignal) =>
+        run(key, fn, false, true, signal) as Promise<T>,
       withSharedLock: <T>(key: string, fn: () => Promise<T>) => run(key, fn, true, true) as Promise<T>,
       tryWithLock: <T>(key: string, fn: () => Promise<T>) => run(key, fn, false, false),
     },

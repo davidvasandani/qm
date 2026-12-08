@@ -474,9 +474,7 @@ export function claudeCodeForTenant(tenant: string) {
 }
 
 export function legacyClaudeOAuthEnabled(env = process.env): boolean {
-  return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined
-    ? !claudeCodeConfig(env)
-    : env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
+  return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined || env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

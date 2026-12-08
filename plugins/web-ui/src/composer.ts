@@ -1951,13 +1951,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   async function fireAway(agent: Agent, draft: string): Promise<void> {
+    const selection = submission(regularModelOption());
     const sendButton = (): HTMLElement | null => ctx.chat.state.host?.querySelector<HTMLElement>(".send-btn") ?? null;
     const chip = sentFrom(sendButton());
     clearComposerDom(agent);
     await nextPaint();
     await sendStaged(agent, draft, async (attachments) => {
       try {
-        await fireTurn(freshThreadRef(), draft, { ...submission(regularModelOption()), attachments });
+        await fireTurn(freshThreadRef(), draft, { ...selection, attachments });
       } catch (error) {
         chip?.remove();
         throw error;

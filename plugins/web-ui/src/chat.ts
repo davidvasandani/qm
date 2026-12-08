@@ -804,7 +804,10 @@ export function createChatSurface(
   function refreshClaudeCodeRoute(): void {
     const { agent, threadRef, scopeId } = chatState;
     if (!agent || !threadRef || chatState.claudeCodeRoute !== "checking") return;
-    ctx.composer.state.error = "";
+    if (ctx.composer.state.error) {
+      ctx.composer.state.error = "";
+      drawActiveChat(agent);
+    }
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
     void api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
       .then(({ model }) => {

@@ -70,7 +70,6 @@ export interface GetItemsOptions {
   messagesOnly?: boolean;
   transcript?: boolean;
   oldestFirst?: boolean;
-  messageModel?: string;
   turnId?: string;
   sinceSeq?: number;
   beforeSeq?: number;

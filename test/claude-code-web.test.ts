@@ -249,7 +249,7 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   const text = "current";
   const current = JSON.stringify([{ role: "user", text }]);
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
-  assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
+  assert.equal((await claudeCodePrompt(older, text, countTokens(current)))?.prompt, current);
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
 });
 

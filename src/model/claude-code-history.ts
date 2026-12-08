@@ -9,13 +9,16 @@ export async function* claudeCodeHistory(sessions: SessionStore, sessionId: stri
     const page = await sessions.getItems(sessionId, {
       messagesOnly: true,
       transcript: true,
-      messageModel: CLAUDE_CODE_MODEL,
       limit: PAGE_SIZE,
       beforeSeq,
     });
     for (const item of page.toReversed()) {
       if (!item.hidden && (isUserItem(item) || isAgentReply(item))) {
-        yield { role: isUserItem(item) ? ("user" as const) : ("assistant" as const), text: item.text };
+        yield {
+          role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
+          text: item.text,
+          needsScreening: item.body.model !== CLAUDE_CODE_MODEL,
+        };
       }
     }
     if (page.length < PAGE_SIZE) return;

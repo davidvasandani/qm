@@ -89,29 +89,31 @@ function parseCliJson(text: string) {
   }
 }
 
+type ChatMessage = { role: "user" | "assistant"; text: string | null; needsScreening?: boolean };
+
 export async function claudeCodePrompt(
-  history:
-    | AsyncIterable<{ role: "user" | "assistant"; text: string | null }>
-    | readonly { role: "user" | "assistant"; text: string | null }[],
+  history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
   maxTokens: number,
-): Promise<string | null> {
-  const current = JSON.stringify({ role: "user", text });
-  let tokens = countTokens(`[${current}]`);
+) {
+  const current = { message: JSON.stringify({ role: "user", text }), needsScreening: false };
+  let tokens = countTokens(`[${current.message}]`);
   if (tokens > maxTokens) return null;
   const newestFirst = [current];
   for await (const item of history) {
-    const message = JSON.stringify(item);
+    const message = JSON.stringify({ role: item.role, text: item.text });
     tokens += countTokens(`${message},`);
     if (tokens > maxTokens) break;
-    newestFirst.push(message);
+    newestFirst.push({ message, needsScreening: item.needsScreening === true });
   }
   while (newestFirst.length > 1) {
-    const prompt = `[${[...newestFirst].reverse().join(",")}]`;
-    if (countTokens(prompt) <= maxTokens) return prompt;
+    const ordered = newestFirst.toReversed();
+    const prompt = `[${ordered.map((item) => item.message).join(",")}]`;
+    if (countTokens(prompt) <= maxTokens)
+      return { prompt, historyToScreen: ordered.filter((item) => item.needsScreening).map((item) => item.message) };
     newestFirst.pop();
   }
-  return `[${current}]`;
+  return { prompt: `[${current.message}]`, historyToScreen: [] };
 }
 
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {

@@ -4,7 +4,7 @@ import { harness, runtimeConfig, settle } from "./deep-link-boot-fixture.ts";
 
 for (const regularModels of [false, true]) {
   test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
-    let checkedRoute = false;
+    let routeUnavailable = true;
     const h = await harness({
       path: "/",
       listSessions: [],
@@ -21,8 +21,7 @@ for (const regularModels of [false, true]) {
         if (path.startsWith("/api/runtime-config"))
           return Response.json(regularModels ? runtimeConfig : { ...runtimeConfig, models: [], modelCatalog: {} });
         if (path.startsWith("/api/turn?")) {
-          if (!checkedRoute) {
-            checkedRoute = true;
+          if (routeUnavailable) {
             return Response.json({ error: "Route lookup unavailable" }, { status: 503 });
           }
           return Response.json({ model: "claude-code" });
@@ -36,10 +35,14 @@ for (const regularModels of [false, true]) {
       await h.boot();
       const composer = h.visibleConversation();
       assert.match(composer.state.threadRef ?? "", /^web:tester:welcome:/);
-      await settle(() => !!composer.state.host?.querySelector(".composer-wrap button"));
-      const retry = composer.state.host!.querySelector<HTMLButtonElement>(".composer-wrap button")!;
-      assert.equal(retry.textContent?.trim(), "Retry");
-      retry.click();
+      const retry = () =>
+        Array.from(composer.state.host?.querySelectorAll<HTMLButtonElement>(".composer-wrap button") ?? []).find(
+          (button) => button.textContent?.trim() === "Retry",
+        );
+      await settle(() => !!retry());
+      assert.ok(retry());
+      routeUnavailable = false;
+      retry()!.click();
       await settle(() => !!composer.state.host?.querySelector("textarea"));
       const input = composer.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
       assert.ok(input);
