@@ -1,5 +1,4 @@
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
-import type { LRUCache } from "lru-cache";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import type { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
@@ -28,9 +27,7 @@ import { sessionPrivacyLockKey, type SessionWriter } from "../../sessions/sessio
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
-import { hashId } from "../../util/crypto.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
-import { canonicalJson } from "../../../cli/src/canonical-json.ts";
 import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
@@ -52,7 +49,6 @@ interface ClaudeCodeTurn {
   sessionMode: Pick<Session, "ephemeral" | "fireAndForget">;
   securityPolicy: ResolvedSecurityPolicy;
   recoveredApproval: boolean;
-  historyVerdicts: LRUCache<string, boolean>;
   guidance: ReturnType<typeof turnGuidance>;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (session: Session, writer: SessionWriter) => Promise<TurnResult | undefined>;
@@ -103,7 +99,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     sessionMode,
     securityPolicy,
     recoveredApproval,
-    historyVerdicts,
     guidance,
     bindScreenSession,
     applyApprovals,
@@ -127,17 +122,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     };
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
-    const policyKey = hashId(
-      [
-        canonicalJson([
-          tenant.id,
-          scopeId,
-          deps.securityScreener?.policyIdentity ?? deps.securityScreener?.provider,
-          securityPolicy,
-        ]),
-      ],
-      64,
-    );
     const standingGuidance = await guidance();
     let historyUnavailable = false;
     let historyTruncated = false;
@@ -157,8 +141,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 window,
-                hashId([policyKey, current], 64),
-                enforceScreen ? historyVerdicts : undefined,
                 async (batch) => {
                   signal.throwIfAborted();
                   const verdict = await classifyHistory(claudeCodeHistoryPayload(batch, current), session.id);

@@ -1,5 +1,3 @@
-import type { LRUCache } from "lru-cache";
-import { hashId } from "../util/crypto.ts";
 import { currentVersions } from "../sessions/message-revisions.ts";
 import { isAgentReply, isUserItem } from "../sessions/items.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
@@ -67,8 +65,6 @@ type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable";
 
 export async function screenClaudeCodeHistory(
   messages: readonly string[],
-  policyKey: string,
-  cache: LRUCache<string, boolean> | undefined,
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
   maxSplits = 6,
@@ -76,13 +72,14 @@ export async function screenClaudeCodeHistory(
   let unavailable = false;
   let truncated = false;
   let splitsRemaining = maxSplits;
+  const verdicts = new Map<string, HistoryVerdict>();
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
-    const key = hashId([policyKey, JSON.stringify(batch)], 64);
-    const known = cache?.get(key);
-    if (known !== undefined) return known ? "clean" : "flagged";
+    const key = JSON.stringify(batch);
+    const known = verdicts.get(key);
+    if (known !== undefined) return known;
     const verdict = await classify(batch);
     if (verdict === "unavailable") unavailable = true;
-    if (verdict === "clean" || verdict === "flagged") cache?.set(key, verdict === "clean");
+    verdicts.set(key, verdict);
     return verdict;
   }
 

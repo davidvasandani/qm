@@ -209,6 +209,16 @@ test("a subagent's pending approval moves with the chat, and sessions started fr
   await built.sessions.addParticipant(child.id, "owner");
   const request = { surface: "web", actor: { externalId: "owner" }, conversation: solo, text: "run it" };
   await built.approvals.put("HELD", { sessionId: child.id, command: "echo hi", createdAt: Date.now(), request });
+  for (const model of ["claude-code", "claude-code:auto"]) {
+    await built.approvals.put(model, {
+      sessionId: session.id,
+      command: "held personal prompt",
+      kind: "input",
+      blocksInput: true,
+      createdAt: Date.now(),
+      request: { ...request, model },
+    });
+  }
   assert.equal(
     (await built.app.addSessionParticipants(tenant, session.id, "owner", ["member"], ["member"])).status,
     "ok",
@@ -224,6 +234,8 @@ test("a subagent's pending approval moves with the chat, and sessions started fr
     ],
     [["HELD"], 0],
   );
+  assert.equal(await built.approvals.get("claude-code"), null);
+  assert.equal(await built.approvals.get("claude-code:auto"), null);
   assert.equal((await say("member", shared, "hello?")).status, "ok");
   const fork = await built.app.forkSession(child.id, "owner");
   const spawned = await built.app.spawnSession("member", { scopeId: sharedChatScope(threadRef) });

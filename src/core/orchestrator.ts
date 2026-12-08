@@ -357,7 +357,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const blobTransfer = deps.blobTransfer;
 
   const pendingCaptures = new Map<ScopeId, Promise<void>>();
-  const claudeHistoryVerdicts = new LRUCache<string, boolean>({ max: 1024 });
 
   const DIRECTORY_INDEX_TTL_MS = 5 * 60_000;
   const directoryIndexCache = new LRUCache<string, Map<string, DirectoryMember>>({
@@ -1142,8 +1141,22 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               ...(input.runId ? { turnId: input.runId } : {}),
               ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
             };
+            const holdInput = () =>
+              issueApproval(heldId, {
+                sessionId: session.id,
+                command: "security-screen",
+                summary: "Let through a message held by the security screen",
+                reason: heldReason,
+                ...(people.length ? { people } : {}),
+                blocksInput: true,
+                kind: "input",
+                classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
+                approvalKey: `security-screen:${input.surface ?? "unknown"}`,
+                ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
+              });
+            let approval: PendingApproval | null;
             if (claudeCode && claudeSignal) {
-              const pinned = await withPrivateClaudeCodeSession(
+              approval = await withPrivateClaudeCodeSession(
                 deps,
                 tenant.id,
                 session.id,
@@ -1152,30 +1165,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
                 claudeSignal,
                 async () => {
                   await deps.sessions.pinChatRoute(routeWriter, true);
-                  return true;
+                  return holdInput();
                 },
               );
-              if (!pinned)
+              if (!approval)
                 return {
                   status: "refused",
                   sessionId: session.id,
                   reason: "Claude Code requires a private personal chat.",
                 };
-            } else if (session.claudeCodeChat === undefined && input.surface === "web" && conversation.kind === "dm") {
-              await deps.sessions.pinChatRoute(routeWriter, false);
+            } else {
+              if (session.claudeCodeChat === undefined && input.surface === "web" && conversation.kind === "dm")
+                await deps.sessions.pinChatRoute(routeWriter, false);
+              approval = await holdInput();
             }
-            const approval = await issueApproval(heldId, {
-              sessionId: session.id,
-              command: "security-screen",
-              summary: "Let through a message held by the security screen",
-              reason: heldReason,
-              ...(people.length ? { people } : {}),
-              blocksInput: true,
-              kind: "input",
-              classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
-              approvalKey: `security-screen:${input.surface ?? "unknown"}`,
-              ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
-            });
             return { status: "pending_approval", sessionId: session.id, pendingApprovals: [approval] };
           });
         } catch (err) {
@@ -1236,7 +1239,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           sessionMode,
           securityPolicy,
           recoveredApproval: recoveredClaudeApproval,
-          historyVerdicts: claudeHistoryVerdicts,
           guidance: turnGuidance(resolution.guidance, undefined),
           bindScreenSession: async (id) => {
             screenSession.id = id;

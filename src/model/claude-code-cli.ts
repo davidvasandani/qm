@@ -41,20 +41,43 @@ async function invoke(
     return await new Promise<string>((resolve, reject) => {
       const launch = () => {
         signal?.throwIfAborted();
+        const processGroup = process.platform !== "win32";
         const child = spawn(config.bin, args, {
           cwd,
           env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-          signal,
-          killSignal: "SIGKILL",
+          detached: processGroup,
         });
         const timeLimit = timeout ?? idleMs;
-        let timedOut = false;
+        let stopped = false;
+        const stop = (reason: unknown) => {
+          stopped = true;
+          cleanup();
+          try {
+            if (processGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {
+            child.kill("SIGKILL");
+          }
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+          reject(reason);
+        };
+        const abort = () => stop(signal?.reason);
         const timer =
           timeLimit &&
           setTimeout(() => {
-            timedOut = true;
-            child.kill("SIGKILL");
+            stop(
+              new ClaudeCodeError(
+                auth ? "Claude Code sign-in check timed out." : "Claude Code stopped responding. Try again.",
+              ),
+            );
           }, timeLimit);
+        function cleanup() {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener("abort", abort);
+        }
+        signal?.addEventListener("abort", abort, { once: true });
         if (timer) timer.unref();
         let output = "";
         let line = "";
@@ -90,9 +113,9 @@ async function invoke(
           spawnError = error;
         });
         child.on("close", (code, killedBy) => {
-          if (timer) clearTimeout(timer);
+          cleanup();
+          if (stopped) return;
           if (!auth && lineBytes) recordLine("", true);
-          if (timedOut && !auth) return reject(new ClaudeCodeError("Claude Code stopped responding. Try again."));
           if (spawnError || (code !== 0 && !(auth && code === 1 && output))) {
             const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(output));
             console.warn("[claude-code] process failed", {

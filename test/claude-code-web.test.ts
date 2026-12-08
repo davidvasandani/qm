@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
-import { LRUCache } from "lru-cache";
 import {
   claudeCodeHistoryPayload,
   claudeCodeHistoryWindow,
@@ -41,6 +40,7 @@ test("the authenticated owner’s browser DM uses Claude Code and refuses withou
     bin,
     `#!${process.execPath}
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdirSync } from "node:fs";
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
@@ -83,6 +83,9 @@ assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-ris
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
 try {
+  if (existsSync(process.env.HOME + "/hold-output")) {
+    spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
+  }
   while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
   if (existsSync(process.env.HOME + "/verbose-chat")) {
@@ -581,16 +584,20 @@ try {
   }
 
   await writeFile(pauseFile, "");
+  await writeFile(join(home, "hold-output"), "");
+  const startedAt = performance.now();
   try {
     await assert.rejects(
       runClaudeCode(
         { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
         JSON.stringify([{ role: "user", text: "hello" }]),
-        { signal: new AbortController().signal, dispatch: async (spawn) => spawn(), idleMs: 100 },
+        { signal: new AbortController().signal, dispatch: async (spawn) => spawn(), idleMs: 500 },
       ),
       /Claude Code stopped responding/,
     );
+    assert.ok(performance.now() - startedAt < 5000, "idle timeout must release the caller while output is held open");
   } finally {
+    await unlink(join(home, "hold-output"));
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
@@ -954,42 +961,33 @@ test("screening can continue through all chunks after a strict verdict", async (
   assert.deepEqual(checked, ["flagged", "later"]);
 });
 
-test("history screening isolates flagged text and reuses verdicts under the same policy", async () => {
+test("history screening rechecks the same payload after a policy change", async () => {
   let calls = 0;
-  const cache = new LRUCache<string, boolean>({ max: 16 });
   const messages = ["first", "blocked", "last"];
   const classify = async (batch: readonly string[]) => {
     calls++;
     return batch.includes("blocked") ? ("flagged" as const) : ("clean" as const);
   };
-  const first = await screenClaudeCodeHistory(messages, "policy", cache, classify);
+  const first = await screenClaudeCodeHistory(messages, classify);
   assert.deepEqual(first.allowed, ["first", "last"]);
   assert.ok(calls > 1);
-  calls = 0;
-  const reused = await screenClaudeCodeHistory(messages, "policy", cache, classify);
-  assert.deepEqual(reused.allowed, first.allowed);
-  assert.equal(calls, 0);
-  await screenClaudeCodeHistory(messages, "other policy", cache, classify);
-  assert.ok(calls > 0);
+  const rechecked = await screenClaudeCodeHistory(messages, async () => "flagged");
+  assert.deepEqual(rechecked.allowed, []);
 });
 
 test("history screening never reconstructs a flagged combination from individually clean messages", async () => {
-  const cache = new LRUCache<string, boolean>({ max: 16 });
   const messages = ["first", "second"];
   const classify = async (batch: readonly string[]) => (batch.length > 1 ? ("flagged" as const) : ("clean" as const));
   for (let i = 0; i < 2; i++) {
-    const result = await screenClaudeCodeHistory(messages, "policy", cache, classify);
+    const result = await screenClaudeCodeHistory(messages, classify);
     assert.equal(result.allowed.length, 1);
   }
 });
 
 test("history screening evaluates combinations across the former batch boundary", async () => {
   const messages = ["first", ...Array.from({ length: 16 }, (_, i) => String(i)), "last"];
-  const result = await screenClaudeCodeHistory(
-    messages,
-    "policy",
-    new LRUCache<string, boolean>({ max: 16 }),
-    async (batch) => (batch.includes("first") && batch.includes("last") ? "flagged" : "clean"),
+  const result = await screenClaudeCodeHistory(messages, async (batch) =>
+    batch.includes("first") && batch.includes("last") ? "flagged" : "clean",
   );
   assert.ok(result.allowed.length > 0);
   assert.ok(!(result.allowed.includes("first") && result.allowed.includes("last")));
@@ -1014,8 +1012,6 @@ test("history screening sees chronological order and repeated messages", async (
 test("history screening keeps the newest complete messages within the screener limit", async () => {
   const result = await screenClaudeCodeHistory(
     ["an older message", "newer", "newest"],
-    "policy",
-    new LRUCache<string, boolean>({ max: 16 }),
     async (batch) => {
       assert.equal(batch.join("\n").length, 12);
       return "clean";
@@ -1029,8 +1025,6 @@ test("history screening limits repeated checks when many messages are flagged", 
   let checks = 0;
   const result = await screenClaudeCodeHistory(
     Array.from({ length: 100 }, (_, i) => String(i)),
-    "policy",
-    new LRUCache<string, boolean>({ max: 64 }),
     async () => {
       checks++;
       return "flagged";
@@ -1044,8 +1038,6 @@ test("history screening limits repeated checks when many messages are flagged", 
 test("history screening reports when its split limit excludes unreviewed history", async () => {
   const result = await screenClaudeCodeHistory(
     ["first", "second", "third", "fourth"],
-    "policy",
-    undefined,
     async () => "flagged",
     Infinity,
     1,
