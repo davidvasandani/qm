@@ -591,6 +591,9 @@ try {
   );
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
+  const staleSelection = { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL, text: "hello" };
+  assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
+  assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);
   const staleAutomatic = await post("alice", { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL }).then(
     waitFor,
   );

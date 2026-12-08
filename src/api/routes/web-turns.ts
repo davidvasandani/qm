@@ -284,8 +284,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
+  const browser = turn.clientSurface === "browser" && usesBrowserSession(ctx.req, { browser: "embed" });
+  if (!browser && isClaudeCodeModel(turn.model))
+    return sendJson(ctx.res, 403, {
+      error: "forbidden",
+      message: "Claude Code is reserved for the owner’s personal web chat.",
+    });
   const claudeRoute =
-    approval || !usesBrowserSession(ctx.req, { browser: "embed" })
+    approval || !browser
       ? "regular"
       : claudeCodeRoute(
           tenantOf(ctx).id,
@@ -308,7 +314,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   if (!ownerClaudeCode) {
-    if (resolved.stored && !approval && turn.model === AUTOMATIC_CLAUDE_CODE_MODEL) turn.model = undefined;
+    if (
+      resolved.stored &&
+      !approval &&
+      !ctx.actor?.imp &&
+      turn.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
+      samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user)
+    )
+      turn.model = undefined;
     return submitTurn(ctx, turn);
   }
   return submitTurn(

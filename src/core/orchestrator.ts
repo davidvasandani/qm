@@ -925,7 +925,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             )
           : undefined,
         hasRoster && storedSession ? deps.sessions.latestRosterItem(storedSession.id) : undefined,
-        storedSession && securityPolicy.screening !== "off"
+        !claudeCode && storedSession && securityPolicy.screening !== "off"
           ? deps.sessions.screeningState(tenant, storedSession.id, conversation.kind !== "dm")
           : { speakers: [], screened: undefined },
         strictReadOnly ? undefined : conversationKeychain(deps, actor, conversation, scopeId, external),
