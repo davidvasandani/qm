@@ -3,13 +3,14 @@ import type { TurnResult } from "../types.ts";
 import type { Run, RunDeliveryState, RunPriority, RunStop } from "./run-store.ts";
 
 export function rowToRun(r: Record<string, unknown>): Run {
-  const request = JSON.parse(r.request as string) as OrchestratorInput;
+  const request = JSON.parse(r.request as string) as OrchestratorInput & { claudeCodeReplySaved?: true };
   return {
     id: r.id as string,
     tenantId: String(r.tenant_id),
     sessionId: r.session_id as string,
     status: r.status as Run["status"],
     request,
+    ...(request.claudeCodeReplySaved === true ? { claudeCodeReplySaved: true as const } : {}),
     result: r.result != null ? (JSON.parse(r.result as string) as TurnResult) : null,
     deliveryState: r.delivery_state != null ? (JSON.parse(r.delivery_state as string) as RunDeliveryState) : null,
     turnUserSeq: r.turn_user_seq != null ? Number(r.turn_user_seq) : null,

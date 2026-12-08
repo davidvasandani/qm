@@ -70,6 +70,7 @@ export interface Run {
   result: TurnResult | null;
   deliveryState: RunDeliveryState | null;
   turnUserSeq: number | null;
+  claudeCodeReplySaved?: true;
   dedupKey: string | null;
   attempts: number;
   errorAttempts: number;

@@ -62,7 +62,10 @@ export function createPostgresRunStore(
     const countsAsError = opts?.countsAsError ?? false;
     const errorAttemptsAfter = run.errorAttempts + (countsAsError ? 1 : 0);
     const overClaimed = countedClaims(run) >= maxClaims;
-    if (retry && errorAttemptsAfter < run.maxAttempts && !overClaimed) {
+    if (
+      (!countsAsError && run.claudeCodeReplySaved) ||
+      (retry && errorAttemptsAfter < run.maxAttempts && !overClaimed)
+    ) {
       const { rowCount } = await q(
         `UPDATE runs SET status='pending', lease_token=NULL, lease_expires_at=NULL, worker_id=NULL,
            error_attempts=error_attempts+$4, retry_after=$5, last_stop=$6
@@ -332,11 +335,11 @@ export function createPostgresRunStore(
         const reason = tooOld ? "run exceeded max age (reaped)" : "lease expired (reaped)";
         const fenceToken = randomUUID();
         const fenced = await q(
-          "UPDATE runs SET lease_token=$1, lease_expires_at=$5 WHERE id=$2 AND lease_token=$3 AND status='running' AND lease_expires_at <= $4 RETURNING id",
+          "UPDATE runs SET lease_token=$1, lease_expires_at=$5 WHERE id=$2 AND lease_token=$3 AND status='running' AND lease_expires_at <= $4 RETURNING *",
           [fenceToken, run.id, run.leaseToken, now, now + FENCE_HOLD_MS],
         );
         if (!fenced.rows[0]) return;
-        const r = await retire({ ...run, leaseToken: fenceToken }, reason, !tooOld);
+        const r = await retire(rowToRun(fenced.rows[0]), reason, !tooOld);
         if (!r.applied) return;
         if (r.requeued) requeued++;
         else parked++;

@@ -728,8 +728,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           throw error;
         }
       }
-      const admissionRefusal = await admitAudienceAndBudget(tenant, deps, conversation, actor, surface, external);
-      if (admissionRefusal) return admissionRefusal;
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         wantsClaudeCode &&
@@ -758,6 +756,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           !isPersonalClaudeCodeSession(storedSession, scopeId))
       )
         return { status: "refused", reason: "This conversation already uses its original chat model." };
+      const admissionRefusal = await admitAudienceAndBudget(
+        tenant,
+        deps,
+        conversation,
+        actor,
+        surface,
+        external,
+        !claudeCode && !claudeCodeDeclined,
+      );
+      if (admissionRefusal) return admissionRefusal;
       const usesRegularFallback =
         (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
         (!wantsClaudeCode &&

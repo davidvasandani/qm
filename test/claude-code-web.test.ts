@@ -123,6 +123,7 @@ try {
       anthropicApiKey: undefined,
       signingSecret: "claude-code-web-signing-secret-0123456",
       turnWallClockMs: 3000,
+      budgetUsdPerWindow: 1_000,
     }),
     {
       canClaimRuns: () => claimRuns,
@@ -609,7 +610,7 @@ try {
   const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
   assert.equal(replayRequest.status, 202);
   const { runId: replayId } = (await replayRequest.json()) as { runId: string };
-  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 60_000);
+  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
   assert.ok(replayLease?.leaseToken);
   const persisted = await built.sessions.getOrCreateByThread(
     replayThread,
@@ -628,9 +629,12 @@ try {
     { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
   );
   delete process.env.CLAUDE_CODE_BIN;
-  claimRuns = true;
   try {
-    assert.ok(await built.runs.releaseLease(replayId, replayLease.leaseToken));
+    await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
+    await built.runs.reapExpired({ maxAgeMs: 0 });
+    const recovery = await built.runs.get(replayId);
+    assert.equal(recovery?.status, "pending");
+    claimRuns = true;
     const replayed = await built.runs.waitFor(replayId, 20_000);
     assert.equal(replayed.result?.status, "ok");
     assert.equal(replayed.result.reply, "already saved");
@@ -896,6 +900,12 @@ try {
       await unlink(join(home, "expect-guidance"));
     }
   }
+  assert.ok(built.budget);
+  await built.budget.record(testTenant, "alice", 2_000);
+  const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
+  assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
+  assert.equal(subscription.result?.status, "ok");
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {
