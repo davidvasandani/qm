@@ -137,13 +137,13 @@ test("a started Claude Code chat sends while regular runtime configuration is lo
 });
 
 test("a saved Claude Code chat remains pinned when its profile is disabled", async () => {
-  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "unavailable" as const };
   const h = await harness({
     path: "/",
     listSessions: [session],
+    session,
     api(path) {
       if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
-      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", available: false });
       return undefined;
     },
   });
@@ -155,6 +155,7 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     await settle(() => host?.textContent?.includes("Claude Code is unavailable") === true);
     assert.match(host?.textContent ?? "", /Claude Code is unavailable/);
     assert.equal(host?.querySelector("textarea"), null);
+    assert.ok(!h.requests.some((path) => path.startsWith("/api/turn?")));
   } finally {
     await h.close();
   }

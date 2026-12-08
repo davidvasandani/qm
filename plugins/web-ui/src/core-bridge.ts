@@ -437,7 +437,7 @@ export interface SessionPin {
 }
 
 export interface TranscriptPage {
-  session?: CoreSession;
+  session?: CoreSession & { claudeCodeRoute?: "claude-code" | "unavailable" | "standard" };
   items: Item[];
   earlierItems?: number;
   pins?: SessionPin[];

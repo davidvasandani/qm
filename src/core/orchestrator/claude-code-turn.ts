@@ -160,6 +160,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                     ],
                   });
                   if (!payloads) return "oversize";
+                  let unavailableChunk = false;
                   const verdict = await screenChunks(
                     payloads,
                     async (payload) => {
@@ -167,13 +168,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                       const cached = historyVerdicts.get(key);
                       if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
                       const result = await classifyHistory(payload, session.id);
+                      if (!result || result.unscreened) unavailableChunk = true;
                       if (enforceScreen && result && !result.unscreened)
                         historyVerdicts.set(key, result.decision === "auto");
                       return result;
                     },
                     { batch: 4, stopOnStrict: false, signal },
                   );
-                  if (verdict.unscreened) return "unavailable";
+                  if (unavailableChunk || verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },
                 maxHistoryChars,

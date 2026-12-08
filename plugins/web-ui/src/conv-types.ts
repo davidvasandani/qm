@@ -10,6 +10,7 @@ import type {
   QueuedRun,
   TurnOptions,
   TurnRuntime,
+  TranscriptPage,
   itemsToMessages,
 } from "./core-bridge";
 import type { EffortLevel, ModelOption } from "./model-options";
@@ -95,7 +96,7 @@ export interface ChatSurface {
     scopeId: string | null,
     messages: ReturnType<typeof itemsToMessages>,
     contextName?: string | null,
-    session?: CoreSession,
+    session?: TranscriptPage["session"],
     inheritedMessages?: ReturnType<typeof itemsToMessages>,
   ): void;
   mountReadOnly(

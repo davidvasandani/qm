@@ -1,3 +1,7 @@
+import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
+import { samePerson } from "../../directory/person.ts";
+import { claudeCodeForTenant } from "../../config.ts";
+import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
 import { isSideChatAnchor } from "../../sessions/side-chat.ts";
 import type { CapabilityClaims } from "../../auth/capability-token.ts";
@@ -23,7 +27,7 @@ import { sessionSharingRoutes } from "./session-sharing.ts";
 import { sessionParticipantRoutes } from "./session-participants.ts";
 import { SHARE_ERROR_STATUS } from "./sharing.ts";
 import type { Grant, ScopeId, Session } from "../../types.ts";
-import { parseScopeId, scopeId as makeScopeId } from "../../types.ts";
+import { parseScopeId, personalScope, scopeId as makeScopeId } from "../../types.ts";
 import type { Skill, SkillResolution } from "../../skills/skill-store.ts";
 import type { ItemKind } from "../../sessions/items-schema.ts";
 import { compactItem } from "../../sessions/items.ts";
@@ -275,7 +279,25 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   }
   const found = await app.getSessionForViewer(id, { actorId: viewer }, Object.keys(window).length ? window : undefined);
   if (!found) return sendJson(res, 404, { error: "not_found" });
-  return sendJson(res, 200, found);
+  if (ctx.actor?.imp) return sendJson(res, 200, found);
+  const scope = personalScope(viewer);
+  const session = found.session;
+  if (
+    !allowsClaudeCode(viewer, viewer, scope, {
+      surface: session.surface,
+      clientSurface: clientSurfaceOf(ctx.req.headers),
+      origin: { kind: "human" },
+      conversation: { kind: session.type, threadRef: session.threadRef },
+    })
+  )
+    return sendJson(res, 200, found);
+  const configured = samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, viewer);
+  const pinned = await usesClaudeCodeRoute(ctx.deps.sessions, session, scope, configured);
+  const pinnedRoute = configured ? "claude-code" : "unavailable";
+  return sendJson(res, 200, {
+    ...found,
+    session: { ...session, claudeCodeRoute: pinned ? pinnedRoute : "standard" },
+  });
 }
 
 const AGENT_TRANSCRIPT_KINDS: ReadonlySet<ItemKind> = new Set<ItemKind>([

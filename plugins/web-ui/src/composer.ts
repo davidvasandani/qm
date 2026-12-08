@@ -710,6 +710,18 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
+        ${ctx.chat
+          .activePendingApprovals()
+          .map(
+            (approval) =>
+              html`<button
+                type="button"
+                ?disabled=${ctx.chat.state.resolvingApprovals.has(approval.requestId)}
+                @click=${() => ctx.chat.resolveCommandApproval({ requestId: approval.requestId, approved: false })}
+              >
+                Decline ${approval.summary || "approval"}
+              </button>`,
+          )}
       </div>`;
     if (needsPersonalModelAccount())
       return html`<div class="composer-wrap">

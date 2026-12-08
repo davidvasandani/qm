@@ -695,7 +695,7 @@ export function createChatSurface(
     scopeId: string | null,
     messages: ReturnType<typeof itemsToMessages>,
     contextName: string | null = null,
-    session?: CoreSession,
+    session?: TranscriptPage["session"],
     inheritedMessages: ReturnType<typeof itemsToMessages> = [],
     ephemeral = false,
   ): void {
@@ -717,10 +717,8 @@ export function createChatSurface(
     chatState.forkSession = session ?? null;
     const claudeOwner = appState.me;
     const checkClaudeRoute =
-      claudeOwner &&
-      (!scopeId || scopeId === claudeOwner.personalScope) &&
-      (claudeOwner.claudeCodeChat || (!!sessionId && threadRef.startsWith("web:")));
-    chatState.claudeCodeRoute = checkClaudeRoute ? "checking" : "standard";
+      !session?.claudeCodeRoute && claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope);
+    chatState.claudeCodeRoute = session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard");
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
     chatState.inheritedLoaded = !session?.forkedFrom;
