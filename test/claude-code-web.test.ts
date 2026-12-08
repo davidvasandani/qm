@@ -56,6 +56,7 @@ const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(["hello", "!security-risk", "!current-pair"].includes(messages.at(-1).text));
+if (messages.at(-1).text === "!security-risk") assert.ok(messages.some(message => message.text === "reply from CLI"));
 if (messages.at(-1).text === "!current-pair") assert.ok(!messages.some(message => message.text === "!history-pair"));
 assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
 assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-risk"));
@@ -345,6 +346,12 @@ try {
     /Sign in to Claude Code/,
   );
   const threadRef = `web:alice:${randomUUID()}`;
+  const forgetThread = claimThread();
+  await built.sessions.getOrCreateByThread(forgetThread, "dm", personalScope("alice"), undefined, "web", {
+    fireAndForget: true,
+  });
+  assert.equal(await routeFor("alice", forgetThread), null);
+  assert.equal((await post("alice", { threadRef: forgetThread, model: "claude-code" })).status, 403);
   const side = await built.sessions.getOrCreateByThread(threadRef, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.updateForkProvenance(side.id, {
     forkedFrom: { sessionId: finished.result!.sessionId! },

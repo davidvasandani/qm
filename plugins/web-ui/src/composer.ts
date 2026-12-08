@@ -492,7 +492,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     );
   }
 
-  const RUNTIME_LOAD_ERROR = "Could not load runtime settings.";
+  let runtimeLoadError = "";
 
   async function refreshRuntimeSelection(scopeId: string | null, agent?: Agent, refresh = false): Promise<void> {
     const request = ++runtimeRequest;
@@ -524,11 +524,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
             defaults = next;
             syncRuntimeSelection(ctx.chat.state.agent ?? undefined);
           });
-    if (composerState.error === RUNTIME_LOAD_ERROR) composerState.error = "";
+    runtimeLoadError = "";
     syncRuntimeSelection(agent);
     const config = actualScope === null ? null : await loadRuntimeConfig(actualScope, refresh, options.runtimeAccount);
     if (request !== runtimeRequest) return;
-    if (!config) composerState.error = RUNTIME_LOAD_ERROR;
+    if (!config) runtimeLoadError = "Could not load runtime settings.";
     if (config && !loadoutRestored) {
       restoreLoadoutSelection();
       loadoutRestored = true;
@@ -710,7 +710,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header} ${pausedApprovals.length ? composerApprovalPanel(pausedApprovals) : nothing}
         <p role="status">
-          ${composerState.error || activeRuntimeConfig?.unavailableReason || "Selected model is unavailable. Choose a replacement to continue."}
+          ${composerState.error || runtimeLoadError || activeRuntimeConfig?.unavailableReason || "Selected model is unavailable. Choose a replacement to continue."}
           ${selected}
         </p>
         <label
@@ -751,9 +751,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (composerState.processingFiles) {
       composerNotice = html`<div class="composer-note">Preparing files...</div>`;
     } else if (!approvalPauses.length && runtimePending) {
-      composerNotice = composerState.error
+      composerNotice = runtimeLoadError
         ? html`<div class="composer-error">
-            ${composerState.error}
+            ${runtimeLoadError}
             <button type="button" @click=${() => void refreshRuntimeSelection(ctx.chat.state.scopeId, agent, true)}>
               Retry
             </button>

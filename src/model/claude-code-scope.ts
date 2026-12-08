@@ -64,6 +64,7 @@ export function isPersonalClaudeCodeSession(session: Session, scope: string): bo
     session.surface === "web" &&
     !session.parentSessionId &&
     !session.sideChat &&
+    !session.fireAndForget &&
     !session.personaId &&
     !session.meetingId &&
     !session.botWork

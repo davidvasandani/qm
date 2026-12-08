@@ -19,7 +19,9 @@ for (const regularModels of [false, true]) {
             modelAuthConnected: false,
           });
         if (path.startsWith("/api/runtime-config"))
-          return Response.json(regularModels ? runtimeConfig : { ...runtimeConfig, models: [], modelCatalog: {} });
+          return regularModels
+            ? Response.json(runtimeConfig)
+            : Response.json({ error: "Unavailable" }, { status: 503 });
         if (path.startsWith("/api/turn?")) {
           if (routeUnavailable) {
             return Response.json({ error: "Route lookup unavailable" }, { status: 503 });
@@ -47,6 +49,7 @@ for (const regularModels of [false, true]) {
       const input = composer.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
       assert.ok(input);
       assert.match(composer.state.host!.textContent ?? "", /Claude Code/);
+      assert.doesNotMatch(composer.state.host!.textContent ?? "", /Could not load runtime settings/);
       assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".composer-attach")?.disabled, true);
       const paste = new window.Event("paste", { bubbles: true, cancelable: true });
       Object.defineProperty(paste, "clipboardData", {

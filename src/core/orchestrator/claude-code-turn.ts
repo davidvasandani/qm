@@ -132,19 +132,21 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           MAX_CONTEXT_TOKENS,
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
-            const current = JSON.stringify({ role: "user", text: input.text });
-            const maxHistoryChars = MAX_DOCUMENT_TEXT_CHARS - current.length - 1;
+            const current = input.approval?.approved ? [] : [JSON.stringify({ role: "user", text: input.text })];
+            const maxHistoryChars = current.length
+              ? MAX_DOCUMENT_TEXT_CHARS - current[0]!.length - 1
+              : MAX_DOCUMENT_TEXT_CHARS;
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 messages,
-                hashId([policyKey, current], 64),
+                hashId([policyKey, ...current], 64),
                 historyVerdicts,
                 async (batch) => {
                   signal.throwIfAborted();
                   const payloads = securityScreenPayloads({
                     text: "",
                     externalPromptData: [
-                      { source: "claude-code-chat-history", content: [...batch, current].join("\n") },
+                      { source: "claude-code-chat-history", content: [...batch, ...current].join("\n") },
                     ],
                   });
                   if (!payloads) return "oversize";
