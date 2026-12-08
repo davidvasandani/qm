@@ -581,6 +581,16 @@ try {
   }).then(waitFor);
   assert.equal(longFollowUp.result?.status, "refused");
   assert.match(longFollowUp.result.reason ?? "", /too long to screen together/);
+  const oversizedHistoryThread = claimThread();
+  const oversizedHistoryStart = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
+  assert.equal(oversizedHistoryStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: oversizedHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "prior long reply ".repeat(1400) },
+  );
+  const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
+  assert.equal(shortFollowUp.result?.status, "ok");
+
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
   assert.equal(initial.result?.status, "ok");

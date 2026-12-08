@@ -63,7 +63,11 @@ async function invoke(
                 killed: error.killed ?? false,
                 diagnostic: diagnostic ?? "unclassified CLI failure",
                 ...(!diagnostic && stderr
-                  ? { stderrBytes: Buffer.byteLength(stderr), diagnosticId: hashId([stderr.slice(0, 1024)], 16) }
+                  ? {
+                      redactedDiagnostic: redactedCliDiagnostic(stderr),
+                      stderrBytes: Buffer.byteLength(stderr),
+                      diagnosticId: hashId([stderr.slice(0, 1024)], 16),
+                    }
                   : {}),
               });
               reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
@@ -87,6 +91,30 @@ async function invoke(
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+const OPERATOR_DIAGNOSTIC_WORDS = new Set(
+  (
+    "abort aborted authentication binary certificate command configuration connect connection credentials " +
+    "decrypt directory discover dns download endpoint error exception exec executable exit expired failed " +
+    "fetch filesystem format handshake hook installation invalid io json key library local managed mcp " +
+    "missing module network node oauth open parse path permission plugin policy profile quota read " +
+    "refused rejected revoked sandbox settings shell signal socket spawn token timeout tls transport " +
+    "unavailable unsupported version wrapper write"
+  ).split(" "),
+);
+
+function redactedCliDiagnostic(stderr: string): string {
+  const words =
+    stderr
+      .slice(0, 1024)
+      .toLowerCase()
+      .match(/[a-z][a-z0-9_-]*/g) ?? [];
+  const diagnostic = words.map((word) => (OPERATOR_DIAGNOSTIC_WORDS.has(word) ? word : "[redacted]"));
+  return diagnostic
+    .filter((word, i) => word !== "[redacted]" || diagnostic[i - 1] !== word)
+    .slice(0, 24)
+    .join(" ");
 }
 
 function cliDiagnostic(stderr: string): string | undefined {

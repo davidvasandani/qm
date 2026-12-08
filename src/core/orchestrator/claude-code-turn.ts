@@ -143,7 +143,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             const maxChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
             const window = claudeCodeHistoryWindow(messages, current, maxChars);
             if (!window.length) {
-              historyCannotFit = enforceScreen;
+              historyCannotFit = enforceScreen && claudeCodeHistoryPayload([], current).length >= maxChars;
               return enforceScreen ? [] : messages;
             }
             const reviewHistory = () =>
