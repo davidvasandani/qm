@@ -100,7 +100,7 @@ export function createSessionItems(deps: {
   | "appendEdit"
   | "appendCopies"
   | "consumeApprovalAndAppend"
-  | "pinClaudeCodeChat"
+  | "pinChatRoute"
   | "countItemsBefore"
   | "latestToolSteps"
   | "latestItemSeq"
@@ -210,7 +210,7 @@ export function createSessionItems(deps: {
                                      THEN last_activity
                                      ELSE GREATEST(COALESCE(last_activity, 0), $2::bigint) END,
                 messages = $3,
-                claude_code_chat = claude_code_chat OR $10::boolean,
+                claude_code_chat = COALESCE(claude_code_chat, CASE WHEN $10::boolean THEN true END),
                 turns = CASE WHEN turns IS NULL OR messages IS DISTINCT FROM $5
                              THEN (SELECT COUNT(*) FROM items t WHERE t.tenant_id = ${TENANT} AND t.session_id = $1 AND ${userTurn("t")}) + $4
                              ELSE turns + $4 END,
@@ -262,10 +262,11 @@ export function createSessionItems(deps: {
       });
     },
 
-    async pinClaudeCodeChat(writer) {
+    async pinChatRoute(writer, claudeCode) {
       await withSessionLock(writer, async (client) => {
-        await client.query("UPDATE sessions SET claude_code_chat = true WHERE id = $1 AND NOT claude_code_chat", [
+        await client.query("UPDATE sessions SET claude_code_chat = $2 WHERE id = $1 AND claude_code_chat IS NULL", [
           writer.sessionId,
+          claudeCode,
         ]);
       });
     },
@@ -576,7 +577,7 @@ export function createSessionItems(deps: {
              SELECT i.tenant_id, i.session_id, i.created_at, COALESCE(i.body->>'display', i.text) AS text
                FROM items i
                JOIN sessions s ON s.tenant_id = i.tenant_id AND s.id = i.session_id
-                 AND s.origin = 'conversation' AND NOT s.claude_code_chat
+                 AND s.origin = 'conversation' AND s.claude_code_chat IS DISTINCT FROM true
               WHERE i.tenant_id = $1 AND i.author = ANY($2::text[]) AND ${authoredUserTurn("i")}
                 AND i.body->>'speakerId' = i.author AND i.hidden IS DISTINCT FROM true
               ORDER BY i.created_at DESC LIMIT $3

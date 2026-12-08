@@ -68,7 +68,7 @@ for (const regularModels of [false, true]) {
       await settle(() => h.requests.includes("/api/turn"));
       assert.ok(h.requests.includes("/api/turn"));
       assert.ok(submitted);
-      assert.equal(submitted.model, undefined);
+      assert.equal(submitted.model, "claude-code");
       await settle(() => composer.state.agent?.state.isStreaming === false);
     } finally {
       await h.close();

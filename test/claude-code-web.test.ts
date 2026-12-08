@@ -798,6 +798,16 @@ try {
   assert.equal(approvedFirst.result?.reply, "reply from CLI");
   const cron = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.equal(isClaudeCodeModel(cron.request.model), false);
+  const heldRegularThread = claimThread();
+  const attachment = await built.blobTransfer.put(Buffer.from("!security-risk"));
+  const heldRegular = await post("alice", {
+    threadRef: heldRegularThread,
+    regularChat: true,
+    text: "hello",
+    attachments: [{ name: "notes.txt", mimetype: "text/plain", ...attachment }],
+  }).then(waitFor);
+  assert.equal(heldRegular.result?.status, "pending_approval");
+  assert.equal(await routeFor("alice", heldRegularThread), null);
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");
