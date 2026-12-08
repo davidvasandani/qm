@@ -1026,6 +1026,7 @@ export function createTurnMethods(
               )
             : "regular";
         if (claudeRoute === "unavailable") return { accepted: false, reason: "Claude Code is unavailable." };
+        if (claudeRoute === "incompatible") return { accepted: false, reason: "not_steerable" };
         const ownerClaudeCode = claudeRoute === "configured";
         const own = await methods.turn(
           {

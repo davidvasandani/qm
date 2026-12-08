@@ -31,11 +31,4 @@ export function rowToRun(r: Record<string, unknown>): Run {
   };
 }
 
-const parked = (run: string) => `(${run}.claim_priority > 0 AND ${run}.last_stop::jsonb->>'kind' = 'parked')`;
-
-export const turnOrder = (run: string) => `(CASE WHEN ${run}.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=${run}.tenant_id AND ahead.session_id=${run}.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND ${parked("ahead")} IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (${run}.created_at, ${run}.seq)
-    ) THEN 1 ELSE 0 END), ${run}.created_at, ${run}.seq`;
+export const turnOrder = (run: string) => `(SELECT rank FROM qm_run_order_rank(${run})), ${run}.created_at, ${run}.seq`;

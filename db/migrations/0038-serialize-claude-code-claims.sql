@@ -21,25 +21,34 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
     END
     $$;
 
+CREATE FUNCTION public.qm_run_is_parked(candidate public.runs) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+      SELECT (($1).claim_priority > 0 AND ($1).last_stop::jsonb->>'kind' = 'parked') IS TRUE
+    $$;
+
+CREATE FUNCTION public.qm_run_order_rank(candidate public.runs) RETURNS TABLE(rank integer)
+    LANGUAGE sql STABLE
+    AS $$
+      SELECT CASE WHEN ($1).claim_priority <> 0 THEN 1
+        WHEN EXISTS (
+          SELECT 1 FROM public.runs ahead
+          WHERE ahead.tenant_id=($1).tenant_id AND ahead.session_id=($1).session_id AND ahead.status='pending'
+            AND ahead.claim_priority > 0 AND NOT public.qm_run_is_parked(ahead)
+            AND (ahead.created_at, ahead.seq) < (($1).created_at, ($1).seq)
+        ) THEN 1 ELSE 0 END
+    $$;
+
 CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean)
     RETURNS SETOF integer LANGUAGE sql STABLE
     AS $$
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
       AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending'
         AND (sibling.retry_after > $2 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (($1).claim_priority > 0 AND ($1).last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+    WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
       THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM public.runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN ($1).claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM public.runs ahead WHERE ahead.tenant_id=($1).tenant_id AND ahead.session_id=($1).session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (($1).created_at, ($1).seq)
-    ) THEN 1 ELSE 0 END), ($1).created_at, ($1).seq) END))))
+    ELSE ((SELECT rank FROM public.qm_run_order_rank(sibling)), sibling.created_at, sibling.seq)
+       < ((SELECT rank FROM public.qm_run_order_rank($1)), ($1).created_at, ($1).seq) END))))
     OFFSET 0
     $$;
 

@@ -272,6 +272,12 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
         { ...turn, attachments: undefined },
         resolved.stored,
       );
+  if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  if (claudeRoute === "incompatible")
+    return sendJson(ctx.res, 400, {
+      error: "claude_code_incompatible",
+      message: "Start a new chat for this request. This chat uses Claude Code.",
+    });
   if (claudeRoute === "unavailable")
     return sendJson(ctx.res, 503, {
       error: "claude_code_unavailable",

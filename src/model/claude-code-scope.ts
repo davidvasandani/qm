@@ -98,7 +98,18 @@ export async function claudeCodeRoute(
   stored: Session | null,
 ) {
   const scope = personalScope(user);
-  if (!allowsClaudeCode(user, user, scope, turn)) return "regular";
+  if (!allowsClaudeCode(user, user, scope, turn)) {
+    if (
+      stored?.claudeCodeChat &&
+      isPersonalClaudeCodeSession(stored, scope) &&
+      turn.surface === "web" &&
+      turn.clientSurface === "browser" &&
+      turn.origin?.kind === "human" &&
+      turn.conversation.kind === "dm"
+    )
+      return "incompatible";
+    return "regular";
+  }
   const configured = samePerson(claudeCodeForTenant(tenantId)?.owner, user);
   if (!(await usesClaudeCodeRoute(sessions, stored, scope, configured))) return "regular";
   return configured ? "configured" : "unavailable";

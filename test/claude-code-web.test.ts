@@ -206,6 +206,9 @@ try {
   );
   assert.ok(finished.result?.sessionId);
   assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
+  assert.equal(incompatible.status, 400);
+  assert.match(await incompatible.text(), /Start a new chat/);
   assert.deepEqual(await built.app.regenerateTitle(finished.result.sessionId, "alice"), { title: "hello" });
   await built.config.setIndividualModelAuth(false);
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
