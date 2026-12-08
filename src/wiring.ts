@@ -1433,16 +1433,12 @@ export function buildApp(
       identity.refresh().catch(reported("tenant load: hydrate identity")),
     ]),
   );
-  const stopSettingsLoad = onTenantLoad(
-    () =>
-      Promise.all([
-        loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
-        directModelCredentials
-          .backfillLegacyAnthropicCredential()
-          .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined)),
-      ]),
-    TENANT_SETTINGS_REFRESH_MS,
-  );
+  const stopSettingsLoad = onTenantLoad(() => {
+    void directModelCredentials
+      .backfillLegacyAnthropicCredential()
+      .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
+    return loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings"));
+  }, TENANT_SETTINGS_REFRESH_MS);
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();
     await refreshCustomProviders();

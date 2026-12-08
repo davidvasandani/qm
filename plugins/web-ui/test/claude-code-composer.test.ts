@@ -174,6 +174,7 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
           org: "test",
           claudeCodeChat: true,
         });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
       if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
       if (path === "/api/turn") {
         sent = JSON.parse(String(init?.body));

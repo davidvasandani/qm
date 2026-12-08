@@ -44,9 +44,10 @@ export async function screenClaudeCodeHistory(
   cache: LRUCache<string, boolean> | undefined,
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
+  maxSplits = 6,
 ): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
-  let splitsRemaining = 6;
+  let splitsRemaining = maxSplits;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = hashId([policyKey, JSON.stringify(batch)], 64);
     const known = cache?.get(key);

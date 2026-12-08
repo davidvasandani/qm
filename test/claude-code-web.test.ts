@@ -62,7 +62,7 @@ const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
-if (messages.at(-1).text === "!security-risk") assert.ok(messages.some(message => message.text === "reply from CLI"));
+if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
   assert.ok(!messages.some(message => message.text === "superseded reply"));
