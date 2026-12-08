@@ -1,6 +1,6 @@
 import "./support/auto-fake-sprites.ts";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,10 @@ import { randomUUID } from "node:crypto";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
+import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
+import { sharedChatScope } from "../src/sessions/shared-chat.ts";
+import { testTenant } from "./support/test-tenant.ts";
+import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
 import { claudeCodePrompt } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
@@ -54,6 +58,7 @@ assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
 try {
+  while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
   console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply from CLI"}));
 } finally {
@@ -178,7 +183,7 @@ try {
       elicitId: approvalId,
       approved: true,
       author: "alice",
-      body: { command: "security-screen" },
+      body: { command: "security-screen", claudeCodeApprovalDigest: claudeCodeApprovalDigest(approved.request.text) },
     },
   );
   claimRuns = true;
@@ -220,6 +225,40 @@ try {
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
+  const sharedThread = `web:alice:${randomUUID()}`;
+  const pauseFile = join(home, "pause-chat");
+  await writeFile(pauseFile, "");
+  const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
+  let sharedId: string | undefined;
+  try {
+    for (let i = 0; i < 200; i++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(10);
+    }
+    await access(join(home, "chat-active"));
+    const shared = await built.sessions.getByThread(sharedThread);
+    assert.ok(shared);
+    sharedId = shared.id;
+    await built.sessions.shareChat(
+      testTenant,
+      shared.id,
+      [shared.id],
+      ["bob"],
+      sharedChatScope(sharedThread),
+      new Map(),
+    );
+  } finally {
+    await unlink(pauseFile);
+  }
+  const duringShare = await beforeShare;
+  assert.equal(duringShare.result?.status, "refused");
+  assert.ok(!(await built.sessions.getItems(sharedId!)).some((item) => item.kind === "AgentMessage"));
   await writeFile(join(home, "signed-out"), "");
   const beforeReadiness = await readFile(authChecks, "utf8");
   assert.equal((await fetch(`${url}/readyz`)).status, 200);

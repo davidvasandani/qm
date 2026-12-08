@@ -3,6 +3,7 @@ import { CLAUDE_CODE_MODEL } from "./claude-code-cli.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
+import { hashId } from "../util/crypto.ts";
 import { uuidSchema } from "../util/ids.ts";
 import { personalScope, type Session, type TurnRequest } from "../types.ts";
 
@@ -78,3 +79,5 @@ export async function usesClaudeCodeRoute(sessions: SessionStore, stored: Sessio
   });
   return !first || first.body.model === CLAUDE_CODE_MODEL;
 }
+
+export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);

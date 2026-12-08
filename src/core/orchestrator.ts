@@ -1,7 +1,12 @@
 import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
 import { claudeCodeHistory } from "../model/claude-code-history.ts";
 import { claudeCodeForTenant } from "../config.ts";
-import { allowsClaudeCode, isPersonalClaudeCodeSession, usesClaudeCodeRoute } from "../model/claude-code-scope.ts";
+import {
+  allowsClaudeCode,
+  claudeCodeApprovalDigest,
+  isPersonalClaudeCodeSession,
+  usesClaudeCodeRoute,
+} from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
@@ -868,6 +873,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             item.approved === true &&
             item.elicitId === input.approval?.requestId &&
             item.body.command === "security-screen" &&
+            item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
             samePerson(item.author, actor.id),
         )
       );
@@ -1024,11 +1030,17 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             sessionMode,
           ));
         screenSession.id = session.id;
-        const participants = await deps.sessions.participantsOf(session.id);
-        if (
-          !isPersonalClaudeCodeSession(session, scopeId) ||
-          participants.some((participant) => !samePerson(participant, actor.id))
-        ) {
+        const remainsPrivate = async () => {
+          const current = await deps.sessions.get(session.id);
+          return (
+            current &&
+            isPersonalClaudeCodeSession(current, scopeId) &&
+            (await deps.sessions.participantsOf(session.id)).every((participant) => samePerson(participant, actor.id))
+          );
+        };
+        const whilePrivate = <T>(fn: () => Promise<T>) =>
+          deps.advisoryLock.withLock("session-tree-admission", async () => ((await remainsPrivate()) ? fn() : null));
+        if (!(await remainsPrivate())) {
           return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
         }
         const writer: SessionWriter = {
@@ -1061,7 +1073,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         }
         const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
         const priorReply = turnItems.find(isAgentReply);
-        if (priorReply?.text) {
+        if (priorReply?.text && (await whilePrivate(async () => true))) {
           const priorUser = turnItems.find(isUserItem);
           return {
             status: "ok",
@@ -1103,12 +1115,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         }
         const user =
           priorUser ??
-          (await deps.sessions.append(writer, {
-            kind: "UserMessage",
-            author: actor.id,
-            text: pgTextSafe(input.text),
-            body: { speakerId: actor.id, model: CLAUDE_CODE_MODEL },
-          }));
+          (await whilePrivate(() =>
+            deps.sessions.append(writer, {
+              kind: "UserMessage",
+              author: actor.id,
+              text: pgTextSafe(input.text),
+              body: {
+                speakerId: actor.id,
+                model: CLAUDE_CODE_MODEL,
+                ...(enforceScreen ? { claudeCodeScreened: true } : {}),
+              },
+            }),
+          ));
+        if (!user)
+          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
         if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
         if (!session.title && !session.ephemeral)
           await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
@@ -1118,7 +1138,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           const signal = AbortSignal.any(signals);
           const text = await deps.advisoryLock.withLock(
             "model:claude-code",
-            () => runClaudeCode(claudeCode, prepared.prompt, signal),
+            async () => {
+              if (!(await whilePrivate(async () => true)))
+                throw new Error("Claude Code requires a private personal chat.");
+              return runClaudeCode(claudeCode, prepared.prompt, signal);
+            },
             signal,
           );
           reply = pgTextSafe(text);
@@ -1127,12 +1151,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
           return { status: "refused", sessionId: session.id, reason: errMessage(error) };
         }
-        const answer = await deps.sessions.append(writer, {
-          kind: "AgentMessage",
-          text: reply,
-          body: { model: CLAUDE_CODE_MODEL },
-        });
-        audit({ action: "model.claude-code", resource: session.id, status: "ok" });
+        const answer = await whilePrivate(() =>
+          deps.sessions.append(writer, {
+            kind: "AgentMessage",
+            text: reply,
+            body: { model: CLAUDE_CODE_MODEL },
+          }),
+        );
+        audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
+        if (!answer)
+          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
         return {
           status: "ok",
           sessionId: session.id,

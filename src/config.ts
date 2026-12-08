@@ -451,26 +451,16 @@ function vaultEnv(env: NodeJS.ProcessEnv): Pick<Config, "vault"> {
 export function claudeCodeConfig(env = process.env) {
   const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner, CLAUDE_CODE_TENANT: tenant } = env;
   if (!bin && !home && !owner && !tenant) return undefined;
-  if (tenant !== undefined && !isTenantId(tenant))
-    throw new Error("CLAUDE_CODE_TENANT must be a lowercase tenant UUID.");
+  if (!isTenantId(tenant)) throw new Error("CLAUDE_CODE_TENANT must specify the authorized tenant UUID.");
   if (!bin || !isAbsolute(bin) || !home || !isAbsolute(home) || !owner?.trim()) {
     throw new Error("Claude Code requires absolute binary and home paths, and an owner.");
   }
   return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
 }
 
-let claudeCodeBootTenant: string | undefined;
-
-export function bindClaudeCodeTenant(tenant: string | undefined): void {
-  const cli = claudeCodeConfig();
-  if (cli && !cli.tenant && !tenant)
-    throw new Error("CLAUDE_CODE_TENANT is required when startup does not identify a single tenant.");
-  claudeCodeBootTenant = tenant;
-}
-
 export function claudeCodeForTenant(tenant: string) {
   const config = claudeCodeConfig();
-  return config && (config.tenant ?? claudeCodeBootTenant) === tenant ? config : undefined;
+  return config?.tenant === tenant ? config : undefined;
 }
 
 export function legacyClaudeOAuthEnabled(env = process.env): boolean {

@@ -1,3 +1,5 @@
+import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
+import { claudeCodeApprovalDigest } from "../../model/claude-code-scope.ts";
 import type { ApprovedToolCall, SteeredApproval } from "../../agent/agent.ts";
 import { samePerson } from "../../directory/person.ts";
 import type { DurableMap } from "../../persistence/durable-map.ts";
@@ -373,7 +375,7 @@ export interface ApprovalDecisionTurn {
 export type ApprovalDecisions = ReturnType<typeof createApprovalDecisions>;
 
 export function createApprovalDecisions(turn: ApprovalDecisionTurn) {
-  const { deps, session, writer, audit, withManagedRosterVersion, mirrorRunActivity, commandUses } = turn;
+  const { deps, input, session, writer, audit, withManagedRosterVersion, mirrorRunActivity, commandUses } = turn;
   const pending = deps.approvals;
   const grantOnce = (key: string) => commandUses.set(key, (commandUses.get(key) ?? 0) + 1);
   const recordApprovalDecision = async (
@@ -393,6 +395,9 @@ export function createApprovalDecisions(turn: ApprovalDecisionTurn) {
         author,
         body: {
           command: record.command,
+          ...(input.model === CLAUDE_CODE_MODEL && record.kind === "input"
+            ? { claudeCodeApprovalDigest: claudeCodeApprovalDigest(input.text) }
+            : {}),
           ...(record.purpose ? { purpose: record.purpose } : {}),
           ...(record.summary && record.call ? { summary: record.summary } : {}),
           ...(decided.scope ? { scope: decided.scope } : {}),

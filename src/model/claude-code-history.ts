@@ -1,6 +1,5 @@
 import { isAgentReply, isUserItem } from "../sessions/items.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
-import { CLAUDE_CODE_MODEL } from "./claude-code-cli.ts";
 
 const PAGE_SIZE = 128;
 
@@ -17,7 +16,7 @@ export async function* claudeCodeHistory(sessions: SessionStore, sessionId: stri
         yield {
           role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
           text: item.text,
-          needsScreening: item.body.model !== CLAUDE_CODE_MODEL,
+          needsScreening: item.body.claudeCodeScreened !== true,
         };
       }
     }
