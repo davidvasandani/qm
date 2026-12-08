@@ -4,6 +4,7 @@ import { harness, runtimeConfig, settle } from "./deep-link-boot-fixture.ts";
 
 for (const regularModels of [false, true]) {
   test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
+    let checkedRoute = false;
     const h = await harness({
       path: "/",
       listSessions: [],
@@ -19,7 +20,13 @@ for (const regularModels of [false, true]) {
           });
         if (path.startsWith("/api/runtime-config"))
           return Response.json(regularModels ? runtimeConfig : { ...runtimeConfig, models: [], modelCatalog: {} });
-        if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+        if (path.startsWith("/api/turn?")) {
+          if (!checkedRoute) {
+            checkedRoute = true;
+            return Response.json({ error: "Route lookup unavailable" }, { status: 503 });
+          }
+          return Response.json({ model: "claude-code" });
+        }
         if (path === "/api/turn") return Response.json({ status: "queued" });
         return undefined;
       },
@@ -29,17 +36,28 @@ for (const regularModels of [false, true]) {
       await h.boot();
       const composer = h.visibleConversation();
       assert.match(composer.state.threadRef ?? "", /^web:tester:welcome:/);
+      await settle(() => !!composer.state.host?.querySelector(".composer-wrap button"));
+      const retry = composer.state.host!.querySelector<HTMLButtonElement>(".composer-wrap button")!;
+      assert.equal(retry.textContent?.trim(), "Retry");
+      retry.click();
       await settle(() => !!composer.state.host?.querySelector("textarea"));
       const input = composer.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
       assert.ok(input);
       assert.match(composer.state.host!.textContent ?? "", /Claude Code/);
       assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".composer-attach")?.disabled, true);
+      const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: { items: [{ kind: "file", getAsFile: () => new window.File(["a"], "a.txt") }] },
+      });
+      input.dispatchEvent(paste);
+      assert.match(composer.state.host!.textContent ?? "", /supports text only/);
       input.value = "hello";
       input.dispatchEvent(new window.Event("input", { bubbles: true }));
       assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".send-btn")?.disabled, false);
       input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await settle(() => h.requests.includes("/api/turn"));
       assert.ok(h.requests.includes("/api/turn"));
+      await settle(() => composer.state.agent?.state.isStreaming === false);
     } finally {
       await h.close();
     }

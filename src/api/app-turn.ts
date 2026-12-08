@@ -621,16 +621,10 @@ export function createTurnMethods(
         const candidates = await liveTurnsFor(conversation.threadRef, ambientRef, stopsLiveWork(incoming, true));
         if (redeliveryKey && candidates.some(({ run }) => run?.dedupKey === redeliveryKey)) return { status: "silent" };
         const prefs = req.midTurn ? { midTurn: req.midTurn } : {};
-        const routes = candidates.map((candidate) => {
-          const route = routeIncoming(incoming, candidate.turn, prefs);
-          return {
-            ...candidate,
-            route:
-              route.kind === "steer" && candidate.run?.request.model === CLAUDE_CODE_MODEL
-                ? { kind: "turn" as const, reason: "queue-preference" as const }
-                : route,
-          };
-        });
+        const routes = candidates.map((candidate) => ({
+          ...candidate,
+          route: routeIncoming(incoming, candidate.turn, prefs),
+        }));
         const live = routes.find(({ route }) => route.kind !== "turn") ?? routes[0];
         const route = live?.route ?? routeIncoming(incoming, null, prefs);
         if (route.kind === "abort") {
@@ -1014,6 +1008,9 @@ export function createTurnMethods(
         const own = await methods.turn({
           ...request,
           text: signal.text ?? "",
+          ...(run.request.model === CLAUDE_CODE_MODEL && request.clientSurface === "browser"
+            ? { model: CLAUDE_CODE_MODEL }
+            : {}),
           ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),
           midTurn: route.reason === "bot-turn" && !remark ? "steer" : "queue",
           async: true,

@@ -93,3 +93,12 @@ test("an empty message is dropped before any reason to run it as its own turn", 
     reason: "empty",
   });
 });
+
+test("an explicit steer to a Claude Code run queues while stop still aborts", () => {
+  const run = {
+    request: { origin: { kind: "human" }, actor: { id: "U1" }, model: "claude-code" },
+  } as unknown as Run;
+  const cli = liveTurnOf(run);
+  assert.deepEqual(routeIncoming(person, cli, steer), { kind: "turn", reason: "queue-preference" });
+  assert.deepEqual(routeIncoming({ ...person, text: "stop" }, cli, steer), { kind: "abort" });
+});

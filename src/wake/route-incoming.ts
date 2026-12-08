@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { samePerson } from "../directory/person.ts";
 import type { Run } from "../runs/run-store.ts";
 import type { TurnOrigin } from "../types.ts";
@@ -31,6 +32,7 @@ export type LiveTurn =
       modelAccount?: string;
       dedupKey?: string | null;
       handlesThisMessage: boolean;
+      steerable?: false;
       bot?: boolean;
     }
   | { kind: "descendants"; actorIds: string[] };
@@ -73,6 +75,7 @@ export function liveTurnOf(run: Run, handlesThisMessage = false): LiveTurn {
     modelAccount: run.request.modelAccount ?? "company",
     dedupKey: run.dedupKey ?? null,
     handlesThisMessage,
+    ...(run.request.model === CLAUDE_CODE_MODEL ? { steerable: false as const } : {}),
     ...(run.request.botActor ? { bot: true } : {}),
   };
 }
@@ -94,6 +97,7 @@ export function routeIncoming(message: Incoming, live: LiveTurn | null, prefs: I
     return { kind: "abort" };
   if (live.kind === "descendants") return { kind: "turn", reason: "only-subagents-live" };
   if (!message.text.trim() && !message.hasFiles) return { kind: "drop", reason: "empty" };
+  if (live.steerable === false) return { kind: "turn", reason: "queue-preference" };
   if (live.bot && message.person && !message.bot && !live.handlesThisMessage)
     return { kind: "turn", reason: "bot-turn" };
   const sameAccount =

@@ -1,3 +1,5 @@
+import type { SessionStore } from "../sessions/session-store.ts";
+import { CLAUDE_CODE_MODEL } from "./claude-code-cli.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
@@ -63,4 +65,16 @@ export function isPersonalClaudeCodeSession(session: Session, scope: string): bo
     !session.meetingId &&
     !session.botWork
   );
+}
+
+export async function usesClaudeCodeRoute(sessions: SessionStore, stored: Session | null, scope: string) {
+  if (!stored) return true;
+  if (!isPersonalClaudeCodeSession(stored, scope)) return false;
+  const [first] = await sessions.getItems(stored.id, {
+    messagesOnly: true,
+    transcript: true,
+    oldestFirst: true,
+    limit: 1,
+  });
+  return !first || first.body.model === CLAUDE_CODE_MODEL;
 }

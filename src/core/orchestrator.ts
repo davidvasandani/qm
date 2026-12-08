@@ -1,7 +1,7 @@
 import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
 import { claudeCodeHistory } from "../model/claude-code-history.ts";
 import { claudeCodeForTenant } from "../config.ts";
-import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
+import { allowsClaudeCode, isPersonalClaudeCodeSession, usesClaudeCodeRoute } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
@@ -686,6 +686,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       ) {
         return { status: "refused", reason: "Claude Code is reserved for the owner’s personal web chat." };
       }
+      if (claudeCode && !(await usesClaudeCodeRoute(deps.sessions, storedSession, scopeId)))
+        return { status: "refused", reason: "This conversation already uses its original chat model." };
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;

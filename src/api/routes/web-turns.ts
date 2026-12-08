@@ -8,7 +8,7 @@ import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type TurnRequest } from "../../types.ts";
 import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
+import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -278,15 +278,7 @@ async function routesToClaudeCode(ctx: ApiCtx, user: string, turn: Parameters<ty
   const scope = personalScope(user);
   if (!cli || !allowsClaudeCode(cli.owner, user, scope, turn)) return false;
   const stored = await ctx.deps.sessions.getByThread(turn.conversation.threadRef);
-  if (!stored) return true;
-  if (!isPersonalClaudeCodeSession(stored, scope)) return false;
-  const [first] = await ctx.deps.sessions.getItems(stored.id, {
-    messagesOnly: true,
-    transcript: true,
-    oldestFirst: true,
-    limit: 1,
-  });
-  return !first || first.body.model === CLAUDE_CODE_MODEL;
+  return usesClaudeCodeRoute(ctx.deps.sessions, stored, scope);
 }
 
 async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {

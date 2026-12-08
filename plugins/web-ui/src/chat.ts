@@ -748,22 +748,7 @@ export function createChatSurface(
       convertToLlm: () => [],
     });
     chatState.agent = agent;
-    if (checkClaudeRoute) {
-      const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-      void api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
-        .then(({ model }) => {
-          if (agent !== chatState.agent) return;
-          chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
-          const modelOption = ctx.composer.currentModelOption();
-          if (modelOption) agent.state.model = modelOption.model;
-          drawActiveChat(agent);
-        })
-        .catch((error: unknown) => {
-          if (agent !== chatState.agent) return;
-          ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
-          drawActiveChat(agent);
-        });
-    }
+    if (checkClaudeRoute) refreshClaudeCodeRoute();
     clearLiveWork();
     resetBackgroundPanel();
     chatState.resolvingApprovals.clear();
@@ -814,6 +799,26 @@ export function createChatSurface(
     ctx.ensureDeliveryStream();
     if (runningSince === undefined) void resumeTrackedRun(agent, threadRef, normalStreamFn, onWork);
     consumeBackgroundPanelRequest();
+  }
+
+  function refreshClaudeCodeRoute(): void {
+    const { agent, threadRef, scopeId } = chatState;
+    if (!agent || !threadRef || chatState.claudeCodeRoute !== "checking") return;
+    ctx.composer.state.error = "";
+    const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
+    void api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
+      .then(({ model }) => {
+        if (agent !== chatState.agent) return;
+        chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
+        const selected = ctx.composer.currentModelOption();
+        if (selected) agent.state.model = selected.model;
+        drawActiveChat(agent);
+      })
+      .catch((error: unknown) => {
+        if (agent !== chatState.agent) return;
+        ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
+        drawActiveChat(agent);
+      });
   }
 
   function currentTurnOptions(): TurnOptions {
@@ -3999,6 +4004,7 @@ export function createChatSurface(
     stopLiveRun,
     isStopping: () => runSlot.stopGeneration === runSlot.generation,
     currentTurnOptions,
+    refreshClaudeCodeRoute,
     turnRuntime,
     newChat,
     newTemporaryChat,

@@ -267,7 +267,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function canFireAndForget(): boolean {
-    return canFire() && isUnsentNewChat() && !ctx.chat.state.forkSession && isPlainPersonalChat();
+    return (
+      canFire() &&
+      isUnsentNewChat() &&
+      !ctx.chat.state.forkSession &&
+      isPlainPersonalChat() &&
+      (ctx.chat.state.claudeCodeRoute === "standard" || !!regularModelOption())
+    );
   }
 
   function willFire(): boolean {
@@ -448,13 +454,17 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     return appEditRuntime()?.modelId ?? defaultModelValue(scopeKey());
   }
 
-  function currentModelOption(): ModelOption | undefined {
+  function regularModelOption(): ModelOption | undefined {
     const picked = ctx.chat.state.threadRef ? threadModelPicks.get(ctx.chat.state.threadRef) : undefined;
+    return modelOptionFor(picked ?? defaultModelId(), scopeKey());
+  }
+
+  function currentModelOption(): ModelOption | undefined {
     if (!options.prepareSubmit && !options.slack) {
       if (ctx.chat.state.claudeCodeRoute === "checking") return undefined;
       if (ctx.chat.state.claudeCodeRoute === "claude-code") return claudeCodeOption;
     }
-    return modelOptionFor(picked ?? defaultModelId(), scopeKey());
+    return regularModelOption();
   }
 
   function followsDefault(): boolean {
@@ -677,6 +687,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">${composerState.error || "Loading chat model…"}</p>
+        ${composerState.error ? html`<button type="button" @click=${ctx.chat.refreshClaudeCodeRoute}>Retry</button>` : nothing}
       </div>`;
     if (!selectedModel) {
       const pausedApprovals = ctx.chat.activePendingApprovals();
@@ -712,7 +723,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const docked = dockedApprovals(agent);
     const runtimePending = activeRuntimeConfig === null && selectedModel !== claudeCodeOption;
     const inputBlocked = runtimePending || ctx.chat.state.resolvingApprovals.size > 0;
-    const attachingDisabled = inputBlocked || selectedModel === claudeCodeOption;
+    const attachingDisabled = inputBlocked || (selectedModel === claudeCodeOption && !fireArmed());
     let placeholder =
       options.placeholder ??
       (appEditSlug(ctx.chat.state.threadRef, appState.me?.user) ? "Describe a change…" : "Ask anything");
@@ -1812,6 +1823,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   async function sendPromptNow(agent: Agent, flipSteer = false, fromKey = false): Promise<void> {
     if (!composerCanSend()) return;
+    if (currentModelOption() === claudeCodeOption && composerState.attachments.length && !fireArmed()) {
+      composerState.error = "Claude Code personal chat supports text only.";
+      ctx.chat.drawActiveChat(agent);
+      return;
+    }
     const adds = pendingAdds();
     const adding = adds.length ? await mentionAdds.confirm(adds) : "skip";
     if (adding === "cancel") return;
@@ -1890,9 +1906,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     await sendInStartedChat(started, draft, attachments);
   }
 
-  function submission(): ComposerSubmission {
-    const selected = currentModelOption();
+  function submission(selected = currentModelOption()): ComposerSubmission {
     if (!selected) return { model: "" };
+    if (selected !== currentModelOption())
+      return { model: selected.model.id, thinkingLevel: defaultEffortForModel(selected.model) };
     return {
       model: selected.model.id,
       thinkingLevel: composerState.effortLevel,
@@ -1940,7 +1957,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     await nextPaint();
     await sendStaged(agent, draft, async (attachments) => {
       try {
-        await fireTurn(freshThreadRef(), draft, { ...submission(), attachments });
+        await fireTurn(freshThreadRef(), draft, { ...submission(regularModelOption()), attachments });
       } catch (error) {
         chip?.remove();
         throw error;
@@ -2052,7 +2069,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return;
     }
     const text = data.getData("text/plain");
-    if (text.length <= LARGE_PASTE_CHARS) return;
+    if (text.length <= LARGE_PASTE_CHARS || currentModelOption() === claudeCodeOption) return;
     if (ctx.chat.state.resolvingApprovals.size > 0 || composerState.processingFiles) return;
     if (composerState.attachments.length >= MAX_FILES_PER_MESSAGE) return;
     e.preventDefault();
@@ -2154,6 +2171,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   async function addFiles(files: File[], agent: Agent, folders: DropEntryLike[] = []): Promise<void> {
     if ((!files.length && !folders.length) || ctx.chat.state.resolvingApprovals.size > 0) return;
+    if (currentModelOption() === claudeCodeOption && !fireArmed()) {
+      composerState.error = "Claude Code personal chat supports text only.";
+      ctx.chat.drawActiveChat(agent);
+      return;
+    }
     if (composerState.processingFiles) {
       composerState.error = "Still preparing the previous drop. Try again in a moment.";
       ctx.chat.drawActiveChat(agent);
