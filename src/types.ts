@@ -208,6 +208,7 @@ export interface Session {
   archived?: boolean;
   ephemeral?: true;
   fireAndForget?: true;
+  claudeCodeChat?: true;
   pinned?: boolean;
   color?: string;
   unread?: boolean;

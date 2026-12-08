@@ -60,6 +60,7 @@ export function rowToSession(r: Record<string, unknown>): Session {
     ...(r.bot_work === true ? { botWork: true as const } : {}),
     ...(r.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(r.fire_and_forget === true ? { fireAndForget: true as const } : {}),
+    ...(r.claude_code_chat === true ? { claudeCodeChat: true as const } : {}),
     ...((r.slack_binding as { author?: unknown } | null)?.author
       ? { surfaceBinding: r.slack_binding as Session["surfaceBinding"] }
       : {}),

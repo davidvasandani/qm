@@ -471,7 +471,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
         flaggedScreenedInput = {
           reason: verdict.reason ?? "strict security screen verdict",
           sources,
-          onceOnly: verdict.unscreened === true,
+          onceOnly: turn.failClosed || verdict.unscreened === true,
           ...(classified === screenPayloads?.length && screenedAttachments.length
             ? { classifiedAttachments: screenedAttachments }
             : {}),

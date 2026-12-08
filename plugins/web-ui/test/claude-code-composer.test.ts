@@ -8,7 +8,7 @@ for (const regularModels of [false, true]) {
     const h = await harness({
       path: "/",
       listSessions: [],
-      api(path) {
+      api(path, init) {
         if (path === "/me")
           return Response.json({
             user: "tester",
@@ -28,7 +28,10 @@ for (const regularModels of [false, true]) {
           }
           return Response.json({ model: "claude-code" });
         }
-        if (path === "/api/turn") return Response.json({ status: "queued" });
+        if (path === "/api/turn") {
+          assert.equal(JSON.parse(String(init?.body)).model, undefined);
+          return Response.json({ status: "queued" });
+        }
         return undefined;
       },
     });

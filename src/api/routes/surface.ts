@@ -1,7 +1,8 @@
+import { isAgentReply, isUserItem } from "../../sessions/items.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { samePerson } from "../../directory/person.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
+import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
 import { isSideChatAnchor } from "../../sessions/side-chat.ts";
 import type { CapabilityClaims } from "../../auth/capability-token.ts";
@@ -292,7 +293,8 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   )
     return sendJson(res, 200, found);
   const configured = samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, viewer);
-  const pinned = await usesClaudeCodeRoute(ctx.deps.sessions, session, scope, configured);
+  const empty = !found.earlierItems && !found.items.some((item) => isUserItem(item) || isAgentReply(item));
+  const pinned = isPersonalClaudeCodeSession(session, scope) && (session.claudeCodeChat || (configured && empty));
   const pinnedRoute = configured ? "claude-code" : "unavailable";
   return sendJson(res, 200, {
     ...found,

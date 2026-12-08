@@ -206,6 +206,7 @@ export function createSessionItems(deps: {
                                      THEN last_activity
                                      ELSE GREATEST(COALESCE(last_activity, 0), $2::bigint) END,
                 messages = $3,
+                claude_code_chat = claude_code_chat OR $10::boolean,
                 turns = CASE WHEN turns IS NULL OR messages IS DISTINCT FROM $5
                              THEN (SELECT COUNT(*) FROM items t WHERE t.tenant_id = ${TENANT} AND t.session_id = $1 AND ${userTurn("t")}) + $4
                              ELSE turns + $4 END,
@@ -225,6 +226,7 @@ export function createSessionItems(deps: {
           lastUser ? storedPreview(lastUser, LAST_PREVIEW_LEN) : null,
           items.some(isUserItem),
           jsonbStringify(items),
+          firstUser?.body.model === "claude-code",
         ],
       )
       .catch((err: unknown) => {

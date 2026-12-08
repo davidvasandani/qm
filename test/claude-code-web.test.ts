@@ -196,6 +196,7 @@ try {
   assert.equal(held.result?.status, "pending_approval");
   const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalId);
+  assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
   const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
   assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
   claimRuns = false;
@@ -537,6 +538,12 @@ try {
     const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`).then(waitFor);
     assert.equal(declined.result?.status, "refused");
     assert.match(declined.result.reason ?? "", /declined/i);
+    const pinnedTranscript = await fetch(`${url}/api/sessions/${paired.result?.sessionId}`, {
+      headers: { cookie: browserSessionCookie("alice") },
+    });
+    assert.equal(pinnedTranscript.status, 200);
+    const pinnedSession = (await pinnedTranscript.json()) as { session: { claudeCodeRoute?: string } };
+    assert.equal(pinnedSession.session.claudeCodeRoute, "unavailable");
     const preservedThread = pairedThread;
     assert.equal(await routeFor("alice", preservedThread), "claude-code");
     const unavailableChat = await post("alice", { threadRef: preservedThread });
