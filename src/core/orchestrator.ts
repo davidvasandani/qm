@@ -1086,7 +1086,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         if (securityPolicy.screening !== "off" && prepared.historyToScreen.length) {
           const payloads = securityScreenPayloads({
             text: "",
-            origin: { kind: "automation", screenData: prepared.historyToScreen.join("\n") },
+            externalPromptData: [{ source: "claude-code-chat-history", content: prepared.historyToScreen.join("\n") }],
           });
           const verdict = payloads?.length
             ? await screenChunks(payloads, classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }), {

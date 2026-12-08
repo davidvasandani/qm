@@ -48,6 +48,7 @@ let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
+if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
 
 const lock = process.env.HOME + "/chat-active";
@@ -191,7 +192,12 @@ try {
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
   await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
   const active = await post("alice", { threadRef: newThread });
-  const desktopSend = await post("alice", { threadRef: newThread, midTurn: "steer" }, "/api/turn", "desktop");
+  const desktopSend = await post(
+    "alice",
+    { threadRef: newThread, midTurn: "steer", text: "hello from desktop" },
+    "/api/turn",
+    "desktop",
+  );
   const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
   assert.notEqual(activeRun.id, desktop.id);
   assert.notEqual(desktop.request.model, "claude-code");
@@ -207,7 +213,8 @@ try {
   );
   const continued = await post("alice", { threadRef: newThread }).then(waitFor);
   assert.equal(continued.request.model, "claude-code");
-  assert.equal(continued.result?.status, "ok");
+  assert.equal(continued.result?.status, "ok", JSON.stringify(continued.result));
+  assert.equal(await readFile(join(home, "desktop-seen"), "utf8"), "yes");
   const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
   assert.ok(counts.at(-1)! > 260);
   const unavailable = await send("!security-screen-unavailable");
