@@ -8,8 +8,6 @@ import { createAgent, stableCwd } from "../src/agent/agent-run.ts";
 import { createModelRoutes } from "../src/model/model-route.ts";
 import type { AgentTurnInput } from "../src/agent/agent.ts";
 
-process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
-
 function countTempDirs(prefix: string): number {
   return readdirSync(tmpdir()).filter((name) => name.startsWith(prefix)).length;
 }

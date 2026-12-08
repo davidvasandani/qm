@@ -42,7 +42,11 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
 export async function checkClaudeCodeAuth(config: Config, signal?: AbortSignal) {
   const stdout = await invoke(config, ["auth", "status"], 10_000, signal);
   const status = parseCliJson(stdout);
-  if (status.loggedIn !== true || status.authMethod !== "claude.ai" || status.apiProvider !== "firstParty")
+  if (
+    status?.loggedIn !== true ||
+    status.apiProvider !== "firstParty" ||
+    (status.authMethod !== "claude.ai" && status.authMethod !== "oauth_token")
+  )
     throw new Error(CLAUDE_CODE_SIGN_IN);
 }
 
@@ -79,6 +83,7 @@ export async function runClaudeCode(config: Config, prompt: string, signal?: Abo
         '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
         "--permission-mode",
         "dontAsk",
+        "--disable-slash-commands",
         "--no-session-persistence",
       ],
       120_000,

@@ -769,11 +769,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         );
       };
       const securityPolicy = resolution.securityPolicy;
-      if (claudeCode && securityPolicy.screening !== "off")
-        return {
-          status: "refused",
-          reason: "This Claude Code chat is unavailable while QM content screening is enabled.",
-        };
       const enforceScreen = securityPolicy.screening === "enforce";
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
@@ -873,6 +868,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const replaysHeldInput =
         ((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
         people.every((name) => heldPeople.has(name));
+      if (
+        claudeCode &&
+        input.approval &&
+        (!replaysHeldInput || approvalRecord?.kind !== "input" || approvalRecord.request?.model !== CLAUDE_CODE_MODEL)
+      )
+        return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
       const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
       const screenInbound =
         securityPolicy.screening !== "off" && !replaysHeldInput && input.approval?.approved !== false;
@@ -912,6 +913,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         screenInbound,
         replaysHeldInput,
         enforceScreen,
+        failClosed: !!claudeCode,
         ambientTurn,
         sessionTurn,
         swarmBinding,
@@ -920,6 +922,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         audit,
         approvalGrantsFor,
       });
+      if (claudeCode && enforceScreen && inputUnscreened)
+        return {
+          status: "refused",
+          reason: "QM could not screen this chat message. Try again when screening is available.",
+        };
       const retainedSpeakers = [
         ...screeningState.speakers,
         ...(rosterMembers ?? []).map((m) => ({ id: m.principalId, name: m.displayName })),
@@ -1341,6 +1348,28 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
         };
         await deps.sessions.addParticipant(session.id, actor.id);
+        await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
+        if (input.approval || input.declinePendingApprovals) {
+          const approvalTurn: ApprovalDecisionTurn = {
+            deps,
+            input,
+            actor,
+            conversation,
+            session,
+            scopeId,
+            resolution,
+            writer,
+            audit,
+            withManagedRosterVersion,
+            mirrorRunActivity,
+            commandUses: new Map(),
+            approvedCalls: [],
+            turnEvents: [],
+            setReleasedToolOutput: () => undefined,
+          };
+          const outcome = await applyTurnApprovals(approvalTurn, createApprovalDecisions(approvalTurn));
+          if (outcome) return outcome;
+        }
         const history = (await deps.sessions.getContextWindow(session.id)).items;
         const turnItems = history.filter((item) => input.runId && item.turnId === input.runId);
         const priorReply = turnItems.find(isAgentReply);

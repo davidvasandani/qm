@@ -133,4 +133,8 @@ The owner signs in with `claude auth login` as the service user with that home. 
 
 New personal browser conversations and the owner's default DM use this connection automatically. They support text only. Channels, shared threads, desktop and mobile clients, and background runs keep their regular routing. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
 
-The legacy Claude subscription login is disabled by default. Existing installations that deliberately use the legacy login can set `ENABLE_LEGACY_CLAUDE_OAUTH=true`.
+The legacy Claude subscription login is disabled by default when Claude Code is configured. Deployments without Claude Code retain their previous default. The `ENABLE_LEGACY_CLAUDE_OAUTH` variable can override either default.
+
+To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from systemd credentials and passes it to the official CLI. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
+
+Claude Code turns follow QM's configured inbound screening policy. If enforcement is on and the screener is unavailable, the turn is refused.

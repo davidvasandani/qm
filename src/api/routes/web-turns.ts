@@ -265,6 +265,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   } as TurnRequest;
   const cli = claudeCodeConfig();
   const ownerClaudeCode =
+    !approval &&
     !!cli &&
     !scope?.startsWith("channel:") &&
     !scope?.startsWith("group:") &&
@@ -317,12 +318,17 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
-  return submitTurn(ctx, {
-    ...replay,
-    approval: approvalOf({ ...p, requestId }),
-    clientSurface: clientSurfaceOf(ctx.req.headers),
-    ...(idempotencyKey ? { idempotencyKey } : {}),
-  });
+  const cli = claudeCodeConfig();
+  return submitTurn(
+    ctx,
+    {
+      ...replay,
+      approval: approvalOf({ ...p, requestId }),
+      clientSurface: clientSurfaceOf(ctx.req.headers),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    },
+    !!cli && samePerson(cli.owner, user),
+  );
 }
 
 async function webRunSignal(ctx: ApiCtx): Promise<void> {

@@ -258,6 +258,7 @@ export interface InboundScreenTurn {
   screenInbound: boolean;
   replaysHeldInput: boolean;
   enforceScreen: boolean;
+  failClosed?: boolean;
   ambientTurn: boolean;
   sessionTurn: boolean;
   swarmBinding: Awaited<ReturnType<NonNullable<OrchestratorDeps["swarms"]>["binding"]>> | undefined;
@@ -357,6 +358,7 @@ async function buildInboundScreen(turn: InboundScreenTurn) {
         ...(Object.keys(screened.place).length
           ? [{ source: "conversation-metadata", content: JSON.stringify(screened.place) }]
           : []),
+        ...(turn.failClosed && input.text.trim() ? [{ source: "claude-code-prompt", content: input.text }] : []),
         ...overheard.map((entry) => ({ source: "overheard", content: renderOverheard(entry) })),
         ...attachmentPromptData,
         ...screened.inboundNotes.map((note) => ({ source: "inbound-file-note", content: note })),
@@ -437,7 +439,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;
       if (hasUnscreenableAttachment) unscreenableCause = "unscreenable-attachment";
       else if (!deps.securityScreener && !deps.agent.screenSecurity) unscreenableCause = "no-screener";
-      if (verdict?.decision === "strict") {
+      if (verdict?.decision === "strict" && !(turn.failClosed && verdict.unscreened)) {
         const sources = externalPromptData.map((item) => item.source);
         flaggedScreenedInput = {
           reason: verdict.reason ?? "strict security screen verdict",
@@ -451,9 +453,9 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       } else if (unscreenableCause || verdict?.unscreened) {
         inputUnscreened = true;
         audit({
-          action: "security_posture.input_failed_open",
+          action: turn.failClosed ? "security_posture.input_failed_closed" : "security_posture.input_failed_open",
           resource: input.surface ?? "unknown",
-          status: "allowed",
+          status: turn.failClosed ? "refused" : "allowed",
           detail: JSON.stringify({ cause: unscreenableCause ?? UNSCREENED_REASON }),
         });
       }

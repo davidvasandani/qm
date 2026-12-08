@@ -16,7 +16,6 @@ export function allowsClaudeCode(
     | "delegatingRunId"
     | "personaId"
     | "proactiveOpener"
-    | "approval"
     | "attachments"
     | "fireAndForget"
     | "conversationHeader"
@@ -41,7 +40,6 @@ export function allowsClaudeCode(
     !input.delegatingRunId &&
     !input.personaId &&
     !input.proactiveOpener &&
-    !input.approval &&
     !input.attachments?.length &&
     !input.fireAndForget &&
     !input.conversationHeader &&

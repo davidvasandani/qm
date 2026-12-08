@@ -7,8 +7,6 @@ import { createAgent } from "../src/agent/agent-run.ts";
 import { createModelRoutes } from "../src/model/model-route.ts";
 import { claudeSubscriptionHeaders } from "../src/model/claude-subscription.ts";
 
-process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
-
 const SUBSCRIPTION_TOKEN = "sk-ant-oat01-personal-e2e";
 
 function sse(events: unknown[]): Response {
