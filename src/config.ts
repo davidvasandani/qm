@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
 import { isClaudeSubscriptionToken } from "./model/claude-subscription.ts";
 import { isDnsLabel } from "../plugins/chassis/src/dns-label.ts";
@@ -441,7 +442,28 @@ function vaultEnv(env: NodeJS.ProcessEnv): Pick<Config, "vault"> {
   };
 }
 
+export function claudeCodeConfig(env = process.env) {
+  const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner } = env;
+  if (!bin && !home && !owner && !env.CLAUDE_CODE_CONCURRENCY) return undefined;
+  if (
+    !bin ||
+    !isAbsolute(bin) ||
+    !home ||
+    !isAbsolute(home) ||
+    !owner?.trim() ||
+    (env.CLAUDE_CODE_CONCURRENCY !== undefined && env.CLAUDE_CODE_CONCURRENCY !== "1")
+  ) {
+    throw new Error("Claude Code requires absolute binary and home paths, an owner, and concurrency 1.");
+  }
+  return { bin, home, owner: owner.trim(), path: env.PATH };
+}
+
+export function legacyClaudeOAuthEnabled(env = process.env): boolean {
+  return env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  claudeCodeConfig(env);
   const s3Endpoint = env.AWS_ENDPOINT_URL_S3?.trim();
   if (s3Endpoint) {
     let endpoint: URL;
@@ -487,7 +509,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env.SWARM_DEFAULTS === undefined ? undefined : JSON.parse(env.SWARM_DEFAULTS),
   );
   const codexAuthCredential = env.CODEX_AUTH_CREDENTIAL?.trim() || undefined;
-  const claudeAuthCredential = env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined;
+  const claudeAuthCredential = legacyClaudeOAuthEnabled(env)
+    ? env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined
+    : undefined;
   const publicApiUrl = env.PUBLIC_API_URL ?? env.AGENT_API_URL;
   const publicUrl = env.PUBLIC_WEB_URL || publicApiUrl;
   const deploy = deploySettings(env, publicUrl);

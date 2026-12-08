@@ -1,0 +1,104 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { claudeCodeConfig } from "../config.ts";
+
+type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
+
+export const CLAUDE_CODE_MODEL = "claude-code";
+const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue.";
+
+async function invoke(config: Config, args: string[], timeout: number, signal?: AbortSignal, prompt?: string) {
+  const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        config.bin,
+        args,
+        {
+          cwd,
+          env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+          timeout,
+          killSignal: "SIGKILL",
+          maxBuffer: 4 * 1024 * 1024,
+          signal,
+        },
+        (error, stdout) => {
+          if (error && !(args[0] === "auth" && error.code === 1)) {
+            reject(new Error("Claude Code on this server did not complete the request."));
+          } else resolve(stdout);
+        },
+      );
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(prompt);
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+export async function checkClaudeCodeAuth(config: Config, signal?: AbortSignal) {
+  const stdout = await invoke(config, ["auth", "status"], 10_000, signal);
+  const status = parseCliJson(stdout);
+  if (status.loggedIn !== true || status.authMethod !== "claude.ai" || status.apiProvider !== "firstParty")
+    throw new Error(CLAUDE_CODE_SIGN_IN);
+}
+
+function parseCliJson(text: string) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Claude Code on this server returned an invalid response.");
+  }
+}
+
+let active = false;
+
+export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {
+  if (active) throw new Error("Claude Code is busy. Try again after the current reply.");
+  active = true;
+  try {
+    await checkClaudeCodeAuth(config, signal);
+    const stdout = await invoke(
+      config,
+      [
+        "--print",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "",
+        "--settings",
+        '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
+        "--permission-mode",
+        "dontAsk",
+        "--no-session-persistence",
+      ],
+      120_000,
+      signal,
+      prompt,
+    );
+    const result = stdout
+      .trim()
+      .split("\n")
+      .map(parseCliJson)
+      .findLast((event) => event.type === "result");
+    if (
+      result?.subtype === "success" &&
+      result.is_error === false &&
+      typeof result.result === "string" &&
+      result.result.trim()
+    )
+      return result.result;
+    throw new Error("Claude Code on this server did not return a reply.");
+  } finally {
+    active = false;
+  }
+}

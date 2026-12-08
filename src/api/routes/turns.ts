@@ -1,6 +1,7 @@
 import { fromJSONSchema, z, ZodObject } from "zod";
 import type { ClientToolDeclaration, SurfaceBriefing, TurnRequest } from "../../types.ts";
 import { promptText } from "../../util/text.ts";
+import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { samePerson } from "../../directory/person.ts";
 import { isTerminal } from "../../runs/run-store.ts";
 import { sendJson } from "../http.ts";
@@ -147,11 +148,16 @@ function sanitizedTurnRequest(body: TurnRequest): { request: TurnRequest } | { e
   };
 }
 
-export async function postTurn(ctx: ApiCtx): Promise<void> {
+export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<void> {
   const { res, app, url, body } = ctx;
   if (!isTurnRequest(body)) {
     return sendJson(res, 400, { error: "bad_request", message: "expected a TurnRequest" });
   }
+  if (body.model === CLAUDE_CODE_MODEL && !ownerClaudeCode)
+    return sendJson(res, 403, {
+      error: "forbidden",
+      message: "Claude Code is reserved for the owner’s personal web chat.",
+    });
   const wantAsync = url.searchParams.get("async") === "1" || body.async === true;
   const sanitized = sanitizedTurnRequest(body);
   if ("error" in sanitized) return sendJson(res, 400, { error: "bad_request", message: sanitized.error });

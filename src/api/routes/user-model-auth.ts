@@ -1,3 +1,7 @@
+import { checkClaudeCodeAuth } from "../../model/claude-code-cli.ts";
+import { claudeCodeConfig } from "../../config.ts";
+import { samePerson } from "../../directory/person.ts";
+import { legacyClaudeOAuthEnabled } from "../../config.ts";
 import type { ModelProvider } from "../../model/provider-endpoints.ts";
 import {
   completeClaudeLogin,
@@ -32,7 +36,17 @@ export async function modelAuthStatus(deps: ApiCtx["deps"], principal: string) {
     deps.config.getIndividualModelAuthDurable(principal),
     deps.config.getModelAccountDurable(principal),
   ]);
+  const cli = claudeCodeConfig();
+  const claudeCode =
+    cli && samePerson(cli.owner, principal)
+      ? await checkClaudeCodeAuth(cli).then(
+          () => "ready" as const,
+          () => "unavailable" as const,
+        )
+      : undefined;
   return {
+    ...(claudeCode ? { claudeCode } : {}),
+    legacyClaudeOAuth: legacyClaudeOAuthEnabled(),
     individualModelAuth: individualModelAuth ?? false,
     required: required ?? false,
     account: account ?? "company",
@@ -163,11 +177,13 @@ async function chatgptPoll(ctx: ApiCtx): Promise<void> {
 }
 
 async function claudeStart(ctx: ApiCtx): Promise<void> {
+  if (!legacyClaudeOAuthEnabled()) return sendJson(ctx.res, 403, { error: "claude_oauth_disabled" });
   if (!caller(ctx)) return sendJson(ctx.res, 401, { error: "unauthorized" });
   return sendJson(ctx.res, 200, startClaudeLogin());
 }
 
 async function claudeComplete(ctx: ApiCtx): Promise<void> {
+  if (!legacyClaudeOAuthEnabled()) return sendJson(ctx.res, 403, { error: "claude_oauth_disabled" });
   const principal = caller(ctx);
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const body = bodyObj(ctx);

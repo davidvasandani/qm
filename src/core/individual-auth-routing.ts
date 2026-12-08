@@ -14,6 +14,8 @@ import type { ModelProvider } from "../model/provider-endpoints.ts";
 import type { UserModelCredential, UserModelCredentialStore } from "../model/user-model-credential-store.ts";
 import type { ProviderKeys } from "../model/model-runtime.ts";
 
+import { legacyClaudeOAuthEnabled } from "../config.ts";
+
 export type IndividualAuthRouting =
   | { kind: "apikey"; provider: ModelProvider; model: string | undefined; apiKey: string }
   | { kind: "oauth"; provider: "anthropic" | "openai"; model: string }
@@ -87,7 +89,11 @@ export async function loadPersonalModelAuth(
     account === "openai" ? null : credentials.get(actorId, "anthropic"),
     account === "anthropic" ? null : credentials.get(actorId, "openai"),
   ]);
-  const routing = resolveIndividualAuthRouting(anthCred ?? null, oaiCred ?? null, requestedModel);
+  const routing = resolveIndividualAuthRouting(
+    anthCred?.kind === "oauth" && !legacyClaudeOAuthEnabled() ? null : (anthCred ?? null),
+    oaiCred ?? null,
+    requestedModel,
+  );
   if (routing?.kind === "apikey") return { keys: { [routing.provider]: routing.apiKey }, modelId: routing.model };
   if (routing?.kind !== "oauth") return undefined;
   const derived = await credentials.derivedOAuth(actorId, routing.provider);

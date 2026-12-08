@@ -117,3 +117,20 @@ In the web picker, select Astra 6.2, Sol 6.2, Astra or Sol 6.1 and use the Ultra
 distinct active badge and the 6× cost before enabling it. Fast and Ultrafast are
 mutually exclusive, and both speeds share one preset per base model. The internal model
 IDs above preserve routing, authorization, pricing, and saved selections.
+
+## Claude Code personal browser chat
+
+A single-process deployment can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together.
+
+| Variable                  | Value                                                                   |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `CLAUDE_CODE_BIN`         | Absolute path to the official `claude` executable                       |
+| `CLAUDE_CODE_HOME`        | Absolute path to a private, dedicated home owned by the QM service user |
+| `CLAUDE_CODE_OWNER`       | The owner's authenticated QM principal ID                               |
+| `CLAUDE_CODE_CONCURRENCY` | `1`, the default                                                        |
+
+The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The application runs `claude auth status` for readiness and returns HTTP 503 from `/readyz` when the profile is unavailable. The CLI reads its own profile. QM stores chat messages in the normal session transcript.
+
+New personal browser conversations and the owner's default DM use this connection automatically. They support text only. Channels, shared threads, desktop and mobile clients, and background runs keep their regular routing. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
+
+The legacy Claude subscription login is disabled by default. Existing installations that deliberately use the legacy login can set `ENABLE_LEGACY_CLAUDE_OAUTH=true`.

@@ -1,0 +1,50 @@
+import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
+import { meetingIdOf } from "../api/meeting-header.ts";
+import { freshWebThread, ownsWebThread, samePerson } from "../directory/person.ts";
+import { personalScope, type TurnRequest } from "../types.ts";
+
+export function allowsClaudeCode(
+  owner: string,
+  actor: string,
+  scope: string,
+  input: Pick<
+    TurnRequest,
+    | "clientSurface"
+    | "origin"
+    | "botActor"
+    | "sessionSenderId"
+    | "delegatingRunId"
+    | "personaId"
+    | "proactiveOpener"
+    | "approval"
+    | "attachments"
+    | "fireAndForget"
+    | "conversationHeader"
+    | "surfaceOrigin"
+  > & { surface?: string; conversation: Pick<TurnRequest["conversation"], "kind" | "threadRef" | "audience"> },
+): boolean {
+  const { threadRef, kind, audience } = input.conversation;
+  return (
+    samePerson(actor, owner) &&
+    scope === personalScope(actor) &&
+    input.surface === "web" &&
+    input.clientSurface === "browser" &&
+    input.origin?.kind === "human" &&
+    kind === "dm" &&
+    ownsWebThread(threadRef, actor) &&
+    (freshWebThread(threadRef, actor) || threadRef === `web:${actor}:default`) &&
+    (!audience || audience.every((person) => samePerson(person.externalId, actor))) &&
+    !appEditSlug(threadRef, actor) &&
+    !meetingIdOf(threadRef) &&
+    !input.botActor &&
+    !input.sessionSenderId &&
+    !input.delegatingRunId &&
+    !input.personaId &&
+    !input.proactiveOpener &&
+    !input.approval &&
+    !input.attachments?.length &&
+    !input.fireAndForget &&
+    !input.conversationHeader &&
+    !input.surfaceOrigin
+  );
+}

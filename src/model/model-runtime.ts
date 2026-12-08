@@ -16,7 +16,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { getServiceTierCostMultiplier } from "@earendil-works/pi-ai/api/openai-responses";
 import type { LlmCallUsage } from "../sessions/session-store.ts";
-import { claudeSubscriptionBetas, claudeSubscriptionHeaders } from "./claude-subscription.ts";
+import {
+  claudeSubscriptionBetas,
+  claudeSubscriptionHeaders,
+  isClaudeSubscriptionToken,
+} from "./claude-subscription.ts";
+import { legacyClaudeOAuthEnabled } from "../config.ts";
 import { gatewayModelsJson, gatewayModelsVersion } from "./gateway-models.ts";
 import {
   customModelsJson,
@@ -121,6 +126,8 @@ export async function buildModelRuntime(
   await modelGateway?.refresh?.();
   const { [CODEX_SUBSCRIPTION_PROVIDER]: subscriptionToken, ...apiKeys }: ProviderKeys =
     typeof keys === "string" ? { anthropic: keys } : keys;
+  if (isClaudeSubscriptionToken(apiKeys.anthropic) && !legacyClaudeOAuthEnabled())
+    throw new Error("Legacy Claude subscription OAuth is disabled.");
   const credentials = new InMemoryCredentialStore();
   if (subscriptionToken)
     await credentials.modify(CODEX_SUBSCRIPTION_PROVIDER, async () => ({

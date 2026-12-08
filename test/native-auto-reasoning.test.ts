@@ -15,6 +15,8 @@ import { setGatewayModels } from "../src/model/gateway-models.ts";
 import { testConfigStore } from "./support/test-database.ts";
 import { personalScope } from "../src/types.ts";
 
+process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
+
 const adaptiveId = "claude-sonnet-4-6";
 
 test("native Auto is model specific, while legacy auto remains valid", () => {

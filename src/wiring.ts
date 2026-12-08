@@ -1,3 +1,5 @@
+import { checkClaudeCodeAuth } from "./model/claude-code-cli.ts";
+import { claudeCodeConfig } from "./config.ts";
 import type { ReviewRecord } from "./auto-pilot/review.ts";
 import { assertReviewFits } from "./auto-pilot/service.ts";
 import type { LoadSample } from "./sandbox/load-probe.ts";
@@ -3352,6 +3354,8 @@ export function buildApp(
     checkReadiness: async (signal) => {
       await pgArtifactMap.pool.q("SELECT 1", [], { signal });
       if (boundTenant()) await configStore.hydrate?.();
+      const cli = claudeCodeConfig();
+      if (cli) await checkClaudeCodeAuth(cli, signal);
     },
     deploymentLayerStore,
     brokeredTools,

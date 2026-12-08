@@ -11,6 +11,8 @@ import { stopAtEnd } from "./support/build-app.ts";
 import { COMPANY_CHATGPT_CREDENTIAL, saveCompanyChatGPTLogin } from "./support/company-chatgpt-login.ts";
 import { personalScope } from "../src/types.ts";
 
+process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
+
 type Upstream = { host: string; headers: Headers; body: Record<string, unknown> };
 
 function sse(events: Array<Record<string, unknown>>): Response {
