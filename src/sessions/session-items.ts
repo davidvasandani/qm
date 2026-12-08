@@ -184,6 +184,7 @@ export function createSessionItems(deps: {
     sessionId: string,
     entries: readonly NewItem[],
     turnId?: string,
+    claudeCodeChat = false,
   ): Promise<Item[]> => {
     if (!entries.length) return [];
     const startSeq = await nextSeq(client, sessionId);
@@ -226,7 +227,7 @@ export function createSessionItems(deps: {
           lastUser ? storedPreview(lastUser, LAST_PREVIEW_LEN) : null,
           items.some(isUserItem),
           jsonbStringify(items),
-          firstUser?.body.model === "claude-code",
+          claudeCodeChat && !!firstUser,
         ],
       )
       .catch((err: unknown) => {
@@ -247,7 +248,9 @@ export function createSessionItems(deps: {
     },
 
     async appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]> {
-      return withSessionLock(writer, (client) => insertItems(client, writer.sessionId, items, writer.turnId));
+      return withSessionLock(writer, (client) =>
+        insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat),
+      );
     },
 
     async appendCopies(writer, items) {

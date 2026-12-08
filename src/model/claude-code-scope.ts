@@ -1,5 +1,4 @@
 import type { SessionStore } from "../sessions/session-store.ts";
-import { CLAUDE_CODE_MODEL } from "./claude-code-cli.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
@@ -87,7 +86,7 @@ export async function usesClaudeCodeRoute(
     oldestFirst: true,
     limit: 1,
   });
-  return first ? first.body.model === CLAUDE_CODE_MODEL : includeEmpty;
+  return !first;
 }
 
 export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);

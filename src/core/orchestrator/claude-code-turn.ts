@@ -208,15 +208,18 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const user =
       priorUser ??
       (await whilePrivate(() =>
-        deps.sessions.append(writer, {
-          kind: "UserMessage",
-          author: actorId,
-          text: pgTextSafe(input.text),
-          body: {
-            speakerId: actorId,
-            model: CLAUDE_CODE_MODEL,
+        deps.sessions.append(
+          { ...writer, claudeCodeChat: true },
+          {
+            kind: "UserMessage",
+            author: actorId,
+            text: pgTextSafe(input.text),
+            body: {
+              speakerId: actorId,
+              model: CLAUDE_CODE_MODEL,
+            },
           },
-        }),
+        ),
       ));
     if (!user)
       return {

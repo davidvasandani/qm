@@ -346,6 +346,12 @@ try {
   const duringShare = await beforeShare;
   assert.equal(duringShare.result?.status, "refused");
   assert.ok(!(await built.sessions.getItems(sharedId!)).some((item) => item.kind === "AgentMessage"));
+  const fork = await built.app.forkSession(sharedId!, "bob");
+  assert.ok(fork);
+  assert.ok(fork.items.some((item) => item.kind === "UserMessage" && item.body.model === "claude-code"));
+  assert.equal(await routeFor("bob", fork.session.threadRef), null);
+  const resumedFork = await post("bob", { threadRef: fork.session.threadRef }).then(waitFor);
+  assert.equal(isClaudeCodeModel(resumedFork.request.model), false);
   const shareDuringAuthThread = claimThread();
   const shareDuringAuth = await built.sessions.getOrCreateByThread(
     shareDuringAuthThread,
