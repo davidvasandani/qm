@@ -36,6 +36,36 @@ export async function* claudeCodeHistory(
   }
 }
 
+export function claudeCodeHistoryPayloads(
+  messages: readonly string[],
+  current: string,
+  maxChars: number,
+): string[] | null {
+  const encode = (history: string) =>
+    JSON.stringify([
+      { source: "claude-code-chat-history", content: history },
+      { source: "claude-code-current-message", content: current },
+    ]);
+  const history = messages.join("\n");
+  const complete = encode(history);
+  if (complete.length <= maxChars) return [complete];
+  if (encode("").length + 512 > maxChars) return null;
+  const payloads: string[] = [];
+  function append(part: string): void {
+    const payload = encode(part);
+    if (payload.length <= maxChars) {
+      payloads.push(payload);
+      return;
+    }
+    const middle = Math.floor(part.length / 2);
+    const overlap = Math.min(64, Math.floor(part.length / 4));
+    append(part.slice(0, middle + overlap));
+    append(part.slice(middle - overlap));
+  }
+  append(history);
+  return payloads;
+}
+
 type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable";
 
 export async function screenClaudeCodeHistory(

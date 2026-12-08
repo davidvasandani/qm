@@ -134,7 +134,13 @@ export function createModelCredentialStore(input: {
             if (saved?.disabled) configured = false;
             else if (saved?.legacyClaudeSubscription !== undefined) configured = !saved.legacyClaudeSubscription;
             else if (saved?.secretEnc && !verifyAnthropic) configured = false;
-            else configured = Boolean(await resolve(provider, saved));
+            else
+              configured = await resolve(provider, saved).then(Boolean, (error: unknown) => {
+                console.warn("[model] Could not read the Anthropic credential for model selection", {
+                  reason: credentialReadFailure(error),
+                });
+                return false;
+              });
           }
           if (saved)
             return {

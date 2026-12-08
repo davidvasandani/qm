@@ -9,7 +9,7 @@ import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { LRUCache } from "lru-cache";
-import { screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
+import { claudeCodeHistoryPayloads, screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -711,4 +711,18 @@ test("history screening limits repeated checks when many messages are flagged", 
   assert.deepEqual(result.allowed, []);
   assert.equal(result.unavailable, false);
   assert.ok(checks <= 13);
+});
+
+test("each history screening payload includes the current prompt and fits the classifier", () => {
+  const history = Array.from({ length: 80 }, (_, index) => `message ${index} ${"\\".repeat(15)}`);
+  const current = JSON.stringify({ role: "user", text: "latest message" });
+  const limit = 1600;
+  const payloads = claudeCodeHistoryPayloads(history, current, limit);
+  assert.ok(payloads && payloads.length > 1);
+  for (const payload of payloads) {
+    assert.ok(payload.length <= limit);
+    const entries = JSON.parse(payload) as Array<{ source: string; content: string }>;
+    assert.deepEqual(entries[1], { source: "claude-code-current-message", content: current });
+  }
+  assert.equal(claudeCodeHistoryPayloads(history, "x".repeat(limit), limit), null);
 });

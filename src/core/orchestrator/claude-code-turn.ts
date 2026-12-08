@@ -3,10 +3,14 @@ import type { AuditEvent } from "../../audit/audit-log.ts";
 import type { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
 import { CLAUDE_CODE_MODEL, ClaudeCodeError, claudeCodePrompt, runClaudeCode } from "../../model/claude-code-cli.ts";
-import { claudeCodeHistory, screenClaudeCodeHistory } from "../../model/claude-code-history.ts";
+import {
+  claudeCodeHistory,
+  claudeCodeHistoryPayloads,
+  screenClaudeCodeHistory,
+} from "../../model/claude-code-history.ts";
 import { isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import {
-  securityScreenPayloads,
+  MAX_SCREEN_CHARS,
   type ResolvedSecurityPolicy,
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
@@ -147,12 +151,11 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 enforceScreen ? historyVerdicts : undefined,
                 async (batch) => {
                   signal.throwIfAborted();
-                  const payloads = securityScreenPayloads({
-                    text: "",
-                    externalPromptData: [
-                      { source: "claude-code-chat-history", content: [...batch, current].join("\n") },
-                    ],
-                  });
+                  const payloads = claudeCodeHistoryPayloads(
+                    batch,
+                    current,
+                    deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS,
+                  );
                   if (!payloads) return "oversize";
                   let unavailableChunk = false;
                   const verdict = await screenChunks(

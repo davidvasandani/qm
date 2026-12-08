@@ -18,6 +18,7 @@ export interface SecurityScreenClassification {
 export interface SecurityScreener {
   readonly provider: string;
   readonly policyIdentity?: string;
+  readonly singlePayloadChars?: number;
   classify(input: {
     payload: string;
     hook: SecurityScreenHook;
@@ -144,6 +145,7 @@ export function createSecurityScreenProxy(opts: {
   return {
     provider: opts.provider,
     policyIdentity: hashId([opts.provider, opts.endpoint], 64),
+    singlePayloadChars: SECURITY_SCREEN_CHUNK_CHARS,
     async classify(input) {
       if (input.payload.length > MAX_SECURITY_SCREEN_CHARS) {
         throw new Error("Security screen proxy payload exceeds the supported limit");
