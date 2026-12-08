@@ -1,5 +1,4 @@
 import { claudeCodeForTenant } from "../config.ts";
-import type { SessionStore } from "../sessions/session-store.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
@@ -77,27 +76,12 @@ export function isPersonalClaudeCodeSession(session: Session, scope: string): bo
   );
 }
 
-export async function usesClaudeCodeRoute(
-  sessions: SessionStore,
-  stored: Session | null,
-  scope: string,
-  includeEmpty = true,
-) {
+export function usesClaudeCodeRoute(stored: Session | null, scope: string, includeEmpty = true): boolean {
   if (!stored) return includeEmpty;
-  if (!isPersonalClaudeCodeSession(stored, scope)) return false;
-  if (stored.claudeCodeChat !== undefined) return stored.claudeCodeChat;
-  if (!includeEmpty) return false;
-  const [first] = await sessions.getItems(stored.id, {
-    messagesOnly: true,
-    transcript: true,
-    oldestFirst: true,
-    limit: 1,
-  });
-  return !first;
+  return isPersonalClaudeCodeSession(stored, scope) && (stored.claudeCodeChat ?? includeEmpty);
 }
 
-export async function claudeCodeRoute(
-  sessions: SessionStore,
+export function claudeCodeRoute(
   tenantId: string,
   user: string,
   turn: Parameters<typeof allowsClaudeCode>[3] & { regularChat?: boolean },
@@ -117,7 +101,7 @@ export async function claudeCodeRoute(
     return "regular";
   }
   const configured = samePerson(claudeCodeForTenant(tenantId)?.owner, user);
-  if (!(await usesClaudeCodeRoute(sessions, stored, scope, configured)))
+  if (!usesClaudeCodeRoute(stored, scope, configured))
     return stored && isPinnedPrivateClaudeCodeChat(stored, scope) ? "incompatible" : "regular";
   return configured ? "configured" : "unavailable";
 }

@@ -18,7 +18,7 @@ import { inboxPreviewEnabled } from "./loops.ts";
 import { CLIENT_RESULT_MAX_BODY_BYTES, postRunSignal, postTurn } from "./turns.ts";
 import { isObj } from "./shared.ts";
 import { freshWebThread, ownsWebThread, samePerson } from "../../directory/person.ts";
-import { type ApiCtx, type Route, tenantOf } from "./route.ts";
+import { type ApiCtx, type Route, tenantOf, usesBrowserSession } from "./route.ts";
 
 type WebConversation = TurnRequest["conversation"];
 type Refusal = { error: string; message: string };
@@ -284,15 +284,15 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
-  const claudeRoute = approval
-    ? "regular"
-    : await claudeCodeRoute(
-        ctx.deps.sessions,
-        tenantOf(ctx).id,
-        user,
-        { ...turn, attachments: undefined, regularChat: p.regularChat === true },
-        resolved.stored,
-      );
+  const claudeRoute =
+    approval || !usesBrowserSession(ctx.req, { browser: "embed" })
+      ? "regular"
+      : claudeCodeRoute(
+          tenantOf(ctx).id,
+          user,
+          { ...turn, attachments: undefined, regularChat: p.regularChat === true },
+          resolved.stored,
+        );
   if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
   if (claudeRoute === "incompatible")
     return sendJson(ctx.res, 400, {
@@ -328,14 +328,19 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
   const scope = ctx.url.searchParams.get("scopeId");
-  if (!threadRef || !isWebThread(threadRef) || ctx.actor?.imp || (scope && scope !== personalScope(user)))
+  if (
+    !threadRef ||
+    !isWebThread(threadRef) ||
+    ctx.actor?.imp ||
+    (scope && scope !== personalScope(user)) ||
+    !usesBrowserSession(ctx.req, { browser: "self" })
+  )
     return sendJson(ctx.res, 200, { model: null });
   const stored = await ctx.deps.sessions.getByThread(threadRef);
   const route =
     stored && isSharedChat(stored)
       ? "regular"
-      : await claudeCodeRoute(
-          ctx.deps.sessions,
+      : claudeCodeRoute(
           tenantOf(ctx).id,
           user,
           {
@@ -391,6 +396,14 @@ async function webApproval(ctx: ApiCtx, preloaded?: Awaited<ReturnType<ApiCtx["a
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
+  if (
+    isClaudeCodeModel(request.model) &&
+    (!usesBrowserSession(ctx.req, { browser: "embed" }) || clientSurfaceOf(ctx.req.headers) !== "browser")
+  )
+    return sendJson(res, 403, {
+      error: "forbidden",
+      message: "Resolve this approval in its original Claude Code browser chat.",
+    });
   const declinesHeldInput = p.approved === false && record.kind === "input";
   const cli = declinesHeldInput ? undefined : claudeCodeForTenant(tenantOf(ctx).id);
   return submitTurn(
@@ -420,6 +433,7 @@ async function webRunSignal(ctx: ApiCtx): Promise<void> {
     if ("error" in resolved) return sendJson(ctx.res, 403, resolved);
     request = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);
   }
+  const client = clientSurfaceOf(ctx.req.headers);
   return postRunSignal(
     {
       ...ctx,
@@ -433,7 +447,7 @@ async function webRunSignal(ctx: ApiCtx): Promise<void> {
         ...(kind === "steer" && p.remark === true ? { remark: true } : {}),
       },
     },
-    clientSurfaceOf(ctx.req.headers),
+    client !== "browser" || usesBrowserSession(ctx.req, { browser: "embed" }) ? client : undefined,
   );
 }
 

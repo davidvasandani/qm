@@ -13,7 +13,7 @@ import {
 import { errMessage } from "../../util/errors.ts";
 import { sendJson } from "../http.ts";
 import { validateProviderApiKey } from "./admin/model-providers.ts";
-import { withActor, tenantOf, type ApiCtx, type Route } from "./route.ts";
+import { withActor, tenantOf, usesBrowserSession, type ApiCtx, type Route } from "./route.ts";
 import { audit } from "./shared.ts";
 
 function caller(ctx: ApiCtx): string | null {
@@ -57,7 +57,11 @@ async function getClaudeCodeStatus(ctx: ApiCtx): Promise<void> {
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const cli = claudeCodeForTenant(tenantOf(ctx).id);
   const claudeCode =
-    !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
+    !ctx.actor?.imp &&
+    cli &&
+    usesBrowserSession(ctx.req, { browser: true }) &&
+    clientSurfaceOf(ctx.req.headers) === "browser" &&
+    samePerson(cli.owner, principal)
       ? await checkClaudeCodeAuth(cli).then(
           () => "ready" as const,
           (error: unknown) => (error instanceof ClaudeCodeSignInError ? "sign_in_required" : "unavailable"),

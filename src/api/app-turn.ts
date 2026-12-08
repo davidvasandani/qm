@@ -1017,8 +1017,7 @@ export function createTurnMethods(
         if (signal.queuedRunId || !request) return { accepted: false, reason: "not_steerable", why: route.reason };
         const claudeRoute =
           viewer && clientSurface === "browser" && isClaudeCodeModel(run.request.model)
-            ? await claudeCodeRoute(
-                deps.sessions,
+            ? claudeCodeRoute(
                 run.tenantId,
                 viewer,
                 { ...request, clientSurface },

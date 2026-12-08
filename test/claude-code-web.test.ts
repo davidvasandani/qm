@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { signRequest } from "../src/auth/source-auth.ts";
+import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
@@ -116,12 +118,13 @@ try {
       else process.env[key] = prior;
     });
   }
+  const signingSecret = "claude-code-web-signing-secret-0123456";
   let claimRuns = true;
   let checks = 0;
   const built = buildApp(
     testConfig({
       anthropicApiKey: undefined,
-      signingSecret: "claude-code-web-signing-secret-0123456",
+      signingSecret,
       turnWallClockMs: 3000,
       budgetUsdPerWindow: 1_000,
     }),
@@ -157,6 +160,21 @@ try {
     });
   assert.equal((await post("bob", { model: "claude-code" })).status, 403);
   assert.equal((await post("alice", { model: "claude-code", scopeId: "channel:shared" })).status, 403);
+  const sourcePost = async (path: string, payload: object) => {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify(payload);
+    return fetch(`${url}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-timestamp": String(timestamp),
+        "x-signature": signRequest(signingSecret, timestamp, `POST\n${path}\n${body}`),
+        [PORTAL_IDENTITY_HEADER]: await mintPortalIdentity({ p: "alice", exp: Date.now() + 60_000 }, signingSecret),
+      },
+      body,
+    });
+  };
+  assert.equal((await sourcePost("/v1/web/turn", { model: "claude-code", text: "hello" })).status, 403);
   const waitFor = async (response: Response) => {
     assert.equal(response.status, 202, await response.clone().text());
     return built.runs.waitFor(((await response.json()) as { runId: string }).runId, 20_000);
@@ -268,6 +286,7 @@ try {
   assert.equal(held.result?.status, "pending_approval");
   const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalId);
+  assert.equal((await sourcePost(`/v1/web/approvals/${approvalId}`, { approved: true })).status, 403);
   await assert.rejects(
     built.sessions.consumeApprovalAndAppend(
       { sessionId: held.result.sessionId! },
@@ -423,6 +442,7 @@ try {
   claimRuns = true;
   const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
   assert.equal(firstRegular.result?.status, "ok");
+  assert.equal((await built.sessions.get(firstRegular.result!.sessionId!))?.claudeCodeChat, false);
   assert.equal(secondRegular.request.model, "claude-sonnet-5");
   assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
   assert.equal(secondRegular.result?.status, "ok");

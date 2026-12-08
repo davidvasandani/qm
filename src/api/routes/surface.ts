@@ -303,7 +303,7 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   )
     return sendJson(res, 200, found);
   const configured = samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, viewer);
-  const pinned = await usesClaudeCodeRoute(ctx.deps.sessions, session, scope, configured);
+  const pinned = usesClaudeCodeRoute(session, scope, configured);
   const pinnedRoute = configured ? "claude-code" : "unavailable";
   return sendJson(res, 200, {
     ...found,

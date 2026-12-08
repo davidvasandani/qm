@@ -747,7 +747,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       ) {
         return { status: "refused", reason: "Claude Code is reserved for the owner’s personal web chat." };
       }
-      const claudeCode = cli && (await usesClaudeCodeRoute(deps.sessions, storedSession, scopeId)) ? cli : undefined;
+      const claudeCode = cli && usesClaudeCodeRoute(storedSession, scopeId) ? cli : undefined;
       if (
         wantsClaudeCode &&
         !claudeCodeDeclined &&
