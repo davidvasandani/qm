@@ -71,7 +71,7 @@ if (existsSync(process.env.HOME + "/expect-guidance")) {
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
-assert.ok(revising || continuing || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
+assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
@@ -608,8 +608,8 @@ try {
     threadRef: pairedThread,
     text: "long follow-up ".repeat(1400),
   }).then(waitFor);
-  assert.equal(longFollowUp.result?.status, "refused");
-  assert.match(longFollowUp.result.reason ?? "", /too long to screen together/);
+  assert.equal(longFollowUp.result?.status, "ok");
+  assert.equal((await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").at(-1), "1");
   const oversizedHistoryThread = claimThread();
   const oversizedHistoryStart = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
   assert.equal(oversizedHistoryStart.result?.status, "ok");
@@ -727,6 +727,28 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
   assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
+});
+
+test("Claude Code screening bounds transcript reads before tokenization", async () => {
+  let reads = 0;
+  async function* entries() {
+    reads++;
+    yield { role: "assistant" as const, text: "recent" };
+    reads++;
+    yield { role: "assistant" as const, text: "older ".repeat(100) };
+    reads++;
+    yield { role: "assistant" as const, text: "unread" };
+  }
+  const prompt = await claudeCodePrompt(entries(), "follow up", Infinity, undefined, undefined, 250);
+  assert.equal(reads, 2);
+  assert.deepEqual(JSON.parse(prompt!), [
+    { role: "assistant", text: "recent" },
+    { role: "user", text: "follow up" },
+  ]);
+  const text = "long ".repeat(100);
+  const currentOnly = await claudeCodePrompt(entries(), text, Infinity, undefined, undefined, 250);
+  assert.equal(reads, 2);
+  assert.deepEqual(JSON.parse(currentOnly!), [{ role: "user", text }]);
 });
 
 test("Claude Code reply revisions drop older history before dropping the required context", async () => {

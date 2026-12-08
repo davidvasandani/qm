@@ -1,3 +1,4 @@
+import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
 import type { ReplyVerdict } from "../agent/agent.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -200,6 +201,7 @@ export async function claudeCodePrompt(
   maxTokens: number,
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
   guidance?: string,
+  historyScreenChars = Infinity,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const instructions = guidance?.trim() ? [JSON.stringify({ role: "system", text: guidance })] : [];
@@ -209,8 +211,14 @@ export async function claudeCodePrompt(
   let tokens = countTokens(required);
   if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
   const candidates: string[] = [];
+  let screenChars = claudeCodeHistoryPayload([], current).length;
+  if (screenChars >= historyScreenChars) return required;
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
+    if (Number.isFinite(historyScreenChars)) {
+      screenChars += claudeCodeHistoryEntryChars(message, candidates.length > 0);
+      if (screenChars > historyScreenChars) break;
+    }
     bytes += Buffer.byteLength(message) + 1;
     tokens += countTokens(`${message},`);
     if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) break;

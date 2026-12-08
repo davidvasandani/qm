@@ -43,6 +43,10 @@ export function claudeCodeHistoryPayload(messages: readonly string[], current: s
   ]);
 }
 
+export function claudeCodeHistoryEntryChars(message: string, needsSeparator: boolean): number {
+  return JSON.stringify(message).length - 2 + (needsSeparator ? 2 : 0);
+}
+
 export function claudeCodeHistoryWindow(
   messages: readonly string[],
   current: string,
@@ -51,7 +55,7 @@ export function claudeCodeHistoryWindow(
   let size = claudeCodeHistoryPayload([], current).length;
   let start = messages.length;
   while (start > 0) {
-    const next = JSON.stringify(messages[start - 1]!).length - 2 + (start === messages.length ? 0 : 2);
+    const next = claudeCodeHistoryEntryChars(messages[start - 1]!, start !== messages.length);
     if (size + next > maxChars) break;
     size += next;
     start--;

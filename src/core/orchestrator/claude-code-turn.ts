@@ -138,7 +138,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     );
     const standingGuidance = await guidance();
     let historyUnavailable = false;
-    let historyCannotFit = false;
+    const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
@@ -148,12 +148,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
             const current = JSON.stringify({ role: "user", text: input.text });
-            const maxChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
-            const window = claudeCodeHistoryWindow(messages, current, maxChars);
-            if (!window.length) {
-              historyCannotFit = enforceScreen && claudeCodeHistoryPayload([], current).length >= maxChars;
-              return enforceScreen ? [] : messages;
-            }
+            const window = enforceScreen ? messages : claudeCodeHistoryWindow(messages, current, screenChars);
+            if (!window.length) return messages;
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 window,
@@ -177,6 +173,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             return screened.allowed;
           },
           standingGuidance,
+          enforceScreen ? screenChars : Infinity,
         ),
       signal,
     );
@@ -191,12 +188,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         status: "refused",
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
-      };
-    if (historyCannotFit && !input.approval?.approved)
-      return {
-        status: "refused",
-        sessionId: session.id,
-        reason: "This message is too long to screen together with earlier messages. Shorten it and try again.",
       };
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);
