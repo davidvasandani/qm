@@ -1,6 +1,6 @@
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { handleClaudeCodeTurn } from "./orchestrator/claude-code-turn.ts";
+import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
@@ -979,6 +979,40 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
         };
       };
+      const priorClaudeItems =
+        claudeSignal && storedSession && input.runId
+          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
+          : [];
+      const priorClaudeUser = priorClaudeItems.find(isUserItem);
+      const priorClaudeReply = priorClaudeItems.find(isAgentReply);
+      if (claudeSignal && storedSession && priorClaudeReply?.text) {
+        try {
+          const recovered = await withPrivateClaudeCodeSession(
+            deps,
+            storedSession.id,
+            scopeId,
+            actor.id,
+            claudeSignal,
+            async (): Promise<TurnResult> => ({
+              status: "ok",
+              sessionId: storedSession.id,
+              reply: priorClaudeReply.text!,
+              sourceUserSeq: priorClaudeUser?.seq,
+              sourceAssistantEntrySeq: priorClaudeReply.seq,
+            }),
+          );
+          return (
+            recovered ?? {
+              status: "refused",
+              sessionId: storedSession.id,
+              reason: "Claude Code requires a private personal chat.",
+            }
+          );
+        } catch (error) {
+          if (!claudeSignal.aborted) throw error;
+          return cancelledClaudeTurn(storedSession.id);
+        }
+      }
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,
@@ -1140,6 +1174,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           scopeId,
           threadRef: conversation.threadRef,
           storedSession,
+          priorUser: priorClaudeUser,
           sessionMode,
           securityPolicy,
           recoveredApproval: recoveredClaudeApproval,

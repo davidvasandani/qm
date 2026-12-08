@@ -14,7 +14,7 @@ import {
   type ResolvedSecurityPolicy,
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
-import { isAgentReply, isUserItem } from "../../sessions/items.ts";
+import type { Item } from "../../sessions/items.ts";
 import type { SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
@@ -40,6 +40,7 @@ interface ClaudeCodeTurn {
   scopeId: ScopeId;
   threadRef: string;
   storedSession: Session | null;
+  priorUser?: Item;
   sessionMode: Pick<Session, "ephemeral" | "fireAndForget">;
   securityPolicy: ResolvedSecurityPolicy;
   recoveredApproval: boolean;
@@ -50,6 +51,29 @@ interface ClaudeCodeTurn {
   classifyHistory: (payload: string, sessionId: string) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
+}
+
+export function withPrivateClaudeCodeSession<T>(
+  deps: Pick<OrchestratorDeps, "advisoryLock" | "sessions">,
+  sessionId: string,
+  scopeId: ScopeId,
+  actorId: string,
+  signal: AbortSignal,
+  fn: () => Promise<T>,
+): Promise<T | null> {
+  return deps.advisoryLock.withLock(
+    "session-tree-admission",
+    async () => {
+      const current = await deps.sessions.get(sessionId);
+      const privateChat =
+        current &&
+        isPersonalClaudeCodeSession(current, scopeId) &&
+        (await deps.sessions.participantsOf(sessionId)).every((participant) => samePerson(participant, actorId));
+      signal.throwIfAborted();
+      return privateChat ? fn() : null;
+    },
+    signal,
+  );
 }
 
 const DEFAULT_CLAUDE_CODE_IDLE_MS = 10 * 60_000;
@@ -66,6 +90,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     scopeId,
     threadRef,
     storedSession,
+    priorUser,
     sessionMode,
     securityPolicy,
     recoveredApproval,
@@ -80,26 +105,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   const enforceScreen = securityPolicy.screening === "enforce";
   const session =
     storedSession ?? (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode));
-  const remainsPrivate = async () => {
-    const current = await deps.sessions.get(session.id);
-    return (
-      current &&
-      isPersonalClaudeCodeSession(current, scopeId) &&
-      (await deps.sessions.participantsOf(session.id)).every((participant) => samePerson(participant, actorId))
-    );
-  };
   const whilePrivate = <T>(fn: () => Promise<T>) =>
-    deps.advisoryLock.withLock(
-      "session-tree-admission",
-      async () => {
-        const privateChat = await remainsPrivate();
-        signal.throwIfAborted();
-        return privateChat ? fn() : null;
-      },
-      signal,
-    );
+    withPrivateClaudeCodeSession(deps, session.id, scopeId, actorId, signal, fn);
   try {
-    if (!(await remainsPrivate())) {
+    if (!(await whilePrivate(async () => true))) {
       return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
     }
     const writer: SessionWriter = {
@@ -109,19 +118,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     };
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
-    const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
-    const priorReply = turnItems.find(isAgentReply);
-    if (priorReply?.text && (await whilePrivate(async () => true))) {
-      const priorUser = turnItems.find(isUserItem);
-      return {
-        status: "ok",
-        sessionId: session.id,
-        reply: priorReply.text,
-        sourceUserSeq: priorUser?.seq,
-        sourceAssistantEntrySeq: priorReply.seq,
-      };
-    }
-    const priorUser = turnItems.find(isUserItem);
     const policyKey = hashId(
       [
         canonicalJson([

@@ -469,6 +469,32 @@ try {
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
 
+  claimRuns = false;
+  const replayThread = claimThread();
+  const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
+  assert.equal(replayRequest.status, 202);
+  const { runId: replayId } = (await replayRequest.json()) as { runId: string };
+  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 60_000);
+  assert.ok(replayLease?.leaseToken);
+  const persisted = await built.sessions.getOrCreateByThread(
+    replayThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
+  await built.sessions.append(
+    { ...replayWriter, claudeCodeChat: true },
+    { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
+  );
+  await built.sessions.append(replayWriter, { kind: "AgentMessage", text: "already saved" });
+  claimRuns = true;
+  assert.ok(await built.runs.releaseLease(replayId, replayLease.leaseToken));
+  const replayed = await built.runs.waitFor(replayId, 20_000);
+  assert.equal(replayed.result?.status, "ok");
+  assert.equal(replayed.result.reply, "already saved");
+
   const retryThread = claimThread();
   const retrySession = await built.sessions.getOrCreateByThread(
     retryThread,

@@ -1046,6 +1046,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   });
 
   function canSteer(agent: Agent): boolean {
+    if (ctx.chat.state.claudeCodeRoute === "claude-code") return false;
     return agent.state.isStreaming && !ctx.chat.isStopping() && ctx.chat.hasLiveRun();
   }
 
