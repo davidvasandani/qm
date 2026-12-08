@@ -85,17 +85,19 @@ function parseCliJson(text: string) {
   }
 }
 
-export function claudeCodePrompt(
-  history: readonly { role: "user" | "assistant"; text: string | null }[],
+export async function claudeCodePrompt(
+  history:
+    | AsyncIterable<{ role: "user" | "assistant"; text: string | null }>
+    | readonly { role: "user" | "assistant"; text: string | null }[],
   text: string,
   maxTokens: number,
-): string | null {
+): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   let tokens = countTokens(`[${current}]`);
   if (tokens > maxTokens) return null;
   const newestFirst = [current];
-  for (let index = history.length - 1; index >= 0; index--) {
-    const message = JSON.stringify(history[index]);
+  for await (const item of history) {
+    const message = JSON.stringify(item);
     tokens += countTokens(`${message},`);
     if (tokens > maxTokens) break;
     newestFirst.push(message);

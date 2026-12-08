@@ -138,6 +138,10 @@ export function createSessionItems(deps: {
     }
     if (opts?.messagesOnly)
       sql += " AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage') AND i.variant IS NULL";
+    if (opts?.messageModel !== undefined) {
+      params.push(opts.messageModel);
+      sql += ` AND i.body->>'model' = $${params.length}`;
+    }
     if (opts?.transcript) sql += ` AND ${transcriptItemPredicate("i")}`;
     if (opts?.beforeSeq !== undefined) {
       params.push(opts.beforeSeq);

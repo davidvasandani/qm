@@ -11,6 +11,7 @@ export interface Me {
   welcome?: ActivitySeeds;
   suggestedActivities?: SuggestedActivity[];
   suggestedActivitiesGeneration?: boolean;
+  claudeCodeChat?: true;
   individualModelAuth?: boolean;
   modelAuthConnected?: boolean;
   mode?: AuthMode;

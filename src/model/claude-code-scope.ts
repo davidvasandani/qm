@@ -1,6 +1,7 @@
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
-import { freshWebThread, ownsWebThread, samePerson } from "../directory/person.ts";
+import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
+import { uuidSchema } from "../util/ids.ts";
 import { personalScope, type Session, type TurnRequest } from "../types.ts";
 
 export function allowsClaudeCode(
@@ -23,6 +24,10 @@ export function allowsClaudeCode(
   > & { surface?: string; conversation: Pick<TurnRequest["conversation"], "kind" | "threadRef" | "audience"> },
 ): boolean {
   const { threadRef, kind, audience } = input.conversation;
+  const welcome = personIds(actor).some((id) => {
+    const prefix = `web:${id}:welcome:`;
+    return threadRef.startsWith(prefix) && uuidSchema.safeParse(threadRef.slice(prefix.length)).success;
+  });
   return (
     samePerson(actor, owner) &&
     scope === personalScope(actor) &&
@@ -31,7 +36,7 @@ export function allowsClaudeCode(
     input.origin?.kind === "human" &&
     kind === "dm" &&
     ownsWebThread(threadRef, actor) &&
-    (freshWebThread(threadRef, actor) || threadRef === `web:${actor}:default`) &&
+    (freshWebThread(threadRef, actor) || welcome || threadRef === `web:${actor}:default`) &&
     (!audience || audience.every((person) => samePerson(person.externalId, actor))) &&
     !appEditSlug(threadRef, actor) &&
     !meetingIdOf(threadRef) &&

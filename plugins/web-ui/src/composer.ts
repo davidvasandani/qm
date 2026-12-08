@@ -57,6 +57,7 @@ import { errMessage } from "../../chassis/src/errors";
 import { fieldSelect } from "./ui";
 import { icon } from "./icons";
 import {
+  claudeCodeOption,
   defaultEffortForModel,
   defaultModelValue,
   getModelOptions,
@@ -449,7 +450,17 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function currentModelOption(): ModelOption | undefined {
     const picked = ctx.chat.state.threadRef ? threadModelPicks.get(ctx.chat.state.threadRef) : undefined;
-    return modelOptionFor(picked ?? defaultModelId(), scopeKey());
+    const selected = modelOptionFor(picked ?? defaultModelId(), scopeKey());
+    if (selected) return selected;
+    const me = appState.me;
+    const { threadRef, scopeId, forkSession } = ctx.chat.state;
+    if (!me?.claudeCodeChat || options.prepareSubmit || options.slack || forkSession?.sideChat) return undefined;
+    if (scopeId && scopeId !== me.personalScope) return undefined;
+    const ownPrefix = `web:${me.user}:`;
+    const ref = threadRef?.startsWith(ownPrefix) ? threadRef.slice(ownPrefix.length) : "";
+    return ref === "default" || /^[0-9a-f-]{36}$/i.test(ref.startsWith("welcome:") ? ref.slice("welcome:".length) : ref)
+      ? claudeCodeOption
+      : undefined;
   }
 
   function followsDefault(): boolean {
@@ -700,9 +711,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     }
     const approvalPauses = ctx.chat.activePendingApprovals().filter((a) => !settling.has(a.requestId));
     const docked = dockedApprovals(agent);
-    const runtimePending = activeRuntimeConfig === null;
+    const runtimePending = activeRuntimeConfig === null && selectedModel !== claudeCodeOption;
     const inputBlocked = runtimePending || ctx.chat.state.resolvingApprovals.size > 0;
-    const attachingDisabled = inputBlocked;
+    const attachingDisabled = inputBlocked || selectedModel === claudeCodeOption;
     let placeholder =
       options.placeholder ??
       (appEditSlug(ctx.chat.state.threadRef, appState.me?.user) ? "Describe a change…" : "Ask anything");
@@ -736,7 +747,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       turnRuntime?.change && !switchedDefault(turnRuntime) && turnRuntime.modelId !== selectedModel.model.id
         ? turnRuntime
         : undefined;
-    const runtimeControls = modelPicker.render(agent, selectedModel, inputBlocked, routed);
+    const runtimeControls =
+      selectedModel === claudeCodeOption
+        ? html`<span>${claudeCodeOption.label}</span>`
+        : modelPicker.render(agent, selectedModel, inputBlocked, routed);
     return html`
       <form
         class="composer-wrap ${compact ? "compact" : ""} ${docked.length ? "has-approval" : ""}"
@@ -1486,11 +1500,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function readyToSend(): boolean {
     if (options.slack) return !composerState.processingFiles && !submitting;
-    if (!currentModelOption()) return false;
+    const selected = currentModelOption();
+    if (!selected) return false;
     return (
       !composerState.processingFiles &&
       !submitting &&
-      getRuntimeConfig(scopeKey()) !== null &&
+      (selected === claudeCodeOption || getRuntimeConfig(scopeKey()) !== null) &&
       ctx.chat.state.resolvingApprovals.size === 0
     );
   }

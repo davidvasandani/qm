@@ -450,18 +450,11 @@ function vaultEnv(env: NodeJS.ProcessEnv): Pick<Config, "vault"> {
 
 export function claudeCodeConfig(env = process.env) {
   const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner, CLAUDE_CODE_TENANT: tenant } = env;
-  if (!bin && !home && !owner && !tenant && !env.CLAUDE_CODE_CONCURRENCY) return undefined;
+  if (!bin && !home && !owner && !tenant) return undefined;
   if (tenant !== undefined && !isTenantId(tenant))
     throw new Error("CLAUDE_CODE_TENANT must be a lowercase tenant UUID.");
-  if (
-    !bin ||
-    !isAbsolute(bin) ||
-    !home ||
-    !isAbsolute(home) ||
-    !owner?.trim() ||
-    (env.CLAUDE_CODE_CONCURRENCY !== undefined && env.CLAUDE_CODE_CONCURRENCY !== "1")
-  ) {
-    throw new Error("Claude Code requires absolute binary and home paths, an owner, and concurrency 1.");
+  if (!bin || !isAbsolute(bin) || !home || !isAbsolute(home) || !owner?.trim()) {
+    throw new Error("Claude Code requires absolute binary and home paths, and an owner.");
   }
   return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
 }

@@ -46,8 +46,9 @@ assert.ok(args.includes("--no-session-persistence"));
 let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
+appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
-assert.ok(messages.length <= 257);
+
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
 try {
@@ -76,9 +77,12 @@ try {
     });
   }
   let claimRuns = true;
-  const built = buildApp(testConfig({ signingSecret: "claude-code-web-signing-secret-0123456" }), {
-    canClaimRuns: () => claimRuns,
-  });
+  const built = buildApp(
+    testConfig({ anthropicApiKey: undefined, signingSecret: "claude-code-web-signing-secret-0123456" }),
+    {
+      canClaimRuns: () => claimRuns,
+    },
+  );
   built.runtime.start();
   const server = createServer(built.app, {
     ...built,
@@ -132,6 +136,10 @@ try {
   await writeFile(authMethod, "api_key");
   assert.equal(await status("alice"), "unavailable");
   await writeFile(authMethod, "oauth_token");
+  assert.equal((await built.modelCredentials.availability()).anthropic, false);
+  const welcome = await post("alice", { threadRef: `web:alice:welcome:${randomUUID()}` }).then(waitFor);
+  assert.equal(welcome.request.model, "claude-code");
+  assert.equal(welcome.result?.status, "ok");
   const finished = await send();
   assert.equal(
     finished.result?.status === "ok" ? finished.result.reply : undefined,
@@ -171,6 +179,7 @@ try {
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
   assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
   const active = await post("alice", { threadRef: newThread });
   const desktopSend = await post("alice", { threadRef: newThread, midTurn: "steer" }, "/api/turn", "desktop");
   const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
@@ -189,6 +198,8 @@ try {
   const continued = await post("alice", { threadRef: newThread }).then(waitFor);
   assert.equal(continued.request.model, "claude-code");
   assert.equal(continued.result?.status, "ok");
+  const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
+  assert.ok(counts.at(-1)! > 260);
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
@@ -218,14 +229,15 @@ try {
     { sessionId: legacy.id },
     { kind: "UserMessage", author: "alice", text: "existing history" },
   );
+  assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.notEqual(continuedLegacy.request.model, "claude-code");
 });
 
-test("Claude Code budgets the JSON envelope and drops history when it cannot fit", () => {
+test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {
   const text = "current";
   const current = JSON.stringify([{ role: "user", text }]);
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
-  assert.equal(claudeCodePrompt(older, text, countTokens(current)), current);
-  assert.equal(claudeCodePrompt([], text, countTokens(current) - 1), null);
+  assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
+  assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
 });

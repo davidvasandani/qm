@@ -120,15 +120,14 @@ IDs above preserve routing, authorization, pricing, and saved selections.
 
 ## Claude Code personal browser chat
 
-A single-process deployment can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together.
+A single-process deployment can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together. QM serializes Claude Code replies across browser chats.
 
-| Variable                  | Value                                                                             |
-| ------------------------- | --------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_BIN`         | Absolute path to the official `claude` executable                                 |
-| `CLAUDE_CODE_HOME`        | Absolute path to a private, dedicated home owned by the QM service user           |
-| `CLAUDE_CODE_OWNER`       | The owner's authenticated QM principal ID                                         |
-| `CLAUDE_CODE_TENANT`      | Tenant UUID. A single-tenant deployment defaults to the tenant loaded at startup. |
-| `CLAUDE_CODE_CONCURRENCY` | `1`, the default                                                                  |
+| Variable             | Value                                                                             |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_BIN`    | Absolute path to the official `claude` executable                                 |
+| `CLAUDE_CODE_HOME`   | Absolute path to a private, dedicated home owned by the QM service user           |
+| `CLAUDE_CODE_OWNER`  | The owner's authenticated QM principal ID                                         |
+| `CLAUDE_CODE_TENANT` | Tenant UUID. A single-tenant deployment defaults to the tenant loaded at startup. |
 
 The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The authenticated owner’s AI access settings and chat report profile failures. Service readiness remains independent of the CLI profile. The CLI reads its own profile. QM stores chat messages in the normal session transcript.
 

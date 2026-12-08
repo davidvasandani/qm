@@ -89,6 +89,7 @@ async function me(ctx: ApiCtx): Promise<void> {
     slackAppIconUrl: slack.appIconUrl,
     ...(slackConnected ? { slackConnected: true } : {}),
     chatSurfaces: app.chatSurfaces(),
+    ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
     modelAuthConnected:
       claudeCode ||

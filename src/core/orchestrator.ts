@@ -1,4 +1,5 @@
 import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
+import { claudeCodeHistory } from "../model/claude-code-history.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
@@ -1068,14 +1069,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             sourceAssistantEntrySeq: priorReply.seq,
           };
         }
-        if (!claudeCodePrompt([], input.text, MAX_CONTEXT_TOKENS))
+        const priorUser = turnItems.find(isUserItem);
+        const prompt = await claudeCodePrompt(
+          claudeCodeHistory(deps.sessions, session.id, priorUser?.seq),
+          input.text,
+          MAX_CONTEXT_TOKENS,
+        );
+        if (!prompt)
           return {
             status: "refused",
             sessionId: session.id,
             reason: "This message exceeds the Claude Code chat context limit.",
           };
         const user =
-          turnItems.find(isUserItem) ??
+          priorUser ??
           (await deps.sessions.append(writer, {
             kind: "UserMessage",
             author: actor.id,
@@ -1085,20 +1092,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
         if (!session.title && !session.ephemeral)
           await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
-        const history = (
-          await deps.sessions.getItems(session.id, { messagesOnly: true, transcript: true, limit: 256 })
-        ).filter(
-          (item) =>
-            item.body.model === CLAUDE_CODE_MODEL &&
-            !item.hidden &&
-            item.turnId !== input.runId &&
-            (isUserItem(item) || isAgentReply(item)),
-        );
-        const messages = history.map((item) => ({
-          role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
-          text: item.text,
-        }));
-        const prompt = claudeCodePrompt(messages, input.text, MAX_CONTEXT_TOKENS)!;
         const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
         let reply: string;
         try {

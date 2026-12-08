@@ -273,7 +273,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const stored = ownerCandidate ? await ctx.deps.sessions.getByThread(threadRef) : null;
   const eligibleSession = !stored || isPersonalClaudeCodeSession(stored, personalScope(user));
   const firstMessage =
-    stored && eligibleSession && p.model !== CLAUDE_CODE_MODEL
+    stored && eligibleSession
       ? (
           await ctx.deps.sessions.getItems(stored.id, {
             messagesOnly: true,
