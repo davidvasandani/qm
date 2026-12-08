@@ -1114,6 +1114,29 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             const held = replayableRequest(input);
             const heldId = inputApprovalId(session.id, { ...held, origin: { ...held.origin, id: undefined } });
             if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
+            if (claudeCode && claudeSignal) {
+              const pinned = await withPrivateClaudeCodeSession(
+                deps,
+                session.id,
+                scopeId,
+                actor.id,
+                claudeSignal,
+                async () => {
+                  await deps.sessions.pinClaudeCodeChat({
+                    sessionId: session.id,
+                    ...(input.runId ? { turnId: input.runId } : {}),
+                    ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+                  });
+                  return true;
+                },
+              );
+              if (!pinned)
+                return {
+                  status: "refused",
+                  sessionId: session.id,
+                  reason: "Claude Code requires a private personal chat.",
+                };
+            }
             const approval = await issueApproval(heldId, {
               sessionId: session.id,
               command: "security-screen",
@@ -1130,6 +1153,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           });
         } catch (err) {
           if (err instanceof ProjectRosterChanged) return rosterChanged(session.id);
+          if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
           throw err;
         }
       }

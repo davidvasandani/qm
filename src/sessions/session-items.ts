@@ -100,6 +100,7 @@ export function createSessionItems(deps: {
   | "appendEdit"
   | "appendCopies"
   | "consumeApprovalAndAppend"
+  | "pinClaudeCodeChat"
   | "countItemsBefore"
   | "latestToolSteps"
   | "latestItemSeq"
@@ -253,6 +254,14 @@ export function createSessionItems(deps: {
       return withSessionLock(writer, (client) =>
         insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat),
       );
+    },
+
+    async pinClaudeCodeChat(writer) {
+      await withSessionLock(writer, async (client) => {
+        await client.query("UPDATE sessions SET claude_code_chat = true WHERE id = $1 AND NOT claude_code_chat", [
+          writer.sessionId,
+        ]);
+      });
     },
 
     async consumeApprovalAndAppend(writer, item) {

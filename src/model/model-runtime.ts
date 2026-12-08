@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { getServiceTierCostMultiplier } from "@earendil-works/pi-ai/api/openai-responses";
 import type { LlmCallUsage } from "../sessions/session-store.ts";
+import { anthropicApiKeyFromEnvironment, legacyClaudeOAuthEnabled } from "../config.ts";
 import { claudeSubscriptionBetas, claudeSubscriptionHeaders, usableAnthropicKey } from "./claude-subscription.ts";
 import { gatewayModelsJson, gatewayModelsVersion } from "./gateway-models.ts";
 import {
@@ -134,6 +135,33 @@ export async function buildModelRuntime(
   const runtime = await ModelRuntime.create({ credentials, modelsPath });
   for (const [provider, apiKey] of Object.entries(apiKeys)) {
     if (apiKey) await runtime.setRuntimeApiKey(provider, apiKey, { allowNetwork: false });
+  }
+  if (!legacyClaudeOAuthEnabled()) {
+    const getAuth = runtime.getAuth.bind(runtime);
+    runtime.getAuth = (async (model, overrides) => {
+      const provider = typeof model === "string" ? model : model.provider;
+      const lookup = (choices: typeof overrides) =>
+        typeof model === "string" ? getAuth(model, choices) : getAuth(model, choices);
+      if (provider !== "anthropic") return lookup(overrides);
+      if (overrides?.apiKey && !usableAnthropicKey(overrides.apiKey, false)) return undefined;
+      const envKey = overrides?.env?.ANTHROPIC_API_KEY;
+      const apiKey =
+        overrides?.apiKey ??
+        apiKeys.anthropic ??
+        (envKey === undefined ? anthropicApiKeyFromEnvironment(undefined, false) : usableAnthropicKey(envKey, false));
+      if (!apiKey) return undefined;
+      const resolution = await lookup({ ...overrides, apiKey });
+      return usableAnthropicKey(resolution?.auth.apiKey, false) ? resolution : undefined;
+    }) as typeof runtime.getAuth;
+    const hasConfiguredAuth = runtime.hasConfiguredAuth.bind(runtime);
+    runtime.hasConfiguredAuth = (provider) =>
+      provider === "anthropic"
+        ? Boolean(apiKeys.anthropic || anthropicApiKeyFromEnvironment(undefined, false))
+        : hasConfiguredAuth(provider);
+    const checkAuth = runtime.checkAuth.bind(runtime);
+    const hasAllowedAuth = runtime.hasConfiguredAuth;
+    runtime.checkAuth = (provider) =>
+      provider === "anthropic" && !hasAllowedAuth(provider) ? Promise.resolve(undefined) : checkAuth(provider);
   }
   if (modelGateway) {
     const providers = new Set(

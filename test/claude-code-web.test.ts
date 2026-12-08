@@ -189,8 +189,11 @@ try {
   assert.equal(disconnected.status, 200);
   assert.equal(((await disconnected.json()) as { claudeCode: string }).claudeCode, "ready");
   await writeFile(authMethod, "api_key");
-  assert.equal(await status("alice"), "unavailable");
+  assert.equal(await status("alice"), "sign_in_required");
   await writeFile(authMethod, "oauth_token");
+  process.env.CLAUDE_CODE_BIN = join(home, "missing-cli");
+  assert.equal(await status("alice"), "unavailable");
+  process.env.CLAUDE_CODE_BIN = bin;
   assert.equal((await built.modelCredentials.availability()).anthropic, false);
   const welcome = await post("alice", { threadRef: `web:alice:welcome:${randomUUID()}` }).then(waitFor);
   assert.equal(welcome.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
@@ -421,7 +424,7 @@ try {
   const beforeReadiness = await readFile(authChecks, "utf8");
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await readFile(authChecks, "utf8"), beforeReadiness);
-  assert.equal(await status("alice"), "unavailable");
+  assert.equal(await status("alice"), "sign_in_required");
   const refused = await send();
   assert.match(
     refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
@@ -662,6 +665,17 @@ try {
   } finally {
     Object.assign(process.env, env);
   }
+  const heldFirstThread = claimThread();
+  const heldFirst = await post("alice", { threadRef: heldFirstThread, text: "!security-risk" }).then(waitFor);
+  const heldFirstId = heldFirst.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldFirstId && heldFirst.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: heldFirst.result.sessionId },
+    { kind: "UserMessage", author: "alice", text: "hello from desktop" },
+  );
+  assert.equal(await routeFor("alice", heldFirstThread), "claude-code");
+  const approvedFirst = await post("alice", { approved: true }, `/api/approvals/${heldFirstId}`).then(waitFor);
+  assert.equal(approvedFirst.result?.reply, "reply from CLI");
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");

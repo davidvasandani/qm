@@ -21,6 +21,8 @@ const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue."
 
 export class ClaudeCodeError extends Error {}
 
+export class ClaudeCodeSignInError extends ClaudeCodeError {}
+
 type Dispatch = (spawn: () => void) => Promise<void>;
 
 async function invoke(
@@ -175,18 +177,23 @@ export function checkClaudeCodeAuth(config: Config): Promise<void> {
 async function probeClaudeCodeAuth(config: Config) {
   const stdout = await invoke(config, ["auth", "status"], 10_000);
   const status = parseCliJson(stdout);
+  if (typeof status?.loggedIn !== "boolean") {
+    console.warn("[claude-code] auth status returned an invalid response");
+    throw new ClaudeCodeError("Claude Code on this server returned an invalid response.");
+  }
   if (
     status?.loggedIn !== true ||
     status.apiProvider !== "firstParty" ||
     (status.authMethod !== "claude.ai" && status.authMethod !== "oauth_token")
   )
-    throw new ClaudeCodeError(CLAUDE_CODE_SIGN_IN);
+    throw new ClaudeCodeSignInError(CLAUDE_CODE_SIGN_IN);
 }
 
 function parseCliJson(text: string) {
   try {
     return JSON.parse(text);
   } catch {
+    console.warn("[claude-code] auth status returned invalid JSON");
     throw new ClaudeCodeError("Claude Code on this server returned an invalid response.");
   }
 }

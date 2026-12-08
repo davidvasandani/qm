@@ -467,6 +467,10 @@ export function legacyClaudeOAuthEnabled(env = process.env): boolean {
   return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined || env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
 }
 
+export function anthropicApiKeyFromEnvironment(env = process.env, allowSubscription = legacyClaudeOAuthEnabled(env)) {
+  return usableAnthropicKey(env.ANTHROPIC_API_KEY, allowSubscription);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   claudeCodeConfig(env);
   const s3Endpoint = env.AWS_ENDPOINT_URL_S3?.trim();
@@ -514,7 +518,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env.SWARM_DEFAULTS === undefined ? undefined : JSON.parse(env.SWARM_DEFAULTS),
   );
   const codexAuthCredential = env.CODEX_AUTH_CREDENTIAL?.trim() || undefined;
-  const anthropicApiKey = usableAnthropicKey(env.ANTHROPIC_API_KEY, legacyClaudeOAuthEnabled(env));
+  const anthropicApiKey = anthropicApiKeyFromEnvironment(env);
   const claudeAuthCredential = legacyClaudeOAuthEnabled(env)
     ? env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined
     : undefined;

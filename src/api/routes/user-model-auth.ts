@@ -1,5 +1,5 @@
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
-import { checkClaudeCodeAuth } from "../../model/claude-code-cli.ts";
+import { checkClaudeCodeAuth, ClaudeCodeSignInError } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
 import { legacyClaudeOAuthEnabled } from "../../config.ts";
@@ -62,7 +62,7 @@ async function sendModelAuthStatus(
     !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
       ? await checkClaudeCodeAuth(cli).then(
           () => "ready" as const,
-          () => "unavailable" as const,
+          (error: unknown) => (error instanceof ClaudeCodeSignInError ? "sign_in_required" : "unavailable"),
         )
       : undefined;
   return sendJson(ctx.res, 200, { ...status, ...(claudeCode ? { claudeCode } : {}) });
