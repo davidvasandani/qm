@@ -166,6 +166,12 @@ try {
   const ownerModel = (await owner.json()) as { modelAuthConnected: boolean; claudeCodeChat: boolean };
   assert.equal(ownerModel.modelAuthConnected, false);
   assert.equal(ownerModel.claudeCodeChat, true);
+  const native = await fetch(`${url}/me`, {
+    headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
+  });
+  const nativeModel = (await native.json()) as { claudeCodeOwner?: true; claudeCodeChat?: true };
+  assert.equal(nativeModel.claudeCodeOwner, true);
+  assert.equal(nativeModel.claudeCodeChat, undefined);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
   const routeFor = async (user: string, threadRef: string) => {
@@ -205,6 +211,12 @@ try {
   );
   assert.ok(finished.result?.sessionId);
   assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  const desktopTranscript = await fetch(`${url}/api/sessions/${finished.result.sessionId}`, {
+    headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
+  });
+  assert.equal(desktopTranscript.status, 200);
+  const desktopSession = (await desktopTranscript.json()) as { session: { claudeCodeRoute?: string } };
+  assert.equal(desktopSession.session.claudeCodeRoute, "unavailable");
   const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
   assert.equal(incompatible.status, 400);
   assert.match(await incompatible.text(), /Start a new chat/);
@@ -342,7 +354,8 @@ try {
   assert.equal(continued.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(continued.result?.status, "ok", JSON.stringify(continued.result));
   const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
-  assert.ok(counts.at(-1)! > 260);
+  assert.ok(counts.at(-1)! > 245);
+  assert.match(continued.result.reply ?? "", /omitted some earlier messages/);
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);

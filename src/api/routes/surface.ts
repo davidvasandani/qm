@@ -1,7 +1,7 @@
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { samePerson } from "../../directory/person.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
+import { allowsClaudeCode, isPersonalClaudeCodeSession, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
 import { isSideChatAnchor } from "../../sessions/side-chat.ts";
 import type { CapabilityClaims } from "../../auth/capability-token.ts";
@@ -282,10 +282,13 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   if (ctx.actor?.imp) return sendJson(res, 200, found);
   const scope = personalScope(viewer);
   const session = found.session;
+  const clientSurface = clientSurfaceOf(ctx.req.headers);
+  if (clientSurface !== "browser" && session.claudeCodeChat && isPersonalClaudeCodeSession(session, scope))
+    return sendJson(res, 200, { ...found, session: { ...session, claudeCodeRoute: "unavailable" } });
   if (
     !allowsClaudeCode(viewer, viewer, scope, {
       surface: session.surface,
-      clientSurface: clientSurfaceOf(ctx.req.headers),
+      clientSurface,
       origin: { kind: "human" },
       conversation: { kind: session.type, threadRef: session.threadRef },
     })

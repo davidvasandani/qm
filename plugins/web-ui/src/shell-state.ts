@@ -12,6 +12,7 @@ export interface Me {
   suggestedActivities?: SuggestedActivity[];
   suggestedActivitiesGeneration?: boolean;
   claudeCodeChat?: true;
+  claudeCodeOwner?: true;
   individualModelAuth?: boolean;
   modelAuthConnected?: boolean;
   mode?: AuthMode;

@@ -70,10 +70,8 @@ async function me(ctx: ApiCtx): Promise<void> {
         .catch(swallowAs("web: /me web message history", true)),
     ],
   );
-  const claudeCode =
-    !actor.imp &&
-    clientSurfaceOf(ctx.req.headers) === "browser" &&
-    samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
+  const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
+  const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
   const slackConnected = Boolean(slackInstalled);
   const generated = Boolean(deps.suggestedActivities);
   return sendJson(res, 200, {
@@ -89,6 +87,7 @@ async function me(ctx: ApiCtx): Promise<void> {
     slackAppIconUrl: slack.appIconUrl,
     ...(slackConnected ? { slackConnected: true } : {}),
     chatSurfaces: app.chatSurfaces(),
+    ...(claudeCodeOwner ? { claudeCodeOwner: true } : {}),
     ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
     modelAuthConnected: auth.connections.some(

@@ -192,12 +192,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
       };
-    if (historyTruncated)
-      return {
-        status: "refused",
-        sessionId: session.id,
-        reason: "QM reached the limit for screening earlier messages. Start a new chat to send this request.",
-      };
     const authChecked = !recoveredApproval && input.approval?.approved === true;
     if (authChecked) await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
@@ -283,6 +277,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
+    if (historyTruncated)
+      reply = `QM omitted some earlier messages because screening reached its review limit.
+
+${reply}`;
     signal.throwIfAborted();
     const answer = await whilePrivate(() =>
       deps.sessions.append(writer, {

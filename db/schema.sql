@@ -985,7 +985,8 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
           WITH picked AS (
             SELECT candidate.tenant_id, candidate.id FROM runs candidate
             WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
-              AND qm_run_uses_claude_code(candidate.request)
+              AND candidate.retry_after <= $3 AND qm_run_uses_claude_code(candidate.request)
+              AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
             FOR UPDATE SKIP LOCKED
           )
           UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
@@ -5843,6 +5844,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '36a38efd4db8959fa73c62cf07e813049436bf81b57462071526002940591df9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'c2e1174d3b2a973bc849e78c325f027839d85b1b4c908e68e4a9f17853fcf690');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'e77a72b222f26d8235e5d1c386988d4bb550fc3660e40569e3219e78fdb6c7b1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');

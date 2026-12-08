@@ -458,7 +458,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     return !!(
       !options.prepareSubmit &&
       !options.slack &&
-      me?.claudeCodeChat &&
+      (me?.claudeCodeChat || me?.claudeCodeOwner) &&
       me.individualModelAuth &&
       !me.modelAuthConnected &&
       (ctx.chat.state.claudeCodeRoute === "standard" || fireArmed())

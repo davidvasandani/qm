@@ -135,7 +135,8 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
           WITH picked AS (
             SELECT candidate.tenant_id, candidate.id FROM runs candidate
             WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
-              AND qm_run_uses_claude_code(candidate.request)
+              AND candidate.retry_after <= $3 AND qm_run_uses_claude_code(candidate.request)
+              AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
             FOR UPDATE SKIP LOCKED
           )
           UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
