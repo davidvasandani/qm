@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SecurityScreenVerdict } from "./security-posture.ts";
 import { swallow } from "../util/errors.ts";
+import { hashId } from "../util/crypto.ts";
 import { retryAfterMs } from "../util/async.ts";
 import { readBoundedText } from "../util/bytes.ts";
 
@@ -16,6 +17,7 @@ export interface SecurityScreenClassification {
 
 export interface SecurityScreener {
   readonly provider: string;
+  readonly policyIdentity?: string;
   classify(input: {
     payload: string;
     hook: SecurityScreenHook;
@@ -141,6 +143,7 @@ export function createSecurityScreenProxy(opts: {
   const request = opts.fetch ?? fetch;
   return {
     provider: opts.provider,
+    policyIdentity: hashId([opts.provider, opts.endpoint], 64),
     async classify(input) {
       if (input.payload.length > MAX_SECURITY_SCREEN_CHARS) {
         throw new Error("Security screen proxy payload exceeds the supported limit");

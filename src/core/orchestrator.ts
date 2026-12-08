@@ -1084,6 +1084,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         );
       }
       if (claudeCode) {
+        const startedAt = Date.now();
         const session =
           storedSession ??
           (await deps.sessions.getOrCreateByThread(
@@ -1132,14 +1133,24 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           };
         }
         const priorUser = turnItems.find(isUserItem);
+        const policyKey = hashId(
+          [
+            canonicalJson([
+              tenant.id,
+              scopeId,
+              deps.securityScreener?.policyIdentity ?? deps.securityScreener?.provider,
+              securityPolicy,
+            ]),
+          ],
+          64,
+        );
         let historyUnavailable = false;
         const prepared = await claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, session.id, priorUser?.seq),
+          claudeCodeHistory(deps.sessions, session.id, policyKey, priorUser?.seq),
           input.text,
           MAX_CONTEXT_TOKENS,
           async (messages) => {
             if (securityPolicy.screening === "off") return new Set(messages);
-            const policyKey = canonicalJson([tenant.id, scopeId, deps.securityScreener?.provider, securityPolicy]);
             const screened = await screenClaudeCodeHistory(
               messages,
               policyKey,
@@ -1185,7 +1196,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               body: {
                 speakerId: actor.id,
                 model: CLAUDE_CODE_MODEL,
-                ...(enforceScreen ? { claudeCodeScreened: true } : {}),
+                ...(enforceScreen ? { claudeCodeScreenedPolicy: policyKey } : {}),
               },
             }),
           ));
@@ -1194,7 +1205,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
         if (!session.title && !session.ephemeral)
           await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
-        const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
+        const wallClockMs =
+          input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+        const deadline =
+          wallClockMs > 0
+            ? AbortSignal.timeout(
+                Math.min(2_147_483_647, Math.max(1, Math.ceil(wallClockMs - (Date.now() - startedAt)))),
+              )
+            : undefined;
+        const signals = [input.cancel, input.shutdown, deadline].filter((signal): signal is AbortSignal => !!signal);
         let reply: string;
         try {
           const signal = AbortSignal.any(signals);
@@ -1232,7 +1251,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         } catch (error) {
           audit({ action: "model.claude-code", resource: session.id, status: "refused" });
           if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
-          return { status: "refused", sessionId: session.id, reason: errMessage(error) };
+          return {
+            status: "refused",
+            sessionId: session.id,
+            reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
+          };
         }
         const answer = await whilePrivate(() =>
           deps.sessions.append(writer, {

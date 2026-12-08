@@ -9,7 +9,7 @@ import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { LRUCache } from "lru-cache";
-import { screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
+import { claudeCodeHistory, screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -88,7 +88,11 @@ try {
   }
   let claimRuns = true;
   const built = buildApp(
-    testConfig({ anthropicApiKey: undefined, signingSecret: "claude-code-web-signing-secret-0123456" }),
+    testConfig({
+      anthropicApiKey: undefined,
+      signingSecret: "claude-code-web-signing-secret-0123456",
+      turnWallClockMs: 3000,
+    }),
     {
       canClaimRuns: () => claimRuns,
       decisionBackend: {
@@ -201,18 +205,28 @@ try {
 
   claimRuns = false;
   const claimThread = () => `web:alice:${randomUUID()}`;
-  const pending = await Promise.all([
-    post("alice", { threadRef: claimThread() }),
-    post("alice", { threadRef: claimThread() }),
-  ]);
-  assert.ok(pending.every((response) => response.status === 202));
   await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  const blockedThread = claimThread();
+  const queuedDesktop = await post("alice", { threadRef: blockedThread }, "/api/turn", "desktop");
+  assert.equal(queuedDesktop.status, 202);
+  const desktopId = ((await queuedDesktop.json()) as { runId: string }).runId;
+  const running = await built.runs.claimById(desktopId, "cli-slot-test", 60_000);
+  assert.ok(running?.leaseToken);
+  const blocked = await post("alice", { threadRef: blockedThread });
+  assert.equal(blocked.status, 202);
+  const blockedId = ((await blocked.json()) as { runId: string }).runId;
+  const ready = await post("alice", { threadRef: claimThread() });
+  assert.equal(ready.status, 202);
+  const readyId = ((await ready.json()) as { runId: string }).runId;
+  const extra = await post("alice", { threadRef: claimThread() });
+  assert.equal(extra.status, 202);
   const metered = await post("alice", { threadRef: claimThread() }, "/api/turn", "desktop");
   assert.equal(metered.status, 202);
   const claims = await built.runs.claim("cli-slot-test", 10_000, 3);
   assert.equal(claims.length, 2);
-  assert.equal(claims.filter((run) => isClaudeCodeModel(run.request.model)).length, 1);
-  for (const run of claims) await built.runs.complete(run.id, run.leaseToken!, { status: "silent" });
+  assert.equal(claims.find((run) => isClaudeCodeModel(run.request.model))?.id, readyId);
+  assert.ok(!claims.some((run) => run.id === blockedId));
+  for (const run of [...claims, running]) await built.runs.complete(run.id, run.leaseToken!, { status: "silent" });
   claimRuns = true;
   const newThread = `web:alice:${randomUUID()}`;
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
@@ -321,6 +335,15 @@ try {
   assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
   const standard = await post("alice", { threadRef }).then(waitFor);
   assert.equal(isClaudeCodeModel(standard.request.model), false);
+  const screenedHistory = await built.sessions.getOrCreateByThread(claimThread(), "dm", personalScope("alice"));
+  await built.sessions.append(
+    { sessionId: screenedHistory.id },
+    { kind: "UserMessage", author: "alice", text: "reviewed", body: { claudeCodeScreenedPolicy: "previous" } },
+  );
+  const priorPolicy = await Array.fromAsync(claudeCodeHistory(built.sessions, screenedHistory.id, "previous"));
+  const changedPolicy = await Array.fromAsync(claudeCodeHistory(built.sessions, screenedHistory.id, "changed"));
+  assert.equal(priorPolicy[0]?.needsScreening, false);
+  assert.equal(changedPolicy[0]?.needsScreening, true);
   const legacyThread = `web:alice:${randomUUID()}`;
   const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.append(
@@ -332,6 +355,15 @@ try {
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
   await unlink(join(home, "signed-out"));
+  await writeFile(pauseFile, "");
+  try {
+    const deadline = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(deadline.result?.status, "refused");
+    assert.match(deadline.result.reason ?? "", /turn's time limit/);
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);

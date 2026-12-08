@@ -15,7 +15,13 @@ export const isClaudeCodeModel = (model: string | undefined): boolean =>
   model === CLAUDE_CODE_MODEL || model === AUTOMATIC_CLAUDE_CODE_MODEL;
 const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue.";
 
-async function invoke(config: Config, args: string[], timeout: number, signal?: AbortSignal, prompt?: string) {
+async function invoke(
+  config: Config,
+  args: string[],
+  timeout: number | undefined,
+  signal?: AbortSignal,
+  prompt?: string,
+) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
   try {
     return await new Promise<string>((resolve, reject) => {
@@ -173,7 +179,7 @@ export async function runClaudeCode(config: Config, prompt: string, signal?: Abo
       "--disable-slash-commands",
       "--no-session-persistence",
     ],
-    120_000,
+    undefined,
     signal,
     prompt,
   );

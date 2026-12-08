@@ -5,7 +5,12 @@ import type { SessionStore } from "../sessions/session-store.ts";
 
 const PAGE_SIZE = 128;
 
-export async function* claudeCodeHistory(sessions: SessionStore, sessionId: string, beforeSeq?: number) {
+export async function* claudeCodeHistory(
+  sessions: SessionStore,
+  sessionId: string,
+  policyKey: string,
+  beforeSeq?: number,
+) {
   for (;;) {
     const page = await sessions.getItems(sessionId, {
       messagesOnly: true,
@@ -18,7 +23,7 @@ export async function* claudeCodeHistory(sessions: SessionStore, sessionId: stri
         yield {
           role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
           text: item.text,
-          needsScreening: item.body.claudeCodeScreened !== true,
+          needsScreening: item.body.claudeCodeScreenedPolicy !== policyKey,
         };
       }
     }
