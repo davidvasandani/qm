@@ -554,6 +554,36 @@ test("a stop_reason refusal retries on the admin-configured fallback runtime", a
   assert.equal((payloads[1]?.reasoning as { effort?: string } | undefined)?.effort, "low");
 });
 
+test("a metered Anthropic fallback installs the key resolved for that provider", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const { payloads } = await runTurn(
+    "fallback-metered-anthropic-key",
+    "gpt-6-sol",
+    false,
+    (payload) =>
+      payload.model === "claude-sonnet-5"
+        ? anthropicReply("recovered", ANTHROPIC_WIRE_USAGE)
+        : new Response(JSON.stringify({ error: { code: "invalid_api_key", message: "invalid API key" } }), {
+            status: 401,
+          }),
+    false,
+    {
+      resolveFallbackRuntime: () => ({ modelId: "claude-sonnet-5" }),
+      resolveProviderKeys: async (provider) =>
+        provider === "anthropic" ? { anthropic: "sk-ant-api-fallback-test" } : { openai: "sk-openai-test" },
+    },
+  );
+  assert.deepEqual(
+    payloads.map(({ model }) => model),
+    ["gpt-6-sol", "claude-sonnet-5"],
+  );
+});
+
 test("an in-stream overload falls back to the configured runtime and stays retryable when that fails too", async () => {
   const models: unknown[] = [];
   const respond = (payload: Record<string, unknown>) => {

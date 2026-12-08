@@ -1,3 +1,4 @@
+import { claudeCodeRoute } from "../model/claude-code-scope.ts";
 import { isSystemActor, personaSlackAccount } from "../types.ts";
 import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
 import { externalSlackRequestAllowed } from "../resolution/external-slack.ts";
@@ -1014,7 +1015,18 @@ export function createTurnMethods(
           return { accepted: false, reason: "queued_started" };
         }
         if (signal.queuedRunId || !request) return { accepted: false, reason: "not_steerable", why: route.reason };
-        const ownerClaudeCode = clientSurface === "browser" && isClaudeCodeModel(run.request.model);
+        const claudeRoute =
+          viewer && clientSurface === "browser" && isClaudeCodeModel(run.request.model)
+            ? await claudeCodeRoute(
+                deps.sessions,
+                run.tenantId,
+                viewer,
+                { ...request, clientSurface },
+                await deps.sessions.getByThread(run.request.conversation.threadRef),
+              )
+            : "regular";
+        if (claudeRoute === "unavailable") return { accepted: false, reason: "Claude Code is unavailable." };
+        const ownerClaudeCode = claudeRoute === "configured";
         const own = await methods.turn(
           {
             ...request,

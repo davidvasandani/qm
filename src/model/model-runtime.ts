@@ -137,6 +137,17 @@ export async function buildModelRuntime(
     if (apiKey) await runtime.setRuntimeApiKey(provider, apiKey, { allowNetwork: false });
   }
   if (!legacyClaudeOAuthEnabled()) {
+    const setRuntimeApiKey = runtime.setRuntimeApiKey.bind(runtime);
+    runtime.setRuntimeApiKey = async (provider, key, options) => {
+      if (provider === "anthropic" && !usableAnthropicKey(key, false)) return;
+      await setRuntimeApiKey(provider, key, options);
+      apiKeys[provider] = key;
+    };
+    const removeRuntimeApiKey = runtime.removeRuntimeApiKey.bind(runtime);
+    runtime.removeRuntimeApiKey = async (provider) => {
+      await removeRuntimeApiKey(provider);
+      delete apiKeys[provider];
+    };
     const getAuth = runtime.getAuth.bind(runtime);
     runtime.getAuth = (async (model, overrides) => {
       const provider = typeof model === "string" ? model : model.provider;

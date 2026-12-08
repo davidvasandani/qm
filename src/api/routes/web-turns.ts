@@ -9,7 +9,7 @@ import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
+import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -265,7 +265,13 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   } as TurnRequest;
   const claudeRoute = approval
     ? "regular"
-    : await claudeCodeRoute(ctx, user, { ...turn, attachments: undefined }, resolved.stored);
+    : await claudeCodeRoute(
+        ctx.deps.sessions,
+        tenantOf(ctx).id,
+        user,
+        { ...turn, attachments: undefined },
+        resolved.stored,
+      );
   if (claudeRoute === "unavailable")
     return sendJson(ctx.res, 503, {
       error: "claude_code_unavailable",
@@ -288,20 +294,6 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   );
 }
 
-async function claudeCodeRoute(
-  ctx: ApiCtx,
-  user: string,
-  turn: Parameters<typeof allowsClaudeCode>[3],
-  stored: Session | null,
-) {
-  const scope = personalScope(user);
-  if (!allowsClaudeCode(user, user, scope, turn)) return "regular";
-  const cli = claudeCodeForTenant(tenantOf(ctx).id);
-  const configured = samePerson(cli?.owner, user);
-  if (!(await usesClaudeCodeRoute(ctx.deps.sessions, stored, scope, configured))) return "regular";
-  return configured ? "configured" : "unavailable";
-}
-
 async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
   const user = ctx.actor?.p;
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
@@ -314,7 +306,8 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
     stored && isSharedChat(stored)
       ? "regular"
       : await claudeCodeRoute(
-          ctx,
+          ctx.deps.sessions,
+          tenantOf(ctx).id,
           user,
           {
             surface: "web",

@@ -1,3 +1,4 @@
+import { claudeCodeForTenant } from "../config.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
@@ -87,6 +88,20 @@ export async function usesClaudeCodeRoute(
     limit: 1,
   });
   return !first;
+}
+
+export async function claudeCodeRoute(
+  sessions: SessionStore,
+  tenantId: string,
+  user: string,
+  turn: Parameters<typeof allowsClaudeCode>[3],
+  stored: Session | null,
+) {
+  const scope = personalScope(user);
+  if (!allowsClaudeCode(user, user, scope, turn)) return "regular";
+  const configured = samePerson(claudeCodeForTenant(tenantId)?.owner, user);
+  if (!(await usesClaudeCodeRoute(sessions, stored, scope, configured))) return "regular";
+  return configured ? "configured" : "unavailable";
 }
 
 export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);

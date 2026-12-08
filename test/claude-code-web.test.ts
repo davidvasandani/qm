@@ -354,6 +354,7 @@ try {
   await writeFile(pauseFile, "");
   const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
   let sharedId: string | undefined;
+  let sharedFollowUpRunId: string | undefined;
   try {
     for (let i = 0; i < 200; i++) {
       if (
@@ -377,12 +378,34 @@ try {
       sharedChatScope(sharedThread),
       new Map(),
     );
+    const active = await built.runs.activeForThread(sharedThread);
+    assert.ok(active);
+    await built.runs.rehomeInFlight(
+      testTenant,
+      new Map([
+        [sharedThread, { conversation: { ...active.request.conversation, kind: "group", channelRef: sharedThread } }],
+      ]),
+    );
+    const sent = await post(
+      "alice",
+      { kind: "steer", threadRef: sharedThread, text: "Shared follow-up" },
+      `/api/runs/${active.id}/signal`,
+    );
+    assert.equal(sent.status, 200, await sent.clone().text());
+    sharedFollowUpRunId = ((await sent.json()) as { queuedRunId: string }).queuedRunId;
   } finally {
     await unlink(pauseFile);
   }
   const duringShare = await beforeShare;
   assert.equal(duringShare.result?.status, "refused");
-  assert.ok(!(await built.sessions.getItems(sharedId!)).some((item) => item.kind === "AgentMessage"));
+  assert.ok(
+    !(await built.sessions.getItems(sharedId!)).some(
+      (item) => item.kind === "AgentMessage" && item.body.model === "claude-code",
+    ),
+  );
+  assert.ok(sharedFollowUpRunId);
+  const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
+  assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   const fork = await built.app.forkSession(sharedId!, "bob");
   assert.ok(fork);
   assert.ok(fork.items.some((item) => item.kind === "UserMessage" && item.body.model === "claude-code"));
