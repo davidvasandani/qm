@@ -3,7 +3,8 @@ const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
 
-let cache: Map<string, string> | null = null;
+type Draft = { text: string; regular?: true };
+let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -22,7 +23,7 @@ export function clearAllDrafts(): void {
   }
 }
 
-function loadDrafts(): Map<string, string> {
+function loadDrafts(): Map<string, Draft> {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
@@ -35,10 +36,10 @@ function loadDrafts(): Map<string, string> {
   try {
     const parsed: unknown = JSON.parse(raw ?? "[]");
     if (Array.isArray(parsed)) {
-      const pairs = parsed.filter(
-        (p): p is [string, string] => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string",
-      );
-      cache = new Map(pairs.slice(-DRAFTS_CAP));
+      for (const entry of parsed.slice(-DRAFTS_CAP)) {
+        if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
+        cache.set(entry[0], { text: entry[1], ...(entry[2] === true ? { regular: true } : {}) });
+      }
     }
   } catch {
     void 0;
@@ -50,7 +51,7 @@ function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
   try {
-    const raw = JSON.stringify([...cache]);
+    const raw = JSON.stringify([...cache].map(([key, draft]) => [key, draft.text, ...(draft.regular ? [true] : [])]));
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
   } catch {
@@ -85,14 +86,26 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 }
 
 export function storedDraft(key: string): string {
-  return loadDrafts().get(key) ?? "";
+  return loadDrafts().get(key)?.text ?? "";
+}
+
+export function isRegularDraft(key: string): boolean {
+  return loadDrafts().get(key)?.regular === true;
+}
+
+export function markRegularDraft(key: string): void {
+  writeDraft(key, { text: storedDraft(key), regular: true });
 }
 
 export function saveDraft(key: string, text: string): void {
+  writeDraft(key, { text: text.slice(0, DRAFT_MAX_CHARS), ...(isRegularDraft(key) ? { regular: true } : {}) });
+}
+
+function writeDraft(key: string, draft: Draft): void {
   const drafts = loadDrafts();
   drafts.delete(key);
-  if (text.trim()) {
-    drafts.set(key, text.slice(0, DRAFT_MAX_CHARS));
+  if (draft.text.trim() || draft.regular) {
+    drafts.set(key, draft);
     while (drafts.size > DRAFTS_CAP) drafts.delete(drafts.keys().next().value as string);
   }
   schedulePersist();

@@ -232,7 +232,7 @@ import {
 } from "./goal-strip";
 import { ackKey, subagentRows, subagentSummary, visibleSubagents, type SubagentRow } from "./subagent-activity";
 import { createSwarmStrip } from "./swarm-strip.ts";
-import { newChatDraftKey, saveDraft, storedDraft } from "./drafts";
+import { isRegularDraft, markRegularDraft, newChatDraftKey, saveDraft, storedDraft } from "./drafts";
 import { ephemeralEmptyTpl, ephemeralTopbarTpl } from "./ephemeral-chat";
 import { fireAndForgetHint } from "./fire-and-forget";
 import { createForkOriginController, forkOriginView } from "./fork-origin";
@@ -716,10 +716,13 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
-    regularChat = false;
+    regularChat = !ephemeral && !session?.claudeCodeRoute && isRegularDraft(threadRef);
     const claudeOwner = appState.me;
     const checkClaudeRoute =
-      !session?.claudeCodeRoute && claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope);
+      !regularChat &&
+      !session?.claudeCodeRoute &&
+      claudeOwner?.claudeCodeChat &&
+      (!scopeId || scopeId === claudeOwner.personalScope);
     chatState.claudeCodeRoute = session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard");
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
@@ -824,6 +827,7 @@ export function createChatSurface(
   function useRegularChat(): void {
     if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
     regularChat = true;
+    if (chatState.threadRef && !chatState.ephemeral) markRegularDraft(chatState.threadRef);
     claudeCodeLookup = undefined;
     chatState.claudeCodeRoute = "standard";
     const selected = ctx.composer.currentModelOption();

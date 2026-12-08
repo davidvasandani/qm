@@ -146,11 +146,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
               deps.securityScreener?.timeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs,
             );
             const screeningSignal = AbortSignal.any([signal, screeningDeadline]);
+            let screenedInitialHistory = false;
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 window,
                 async (batch) => {
-                  if (screeningDeadline.aborted) return "unavailable";
+                  if (screeningDeadline.aborted) return screenedInitialHistory ? "deferred" : "unavailable";
                   signal.throwIfAborted();
                   const verdict = await withAbort(
                     () => classifyHistory(claudeCodeHistoryPayload(batch, current), session.id, screeningSignal),
@@ -159,7 +160,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                     if (screeningDeadline.aborted && !signal.aborted) return undefined;
                     throw error;
                   });
+                  if (screeningDeadline.aborted && screenedInitialHistory) return "deferred";
                   if (!verdict || verdict.unscreened) return "unavailable";
+                  screenedInitialHistory = true;
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },
                 MAX_DOCUMENT_TEXT_CHARS,
@@ -194,7 +197,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
       };
-    const authChecked = !recoveredApproval && input.approval?.approved === true;
+    let authChecked = !recoveredApproval && input.approval?.approved === true;
     if (authChecked) await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);
@@ -227,8 +230,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const ask = (prompt: string) =>
       deps.advisoryLock.withLock(
         `model:claude-code:${tenant.id}`,
-        () =>
-          runClaudeCode(claudeCode, prompt, {
+        async () => {
+          const reply = await runClaudeCode(claudeCode, prompt, {
             signal,
             authChecked,
             idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
@@ -239,7 +242,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
               });
               if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
             },
-          }),
+          });
+          authChecked = true;
+          return reply;
+        },
         signal,
       );
     const replyCheck = await deps.replyCheck?.({

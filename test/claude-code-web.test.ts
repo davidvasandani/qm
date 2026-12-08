@@ -890,9 +890,11 @@ try {
     await built.config.setSoul(personalScope("alice"), "Answer precisely.");
     await writeFile(join(home, "expect-guidance"), "");
     try {
+      const priorAuthChecks = (await readFile(authChecks, "utf8")).length;
       const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
       assert.equal(checked.result?.status, "ok");
       assert.equal(checked.result.reply, "revised reply from CLI");
+      assert.equal((await readFile(authChecks, "utf8")).slice(priorAuthChecks), "check\n");
       checks = 0;
       await built.decisions.saveRule(
         testTenant,
@@ -1125,6 +1127,14 @@ test("history screening can isolate clean text beyond the first six splits", asy
   );
   assert.deepEqual(result.allowed, ["0"]);
   assert.equal(result.unavailable, false);
+});
+
+test("a split deadline keeps the newest independently cleared history", async () => {
+  const result = await screenClaudeCodeHistory(["unreviewed older text", "cleared recent text"], async (batch) => {
+    if (batch.length > 1) return "flagged";
+    return batch[0] === "cleared recent text" ? "clean" : "deferred";
+  });
+  assert.deepEqual(result, { allowed: ["cleared recent text"], unavailable: false });
 });
 
 test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {

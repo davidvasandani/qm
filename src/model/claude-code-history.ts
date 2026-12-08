@@ -61,7 +61,7 @@ export function claudeCodeHistoryWindow(
   return messages.slice(start);
 }
 
-type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable";
+type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable" | "deferred";
 
 export async function screenClaudeCodeHistory(
   messages: readonly string[],
@@ -70,6 +70,7 @@ export async function screenClaudeCodeHistory(
   splitFlagged = true,
 ): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
+  let deferred = false;
   const verdicts = new Map<string, HistoryVerdict>();
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = JSON.stringify(batch);
@@ -77,15 +78,16 @@ export async function screenClaudeCodeHistory(
     if (known !== undefined) return known;
     const verdict = await classify(batch);
     if (verdict === "unavailable") unavailable = true;
+    if (verdict === "deferred") deferred = true;
     verdicts.set(key, verdict);
     return verdict;
   }
 
   async function review(batch: readonly string[]): Promise<readonly string[]> {
-    if (!batch.length || unavailable) return [];
+    if (!batch.length || unavailable || deferred) return [];
     const verdict = await check(batch);
     if (verdict === "clean") return batch;
-    if (unavailable || !splitFlagged || batch.length === 1) return [];
+    if (unavailable || deferred || !splitFlagged || batch.length === 1) return [];
     const midpoint = Math.ceil(batch.length / 2);
     const right = await review(batch.slice(midpoint));
     const left = await review(batch.slice(0, midpoint));
@@ -94,7 +96,7 @@ export async function screenClaudeCodeHistory(
 
     const combined = [...left, ...right];
     if (combined.length < batch.length && (await check(combined)) === "clean") return combined;
-    return left.length > right.length ? left : right;
+    return !deferred && left.length > right.length ? left : right;
   }
 
   let start = messages.length;

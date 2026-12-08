@@ -327,7 +327,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function clearActiveDraft(): void {
-    if (ctx.chat.state.threadRef) clearDraft(ctx.chat.state.threadRef);
+    if (ctx.chat.state.threadRef) saveDraft(ctx.chat.state.threadRef, "");
     if (!generatedDraft && !options.prepareSubmit && ctx.chat.state.sessionId === null)
       clearDraft(newChatDraftKey(appState.me?.user));
   }
