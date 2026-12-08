@@ -950,17 +950,19 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
     ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
     OFFSET 0
   ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-       ), waiting_claude AS (
+       ), waiting_claude AS MATERIALIZED (
          SELECT DISTINCT ON (waiting.tenant_id) waiting.tenant_id, waiting.id FROM eligible waiting
          WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
-           AND qm_claude_code_slot_available(waiting.tenant_id, waiting.request::jsonb->>'model')
          ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
+       ), available_claude AS MATERIALIZED (
+         SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting
+         WHERE qm_claude_code_slot_available(waiting.tenant_id, 'claude-code')
        ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
          WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
            COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
+           OR (e.tenant_id,e.id) IN (SELECT available.tenant_id, available.id FROM available_claude available)
          )
          ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
        ), picked AS (
@@ -5761,4 +5763,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-index-claude-code-claims', 'a2826f8a758355f96831be6ebce78a34b3a31d8e0df13cb812e1ff2e7c7a1953');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-pending-claude-code-claims', 'c054d6b364992c9194c8267bdf5f0ce8535bd2fdd573cc0069c478e43c470af7');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-serialize-claude-code-claims', '76258289fcb913651b17b625942e88c9ac30637a6ee2f2178354d4e156d95e17');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-serialize-claude-code-claims', '9500a3b70f877ff09cccbc803b2a8d869548c7df2dfed415a2db97ffce3e816b');

@@ -61,8 +61,12 @@ for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
-assert.ok(["hello", "!security-risk", "!current-pair"].includes(messages.at(-1).text));
+assert.ok(["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.ok(messages.some(message => message.text === "reply from CLI"));
+if (messages.at(-1).text === "!revision-check") {
+  assert.ok(messages.some(message => message.text === "edited reply"));
+  assert.ok(!messages.some(message => message.text === "superseded reply"));
+}
 if (messages.at(-1).text === "!current-pair") assert.ok(!messages.some(message => message.text === "!history-pair"));
 assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
 assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-risk"));
@@ -494,6 +498,17 @@ try {
   );
   const paired = await post("alice", { threadRef: pairedThread, text: "!current-pair" }).then(waitFor);
   assert.equal(paired.result?.status, "ok");
+  const pairedSession = await built.sessions.getByThread(pairedThread);
+  assert.ok(pairedSession);
+  const revisionWriter = { sessionId: pairedSession.id };
+  const superseded = await built.sessions.append(revisionWriter, { kind: "AgentMessage", text: "superseded reply" });
+  await built.sessions.append(revisionWriter, {
+    kind: "Retraction",
+    targetSeq: superseded.seq,
+    body: { action: "edited", text: "edited reply" },
+  });
+  const revision = await post("alice", { threadRef: pairedThread, text: "!revision-check" }).then(waitFor);
+  assert.equal(revision.result?.status, "ok");
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
   assert.equal(initial.result?.status, "ok");

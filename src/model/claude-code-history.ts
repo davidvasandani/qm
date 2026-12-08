@@ -1,5 +1,6 @@
 import type { LRUCache } from "lru-cache";
 import { hashId } from "../util/crypto.ts";
+import { currentVersions } from "../sessions/message-revisions.ts";
 import { isAgentReply, isUserItem } from "../sessions/items.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 
@@ -19,11 +20,14 @@ export async function* claudeCodeHistory(
       limit: PAGE_SIZE,
       beforeSeq,
     });
-    for (const item of page.toReversed()) {
-      if (!item.hidden && (isUserItem(item) || isAgentReply(item))) {
+    const messages = page.filter((item) => !item.hidden && (isUserItem(item) || isAgentReply(item)));
+    if (messages.length) {
+      signal?.throwIfAborted();
+      const revisions = await currentVersions(sessions, sessionId, messages);
+      for (const item of messages.reverse()) {
         yield {
           role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
-          text: item.text,
+          text: revisions.get(item.seq)?.text ?? item.text,
         };
       }
     }

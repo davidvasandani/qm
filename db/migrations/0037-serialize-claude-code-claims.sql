@@ -45,17 +45,19 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
     ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
     OFFSET 0
   ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-       ), waiting_claude AS (
+       ), waiting_claude AS MATERIALIZED (
          SELECT DISTINCT ON (waiting.tenant_id) waiting.tenant_id, waiting.id FROM eligible waiting
          WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
-           AND qm_claude_code_slot_available(waiting.tenant_id, waiting.request::jsonb->>'model')
          ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
+       ), available_claude AS MATERIALIZED (
+         SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting
+         WHERE qm_claude_code_slot_available(waiting.tenant_id, 'claude-code')
        ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
          WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
            COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
+           OR (e.tenant_id,e.id) IN (SELECT available.tenant_id, available.id FROM available_claude available)
          )
          ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
        ), picked AS (
