@@ -353,6 +353,13 @@ export function createPostgresRunStore(
         );
       };
       await claimThenBind(() => claimRows(pg, "claim_expired_runs", [now]), reap);
+      if (opts?.maxAgeMs !== undefined) {
+        const expired = await claimRows(pg, "expire_unclaimed_claude_code_runs", [now - opts.maxAgeMs, now]);
+        await claimThenBind(
+          async () => expired,
+          async (id) => settle(await getRun(id)),
+        );
+      }
       return { requeued, parked };
     },
 

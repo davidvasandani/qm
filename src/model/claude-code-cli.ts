@@ -1,6 +1,6 @@
 import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
 import type { ReplyVerdict } from "../agent/agent.ts";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,62 +35,89 @@ async function invoke(
   idleMs?: number,
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
+  const auth = args[0] === "auth";
+  const outputLimit = 4 * 1024 * 1024;
   try {
     return await new Promise<string>((resolve, reject) => {
-      const spawn = () => {
+      const launch = () => {
         signal?.throwIfAborted();
-        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const child = spawn(config.bin, args, {
+          cwd,
+          env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+          signal,
+          killSignal: "SIGKILL",
+        });
+        const timeLimit = timeout ?? idleMs;
         let timedOut = false;
-        const child = execFile(
-          config.bin,
-          args,
-          {
-            cwd,
-            env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-            timeout,
-            killSignal: "SIGKILL",
-            maxBuffer: 4 * 1024 * 1024,
-            signal,
-          },
-          (error, stdout, stderr) => {
-            clearTimeout(idleTimer);
-            if (timedOut) {
-              reject(new ClaudeCodeError("Claude Code stopped responding. Try again."));
-              return;
-            }
-            if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
-              const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(stdout));
-              console.warn("[claude-code] process failed", {
-                operation: args[0] === "auth" ? "auth-status" : "chat",
-                code: error.code ?? null,
-                signal: error.signal ?? null,
-                killed: error.killed ?? false,
-                diagnostic: diagnostic ?? "unclassified CLI failure",
-                ...(!diagnostic && stderr
-                  ? {
-                      redactedDiagnostic: redactedCliDiagnostic(stderr),
-                      stderrBytes: Buffer.byteLength(stderr),
-                      diagnosticId: hashId([stderr.slice(0, 1024)], 16),
-                    }
-                  : {}),
-              });
-              reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
-            } else resolve(stdout);
-          },
-        );
-        if (idleMs) {
-          idleTimer = setTimeout(() => {
+        const timer =
+          timeLimit &&
+          setTimeout(() => {
             timedOut = true;
             child.kill("SIGKILL");
-          }, idleMs);
-          idleTimer.unref();
-          child.stdout?.on("data", () => idleTimer?.refresh());
+          }, timeLimit);
+        if (timer) timer.unref();
+        let output = "";
+        let line = "";
+        let lineBytes = 0;
+        let oversize = false;
+        let stderr = "";
+        let spawnError: NodeJS.ErrnoException | undefined;
+        function recordLine(part: string, end: boolean) {
+          lineBytes += Buffer.byteLength(part);
+          if (lineBytes <= outputLimit) line += part;
+          if (!end) return;
+          if (lineBytes > outputLimit) oversize = true;
+          else if (terminalResult(line)) output = line;
+          line = "";
+          lineBytes = 0;
         }
-        child.stdin?.on("error", () => undefined);
-        child.stdin?.end(prompt);
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          if (idleMs && timer) timer.refresh();
+          if (auth) {
+            if (output.length + chunk.length <= outputLimit) output += chunk;
+            else oversize = true;
+            return;
+          }
+          const parts = chunk.split("\n");
+          const tail = parts.pop()!;
+          for (const part of parts) recordLine(part, true);
+          recordLine(tail, false);
+        });
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
+        });
+        child.on("error", (error: NodeJS.ErrnoException) => {
+          spawnError = error;
+        });
+        child.on("close", (code, killedBy) => {
+          if (timer) clearTimeout(timer);
+          if (!auth && lineBytes) recordLine("", true);
+          if (timedOut && !auth) return reject(new ClaudeCodeError("Claude Code stopped responding. Try again."));
+          if (spawnError || (code !== 0 && !(auth && code === 1 && output))) {
+            const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(output));
+            console.warn("[claude-code] process failed", {
+              operation: auth ? "auth-status" : "chat",
+              code: spawnError?.code ?? code,
+              signal: killedBy,
+              diagnostic: diagnostic ?? "unclassified CLI failure",
+              ...(!diagnostic && stderr
+                ? {
+                    redactedDiagnostic: redactedCliDiagnostic(stderr),
+                    diagnosticId: hashId([stderr.slice(0, 1024)], 16),
+                  }
+                : {}),
+            });
+            return reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
+          }
+          if (oversize && (auth || !output))
+            return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
+          resolve(output);
+        });
+        child.stdin.on("error", () => undefined);
+        child.stdin.end(prompt);
       };
-      if (dispatch) void dispatch(spawn).catch(reject);
-      else spawn();
+      if (dispatch) void dispatch(launch).catch(reject);
+      else launch();
     });
   } finally {
     await rm(cwd, { recursive: true, force: true });

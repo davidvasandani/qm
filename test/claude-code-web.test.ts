@@ -85,6 +85,9 @@ mkdirSync(lock);
 try {
   while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
+  if (existsSync(process.env.HOME + "/verbose-chat")) {
+    for (let i = 0; i < 20; i++) console.log(JSON.stringify({ type: "progress", text: "x".repeat(256 * 1024) }));
+  }
   console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : continuing ? "continued reply from CLI" : "reply from CLI"}));
 } finally {
   rmdirSync(lock);
@@ -203,7 +206,10 @@ try {
   const welcome = await post("alice", { threadRef: `web:alice:welcome:${randomUUID()}` }).then(waitFor);
   assert.equal(welcome.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(welcome.result?.status, "ok");
+  const verboseChat = join(home, "verbose-chat");
+  await writeFile(verboseChat, "");
   const finished = await send();
+  await unlink(verboseChat);
   assert.equal(
     finished.result?.status === "ok" ? finished.result.reply : undefined,
     "reply from CLI",
@@ -217,6 +223,12 @@ try {
   assert.equal(desktopTranscript.status, 200);
   const desktopSession = (await desktopTranscript.json()) as { session: { claudeCodeRoute?: string } };
   assert.equal(desktopSession.session.claudeCodeRoute, "unavailable");
+  const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
+  assert.equal(incompatible.status, 400);
+  assert.match(await incompatible.text(), /Start a new chat/);
+  assert.deepEqual(await built.app.regenerateTitle(finished.result.sessionId, "alice"), { title: "hello" });
+  await built.config.setIndividualModelAuth(false);
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
   const direct = await built.app.turn({
     actor: { externalId: "alice" },
     conversation: { kind: "dm", threadRef: "web:alice:default" },
@@ -226,11 +238,6 @@ try {
   });
   assert.equal(direct.status, "refused");
   assert.match(direct.reason ?? "", /Start a new chat/);
-  const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
-  assert.equal(incompatible.status, 400);
-  assert.match(await incompatible.text(), /Start a new chat/);
-  assert.deepEqual(await built.app.regenerateTitle(finished.result.sessionId, "alice"), { title: "hello" });
-  await built.config.setIndividualModelAuth(false);
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
   assert.ok(privateFork);
   assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");

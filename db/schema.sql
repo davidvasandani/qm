@@ -1395,6 +1395,26 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
   AND created_at <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT - $1 FOR UPDATE SKIP LOCKED)
             RETURNING tenant_id, id::text $_$;
 
+CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH expired AS (
+        SELECT pending.tenant_id, pending.id FROM runs pending
+        WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
+        ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
+        FOR UPDATE SKIP LOCKED LIMIT 100
+      ), settled AS (
+        UPDATE runs SET status='done', finished_at=$2,
+          result=jsonb_build_object('status','refused','reason','Claude Code was unavailable before this queued turn expired.')::text
+        FROM expired WHERE runs.tenant_id=expired.tenant_id AND runs.id=expired.id
+        RETURNING runs.tenant_id, runs.id,
+          pg_notify('qm_run_available', to_json(encode(sha256(convert_to(runs.session_id, 'UTF8')), 'hex'))::text)
+      )
+      SELECT settled.tenant_id, settled.id FROM settled
+    $_$;
+
 CREATE FUNCTION public.fill_process_session_bot_actors() RETURNS void
     LANGUAGE plpgsql
     AS $$ BEGIN IF to_regclass('runs') IS NOT NULL THEN UPDATE process_sessions p SET bot_actor = CASE WHEN to_jsonb(r) ->> 'bot_limited' = 'true' OR r.request::jsonb ->> 'botActor' = 'true' THEN coalesce(r.request::jsonb -> 'actor' ->> 'id', '') ELSE '' END FROM runs r WHERE r.tenant_id = p.tenant_id AND r.id = p.run_id AND p.status = 'running' AND p.bot_actor IS NULL AND pg_input_is_valid(r.request, 'jsonb') AND p.tenant_id IN (SELECT qm_serving_tenants()); END IF; END $$;
@@ -5828,6 +5848,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '9b04f0b76fe97826d7938df669889b86d15a95800a064ac4cb16dd94cebf6107');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'a09d4cb8528261c155aec2e42488afee6decc378d587fd642c73e160175af468');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '631ff45f6eed179562fb98950dcf4fa8f91c1e0ba714b73185c300c242fd4e45');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');

@@ -204,6 +204,26 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("settles a queued Claude Code turn after its maximum age and unblocks regular work", async () => {
+    const thread = "expired-cli";
+    const [cli, regular] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code" } })).run,
+      (await store.runs.enqueue({ sessionId: thread, request: turn("regular") })).run,
+    ]);
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [cli.id]);
+    assert.deepEqual(
+      await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [Date.now() + 60_000, "without-profile", Date.now()]),
+      [],
+    );
+    await store.runs.reapExpired({ maxAgeMs: 500 });
+    await withTenant(A, async () => {
+      assert.match((await store.runs.get(cli.id))?.result?.reason ?? "", /queued turn expired/);
+      const next = await store.runs.claimById(regular.id, "regular-after-expiry", 60_000);
+      assert.ok(next?.leaseToken);
+      await store.runs.complete(next.id, next.leaseToken, { status: "silent" });
+    });
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });
