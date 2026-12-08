@@ -450,17 +450,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function currentModelOption(): ModelOption | undefined {
     const picked = ctx.chat.state.threadRef ? threadModelPicks.get(ctx.chat.state.threadRef) : undefined;
-    const selected = modelOptionFor(picked ?? defaultModelId(), scopeKey());
-    if (selected) return selected;
-    const me = appState.me;
-    const { threadRef, scopeId, forkSession } = ctx.chat.state;
-    if (!me?.claudeCodeChat || options.prepareSubmit || options.slack || forkSession?.sideChat) return undefined;
-    if (scopeId && scopeId !== me.personalScope) return undefined;
-    const ownPrefix = `web:${me.user}:`;
-    const ref = threadRef?.startsWith(ownPrefix) ? threadRef.slice(ownPrefix.length) : "";
-    return ref === "default" || /^[0-9a-f-]{36}$/i.test(ref.startsWith("welcome:") ? ref.slice("welcome:".length) : ref)
-      ? claudeCodeOption
-      : undefined;
+    if (!options.prepareSubmit && !options.slack) {
+      if (ctx.chat.state.claudeCodeRoute === "checking") return undefined;
+      if (ctx.chat.state.claudeCodeRoute === "claude-code") return claudeCodeOption;
+    }
+    return modelOptionFor(picked ?? defaultModelId(), scopeKey());
   }
 
   function followsDefault(): boolean {
@@ -679,6 +673,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (options.slack) return slackForm(agent, options.slack);
     const activeRuntimeConfig = getRuntimeConfig(scopeKey());
     const selectedModel = currentModelOption();
+    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "checking")
+      return html`<div class="composer-wrap">
+        ${header}
+        <p role="status">${composerState.error || "Loading chat model…"}</p>
+      </div>`;
     if (!selectedModel) {
       const pausedApprovals = ctx.chat.activePendingApprovals();
       const selected =

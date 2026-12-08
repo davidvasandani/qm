@@ -263,28 +263,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
-  const cli = claudeCodeForTenant(tenantOf(ctx).id);
-  const ownerCandidate =
-    !approval &&
-    !!cli &&
-    !scope?.startsWith("channel:") &&
-    !scope?.startsWith("group:") &&
-    allowsClaudeCode(cli.owner, user, personalScope(user), { ...turn, attachments: undefined });
-  const stored = ownerCandidate ? await ctx.deps.sessions.getByThread(threadRef) : null;
-  const eligibleSession = !stored || isPersonalClaudeCodeSession(stored, personalScope(user));
-  const firstMessage =
-    stored && eligibleSession
-      ? (
-          await ctx.deps.sessions.getItems(stored.id, {
-            messagesOnly: true,
-            transcript: true,
-            oldestFirst: true,
-            limit: 1,
-          })
-        )[0]
-      : undefined;
-  const ownerClaudeCode =
-    ownerCandidate && eligibleSession && (!firstMessage || firstMessage.body.model === CLAUDE_CODE_MODEL);
+  const ownerClaudeCode = !approval && (await routesToClaudeCode(ctx, user, { ...turn, attachments: undefined }));
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   return submitTurn(
@@ -292,6 +271,41 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ownerClaudeCode ? { ...turn, model: CLAUDE_CODE_MODEL, midTurn: "queue" } : turn,
     ownerClaudeCode,
   );
+}
+
+async function routesToClaudeCode(ctx: ApiCtx, user: string, turn: Parameters<typeof allowsClaudeCode>[3]) {
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
+  const scope = personalScope(user);
+  if (!cli || !allowsClaudeCode(cli.owner, user, scope, turn)) return false;
+  const stored = await ctx.deps.sessions.getByThread(turn.conversation.threadRef);
+  if (!stored) return true;
+  if (!isPersonalClaudeCodeSession(stored, scope)) return false;
+  const [first] = await ctx.deps.sessions.getItems(stored.id, {
+    messagesOnly: true,
+    transcript: true,
+    oldestFirst: true,
+    limit: 1,
+  });
+  return !first || first.body.model === CLAUDE_CODE_MODEL;
+}
+
+async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
+  const user = ctx.actor?.p;
+  if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
+  const scope = ctx.url.searchParams.get("scopeId");
+  const cli =
+    threadRef &&
+    !ctx.actor?.imp &&
+    (!scope || scope === personalScope(user)) &&
+    !(await ctx.app.entersSharedChat(threadRef)) &&
+    (await routesToClaudeCode(ctx, user, {
+      surface: "web",
+      clientSurface: clientSurfaceOf(ctx.req.headers),
+      origin: { kind: "human" },
+      conversation: { kind: "dm", threadRef },
+    }));
+  return sendJson(ctx.res, 200, { model: cli ? CLAUDE_CODE_MODEL : null });
 }
 
 async function visibleApprovalThread(ctx: ApiCtx, user: string, threadRef: string, sessionId: unknown) {
@@ -386,6 +400,7 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
 }
 
 export const webTurnRoutes: ReadonlyArray<Route<ApiCtx>> = [
+  { method: "GET", path: "/v1/web/turn", browser: "self", actor: "person", auth: "source", handle: getWebTurnRoute },
   { method: "POST", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: webTurn },
   {
     method: "DELETE",

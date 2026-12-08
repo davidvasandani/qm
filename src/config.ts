@@ -462,6 +462,9 @@ export function claudeCodeConfig(env = process.env) {
 let claudeCodeBootTenant: string | undefined;
 
 export function bindClaudeCodeTenant(tenant: string | undefined): void {
+  const cli = claudeCodeConfig();
+  if (cli && !cli.tenant && !tenant)
+    throw new Error("CLAUDE_CODE_TENANT is required when startup does not identify a single tenant.");
   claudeCodeBootTenant = tenant;
 }
 

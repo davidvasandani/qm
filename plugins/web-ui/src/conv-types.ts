@@ -49,6 +49,7 @@ interface ChatState {
   normalStreamFn: Agent["streamFn"] | null;
   host: HTMLElement | null;
   threadRef: string | null;
+  claudeCodeRoute: "checking" | "claude-code" | "standard";
   ephemeral: boolean;
   fireAndForget: boolean;
   sessionId: string | null;

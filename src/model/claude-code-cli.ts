@@ -47,12 +47,16 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
   }
 }
 
-function cliDiagnostic(stderr: string): string | undefined {
+function cliDiagnostic(stderr: string): string {
   const message = stderr.slice(0, 1024).toLowerCase();
   if (message.includes("unknown option") || message.includes("unrecognized option")) return "unsupported CLI option";
   if (message.includes("not logged in") || message.includes("authentication") || message.includes("unauthorized"))
     return "CLI authentication failed";
-  return undefined;
+  if (message.includes("rate limit") || message.includes("quota") || message.includes("usage limit"))
+    return "CLI usage limit reached";
+  if (message.includes("overloaded") || message.includes("service unavailable")) return "CLI service unavailable";
+  if (message.includes("connection") || message.includes("network")) return "CLI connection failed";
+  return "unclassified CLI failure";
 }
 
 const authChecks = new Map<string, Promise<void>>();

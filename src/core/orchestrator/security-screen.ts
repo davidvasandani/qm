@@ -226,14 +226,29 @@ export const cleanVerdict = (verdict: SecurityScreenVerdict | undefined): boolea
 export async function screenChunks(
   chunks: readonly string[],
   classify: (chunk: string) => Promise<SecurityScreenVerdict | undefined>,
-  { batch = 1, stopUnclean = false, signal }: { batch?: number; stopUnclean?: boolean; signal?: AbortSignal } = {},
+  {
+    batch = 1,
+    stopUnclean = false,
+    stopOnStrict = true,
+    signal,
+  }: {
+    batch?: number;
+    stopUnclean?: boolean;
+    stopOnStrict?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<SecurityScreenVerdict> {
   const verdicts: Array<SecurityScreenVerdict | undefined> = [];
   for (let i = 0; i < chunks.length; i += batch) {
     signal?.throwIfAborted();
     const settled = await Promise.all(chunks.slice(i, i + batch).map(classify));
     verdicts.push(...settled);
-    if (settled.some((verdict) => verdict?.decision === "strict" || (stopUnclean && !cleanVerdict(verdict)))) break;
+    if (
+      settled.some(
+        (verdict) => (stopOnStrict && verdict?.decision === "strict") || (stopUnclean && !cleanVerdict(verdict)),
+      )
+    )
+      break;
   }
   const strict = verdicts.find((verdict) => verdict?.decision === "strict");
   if (strict) return strict;
@@ -435,7 +450,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
             if (cleanVerdict(chunkVerdict) || chunkVerdict?.decision === "strict") classified += 1;
             return chunkVerdict;
           },
-          { batch: 4 },
+          { batch: 4, stopOnStrict: !turn.failClosed },
         );
       screenedClean = cleanVerdict(verdict);
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;

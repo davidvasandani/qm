@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
+import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
 import { claudeCodePrompt } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
@@ -123,6 +124,15 @@ try {
   assert.equal(((await owner.json()) as { modelAuthConnected: boolean }).modelAuthConnected, true);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
+  const routeFor = async (user: string, threadRef: string) => {
+    const response = await fetch(`${url}/api/turn?threadRef=${encodeURIComponent(threadRef)}`, {
+      headers: { cookie: browserSessionCookie(user) },
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return ((await response.json()) as { model: string | null }).model;
+  };
+  assert.equal(await routeFor("alice", "web:alice:default"), "claude-code");
+  assert.equal(await routeFor("bob", "web:bob:default"), null);
   process.env.CLAUDE_CODE_TENANT = randomUUID();
   assert.equal(await status("alice"), undefined);
   assert.equal((await post("alice", { model: "claude-code" })).status, 403);
@@ -229,6 +239,7 @@ try {
     { sessionId: legacy.id },
     { kind: "UserMessage", author: "alice", text: "existing history" },
   );
+  assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.notEqual(continuedLegacy.request.model, "claude-code");
@@ -240,4 +251,18 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
   assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
+});
+
+test("screening can continue through all chunks after a strict verdict", async () => {
+  const checked: string[] = [];
+  const verdict = await screenChunks(
+    ["flagged", "later"],
+    async (chunk) => {
+      checked.push(chunk);
+      return { decision: chunk === "flagged" ? "strict" : "auto" };
+    },
+    { stopOnStrict: false },
+  );
+  assert.equal(verdict.decision, "strict");
+  assert.deepEqual(checked, ["flagged", "later"]);
 });

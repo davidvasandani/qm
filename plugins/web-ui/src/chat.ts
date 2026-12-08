@@ -331,6 +331,7 @@ export function createChatSurface(
     agent: null as Agent | null,
     host: null as HTMLElement | null,
     threadRef: null as string | null,
+    claudeCodeRoute: "standard" as "checking" | "claude-code" | "standard",
     ephemeral: false,
     fireAndForget: false,
     sessionId: null as string | null,
@@ -713,6 +714,9 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
+    const claudeOwner = appState.me;
+    const checkClaudeRoute = claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope);
+    chatState.claudeCodeRoute = checkClaudeRoute ? "checking" : "standard";
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
     chatState.inheritedLoaded = !session?.forkedFrom;
@@ -744,6 +748,22 @@ export function createChatSurface(
       convertToLlm: () => [],
     });
     chatState.agent = agent;
+    if (checkClaudeRoute) {
+      const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
+      void api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
+        .then(({ model }) => {
+          if (agent !== chatState.agent) return;
+          chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
+          const modelOption = ctx.composer.currentModelOption();
+          if (modelOption) agent.state.model = modelOption.model;
+          drawActiveChat(agent);
+        })
+        .catch((error: unknown) => {
+          if (agent !== chatState.agent) return;
+          ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
+          drawActiveChat(agent);
+        });
+    }
     clearLiveWork();
     resetBackgroundPanel();
     chatState.resolvingApprovals.clear();
