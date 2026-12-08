@@ -185,6 +185,19 @@ export function createPostgresRunStore(
       return rowCount > 0;
     },
 
+    async withCurrentLease(tenant, runId, leaseToken, work) {
+      return pg.forTenant(tenant).transaction(async (client) => {
+        const current = await client.query(
+          `SELECT 1 FROM runs WHERE tenant_id=$1 AND id=$2 AND lease_token=$3 AND status='running'
+             AND lease_expires_at > $4 FOR SHARE`,
+          [tenant.id, runId, leaseToken, Date.now()],
+        );
+        if (!current.rowCount) return false;
+        work();
+        return true;
+      });
+    },
+
     async releaseLease(runId, leaseToken, stop, retryAfter = 0): Promise<boolean> {
       const { rowCount } = await q(
         `UPDATE runs SET status='pending', lease_token=NULL, lease_expires_at=NULL, worker_id=NULL, last_stop=COALESCE($3, last_stop), preemptions=preemptions+$4, handbacks=handbacks+1, retry_after=GREATEST(retry_after, $5) WHERE id=$1 AND lease_token=$2 AND status='running' RETURNING ${NOTIFY_SESSION_AVAILABLE}`,

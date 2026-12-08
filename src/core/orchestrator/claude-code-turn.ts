@@ -239,7 +239,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
             dispatch: async (spawn) => {
               const dispatched = await whilePrivate(async () => {
-                spawn();
+                if (input.runId && input.runLeaseToken) {
+                  const current = await deps.runs?.withCurrentLease(tenant, input.runId, input.runLeaseToken, spawn);
+                  if (!current) throw new ClaudeCodeError("This turn lost its run lease before Claude Code started.");
+                } else spawn();
                 return true;
               });
               if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");

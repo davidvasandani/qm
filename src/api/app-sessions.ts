@@ -1,4 +1,4 @@
-import { isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
+import { isPersonalClaudeCodeSession, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSideChatAnchor } from "../sessions/side-chat.ts";
 import { composeSoul } from "../resolution/resolution-service.ts";
 import type { CapabilityClaims } from "../auth/capability-token.ts";
@@ -1510,6 +1510,12 @@ export function createSessionMethods(
       if (!(await sessionForViewer(sessionId, principalId))) return null;
       const source = await deps.sessions.get(sessionId);
       if (!source || source.ephemeral) return null;
+      const pinned = isPinnedPrivateClaudeCodeChat(source, personalScope(principalId));
+      const keepClaudeCode = pinned && isPersonalClaudeCodeSession(source, personalScope(principalId));
+      if (pinned && (opts?.sideChat || !keepClaudeCode))
+        throw new SideChatAnchorError(
+          "Start a regular chat before sharing content from this Claude Code conversation.",
+        );
       const parsed = parseScopeId(source.scopeId);
       const fork = async (projectMembers?: readonly string[]) => {
         const visible = (await transcripts.forViewer(sessionId, principalId)).items;
@@ -1529,8 +1535,6 @@ export function createSessionMethods(
           source.channelName,
           "web",
         );
-        const keepClaudeCode =
-          source.claudeCodeChat && !opts?.sideChat && isPersonalClaudeCodeSession(source, personalScope(principalId));
         const copiedItems = await deps.sessions.appendCopies(
           { sessionId: forked.id, ...(keepClaudeCode ? { claudeCodeChat: true } : {}) },
           copied,

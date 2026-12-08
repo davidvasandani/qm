@@ -254,6 +254,24 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("fences Claude Code dispatch with an unexpired lease", async () => {
+    await withTenant(A, async (tenant) => {
+      const run = (await store.runs.enqueue({ sessionId: "fenced-cli", request: turn("fenced") })).run;
+      const claimed = await store.runs.claimById(run.id, "dispatch-worker", 60_000);
+      assert.ok(claimed?.leaseToken);
+      let launches = 0;
+      const launch = () => {
+        launches++;
+      };
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, "old-token", launch), false);
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, claimed.leaseToken, launch), true);
+      await db.owner.q("UPDATE runs SET lease_expires_at=0 WHERE id=$1", [run.id]);
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, claimed.leaseToken, launch), false);
+      assert.equal(launches, 1);
+      await store.runs.complete(run.id, claimed.leaseToken, { status: "silent" });
+    });
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });

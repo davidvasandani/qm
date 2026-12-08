@@ -140,6 +140,7 @@ export interface RunStore {
   personWaitingIn(sessionIds: readonly string[], createdBefore: number): Promise<Set<string>>;
 
   heartbeat(runId: string, leaseToken: string, ttlMs: number): Promise<boolean>;
+  withCurrentLease(tenant: Tenant, runId: string, leaseToken: string, work: () => void): Promise<boolean>;
 
   releaseLease(runId: string, leaseToken: string, stop?: RunStop, retryAfter?: number): Promise<boolean>;
 

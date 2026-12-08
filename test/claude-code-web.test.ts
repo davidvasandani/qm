@@ -271,6 +271,12 @@ try {
   });
   assert.equal(direct.status, "refused");
   assert.match(direct.reason ?? "", /Start a new chat/);
+  await assert.rejects(
+    built.app.forkSession(finished.result.sessionId, "alice", {
+      sideChat: { entrySeq: finished.result.sourceAssistantEntrySeq!, quote: "reply from CLI", occurrence: 0 },
+    }),
+    /Start a regular chat before sharing content/,
+  );
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
   assert.ok(privateFork);
   assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");

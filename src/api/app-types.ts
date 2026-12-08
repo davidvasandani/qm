@@ -1081,8 +1081,8 @@ export class SoulUpdateDeniedError extends Error {
 }
 
 export class SideChatAnchorError extends Error {
-  constructor() {
-    super("sideChat needs a nonempty quote and an entrySeq inside the forked range");
+  constructor(message = "sideChat needs a nonempty quote and an entrySeq inside the forked range") {
+    super(message);
     this.name = "SideChatAnchorError";
   }
 }
