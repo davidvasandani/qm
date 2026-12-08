@@ -636,7 +636,8 @@ test("a missing historical Anthropic secret leaves OpenAI available with legacy 
     keyMaterial: "shared-model-key",
     fallback: { openai: "openai-test" },
   });
-  await assert.rejects(credentials.resolve("anthropic"), /VAULT_ADDR/);
+  await credentials.backfillLegacyAnthropicCredential();
+  assert.equal(await credentials.resolve("anthropic"), null);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
   assert.equal(await credentials.resolve("openai"), "openai-test");
 });
@@ -673,7 +674,7 @@ test("legacy credential classification backfills the marker after one secret rea
   assert.equal(reads, 1);
 });
 
-test("a metered Anthropic route can verify a historic key while the backfill is pending", async (t) => {
+test("a metered Anthropic route becomes available after the credential upgrade", async (t) => {
   const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
   process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
   t.after(() => {
@@ -698,6 +699,10 @@ test("a metered Anthropic route can verify a historic key while the backfill is 
       async delete() {},
     }),
   });
+  assert.equal(await credentials.resolve("anthropic"), null);
+  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
+  assert.equal(reads, 0);
+  await credentials.backfillLegacyAnthropicCredential();
   const { built, close } = start();
   t.after(close);
   const picker = await runtimeConfigBody(

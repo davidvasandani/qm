@@ -19,6 +19,7 @@ import {
 } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
+import { testPgPool } from "./support/test-database.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
@@ -591,6 +592,13 @@ try {
   );
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
+  const pool = testPgPool();
+  try {
+    await pool.forTenant(testTenant).q("UPDATE sessions SET claude_code_chat = NULL WHERE id = $1", [legacy.id]);
+  } finally {
+    await pool.close();
+  }
+  assert.equal(await routeFor("alice", legacyThread), null);
   const staleSelection = { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL, text: "hello" };
   assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
   assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);

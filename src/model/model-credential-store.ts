@@ -65,23 +65,9 @@ export function createModelCredentialStore(input: {
   async function resolve(provider: ModelProvider, saved: StoredModelCredential | null): Promise<string | null> {
     if (saved?.disabled) return null;
     const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
-    if (filterLegacy && saved?.legacyClaudeSubscription) return null;
     const secretEnc = saved?.secretEnc;
+    if (filterLegacy && secretEnc && saved?.legacyClaudeSubscription !== false) return null;
     const key = secretEnc ? await secrets.get(secretEnc) : input.fallback?.[provider]?.trim();
-    if (filterLegacy && key && secretEnc && saved.legacyClaudeSubscription === undefined) {
-      const legacy = isClaudeSubscriptionToken(key);
-      await input.backing
-        .update("anthropic", (current) =>
-          current.secretEnc === secretEnc && current.legacyClaudeSubscription === undefined
-            ? { ...current, legacyClaudeSubscription: legacy }
-            : current,
-        )
-        .catch((error: unknown) => {
-          console.warn("[model] Could not record the stored Anthropic credential type", {
-            reason: credentialReadFailure(error),
-          });
-        });
-    }
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
 
@@ -91,7 +77,12 @@ export function createModelCredentialStore(input: {
       const saved = await record("anthropic");
       if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return;
       try {
-        await resolve("anthropic", saved);
+        const legacyClaudeSubscription = isClaudeSubscriptionToken(await secrets.get(saved.secretEnc));
+        await input.backing.update("anthropic", (current) =>
+          current.secretEnc === saved.secretEnc && current.legacyClaudeSubscription === undefined
+            ? { ...current, legacyClaudeSubscription }
+            : current,
+        );
       } catch (error) {
         console.warn("[model] Could not classify the stored Anthropic credential", {
           reason: credentialReadFailure(error),
@@ -138,15 +129,9 @@ export function createModelCredentialStore(input: {
           const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
           let configured: boolean | undefined;
           if (filterLegacy) {
-            if (saved?.disabled) configured = false;
-            else if (saved?.legacyClaudeSubscription !== undefined) configured = !saved.legacyClaudeSubscription;
-            else
-              configured = await resolve(provider, saved).then(Boolean, (error: unknown) => {
-                console.warn("[model] Could not read the Anthropic credential for model selection", {
-                  reason: credentialReadFailure(error),
-                });
-                return false;
-              });
+            configured = saved
+              ? saved.disabled !== true && saved.legacyClaudeSubscription === false
+              : Boolean(usableAnthropicKey(input.fallback?.anthropic?.trim(), false));
           }
           if (saved)
             return {

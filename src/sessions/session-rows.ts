@@ -5,7 +5,7 @@ import { UNLISTED_SESSION_SURFACES } from "../../plugins/chassis/src/session-sur
 
 const MEETING_ID =
   "(SELECT m.id FROM meetings m WHERE m.tenant_id = s.tenant_id AND m.session_id = s.id) AS meeting_id";
-export const LIST_COLUMNS = `s.id, s.type, s.scope_id, s.thread_ref, s.surface, s.created_at, s.title, s.channel_name,
+export const LIST_COLUMNS = `s.id, s.type, s.scope_id, s.thread_ref, s.surface, s.created_at, s.title, s.channel_name, s.messages, s.claude_code_chat,
   s.forked_from_session_id, s.forked_from_title, s.fork_boundary_seq, s.parent_session_id, s.origin, s.side_chat, s.persona_id, s.fire_and_forget,
   ${MEETING_ID}`;
 export const PARTICIPANT_SESSION_COLUMNS = `s.*, ${MEETING_ID}`;
@@ -35,6 +35,9 @@ export function sessionVisibleTo(viewer: { botActor?: boolean }, session: Pick<S
 }
 
 export function rowToSession(r: Record<string, unknown>): Session {
+  let claudeCodeChat = typeof r.claude_code_chat === "boolean" ? r.claude_code_chat : undefined;
+  if (claudeCodeChat === undefined && r.surface === "web" && r.type === "dm" && Number(r.messages) > 0)
+    claudeCodeChat = false;
   return {
     id: r.id as string,
     type: r.type as SessionType,
@@ -60,7 +63,7 @@ export function rowToSession(r: Record<string, unknown>): Session {
     ...(r.bot_work === true ? { botWork: true as const } : {}),
     ...(r.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(r.fire_and_forget === true ? { fireAndForget: true as const } : {}),
-    ...(typeof r.claude_code_chat === "boolean" ? { claudeCodeChat: r.claude_code_chat } : {}),
+    ...(claudeCodeChat !== undefined ? { claudeCodeChat } : {}),
     ...((r.slack_binding as { author?: unknown } | null)?.author
       ? { surfaceBinding: r.slack_binding as Session["surfaceBinding"] }
       : {}),

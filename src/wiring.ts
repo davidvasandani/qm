@@ -1428,12 +1428,12 @@ export function buildApp(
       throw e;
     };
   const stopTenantLoad = onTenantLoad(() => {
-    void directModelCredentials
+    const credentialUpgrade = directModelCredentials
       .backfillLegacyAnthropicCredential()
       .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
     return Promise.all([
       configStore.hydrate?.().catch(reported("tenant load: hydrate configuration")),
-      refreshModels().catch(reported("tenant load: hydrate models")),
+      credentialUpgrade.then(refreshModels).catch(reported("tenant load: hydrate models")),
       identity.refresh().catch(reported("tenant load: hydrate identity")),
     ]);
   });

@@ -281,6 +281,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function canRouteToBot(): boolean {
     return (
+      !generatedDraft &&
       personasState.list.length > 0 &&
       botRouting() &&
       isUnsentNewChat() &&
