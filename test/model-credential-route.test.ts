@@ -691,6 +691,7 @@ test("a metered Anthropic route becomes available after the credential upgrade",
     secrets: () => ({
       async get() {
         reads++;
+        if (reads === 1) throw new TypeError("fetch failed");
         return "sk-ant-api-test";
       },
       async put() {
@@ -702,7 +703,9 @@ test("a metered Anthropic route becomes available after the credential upgrade",
   assert.equal(await credentials.resolve("anthropic"), null);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
   assert.equal(reads, 0);
-  await credentials.backfillLegacyAnthropicCredential();
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
+  assert.equal((await credentials.availability()).anthropic, false);
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), true);
   const { built, close } = start();
   t.after(close);
   const picker = await runtimeConfigBody(
@@ -712,5 +715,5 @@ test("a metered Anthropic route becomes available after the credential upgrade",
   assert.equal(picker.effective.modelId, "gpt-5.6-sol");
   assert.ok(picker.models.some((model) => resolveModel(model)?.provider === "anthropic"));
   assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
 });

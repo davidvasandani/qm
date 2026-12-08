@@ -323,7 +323,7 @@ try {
     await unlink(join(home, "signed-out"));
   }
   const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
-  assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
+  assert.match(approved.result?.status === "ok" ? (approved.result.reply ?? "") : "", /reply from CLI$/);
   claimRuns = false;
   const retried = (await built.runs.enqueue({ sessionId: approved.sessionId, request: approved.request })).run;
   let claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
@@ -346,7 +346,7 @@ try {
   claimRuns = true;
   assert.ok(await built.runs.releaseLease(retried.id, claimed.leaseToken));
   const recovered = await built.runs.waitFor(retried.id, 20_000);
-  assert.equal(recovered.result?.status === "ok" ? recovered.result.reply : undefined, "reply from CLI");
+  assert.match(recovered.result?.status === "ok" ? (recovered.result.reply ?? "") : "", /reply from CLI$/);
 
   claimRuns = false;
   const claimThread = () => `web:alice:${randomUUID()}`;
@@ -926,7 +926,10 @@ try {
     text: "!security-risk",
     approval: { approved: true, requestId: heldFirstId },
   }).then(waitFor);
-  assert.equal(approvedFirst.result?.reply, "reply from CLI");
+  assert.match(
+    approvedFirst.result?.reply ?? "",
+    /omitted some earlier messages that did not pass screening[.][\s\S]*reply from CLI$/,
+  );
   const cron = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.equal(isClaudeCodeModel(cron.request.model), false);
   const heldRegularThread = claimThread();

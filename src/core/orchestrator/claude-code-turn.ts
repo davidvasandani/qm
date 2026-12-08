@@ -174,7 +174,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
-            historyFlagged = !input.approval?.approved && screened.allowed.length < window.length;
+            historyFlagged = screened.allowed.length < window.length;
             return screened.allowed;
           },
           standingGuidance,

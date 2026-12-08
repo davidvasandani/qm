@@ -53,7 +53,7 @@ export function createModelCredentialStore(input: {
   keyMaterial: string | Buffer;
   secrets?: SecretStoreFactory;
   fallback?: Partial<Record<ModelProvider, string>>;
-}): ModelCredentialStore & { backfillLegacyAnthropicCredential(): Promise<void> } {
+}): ModelCredentialStore & { backfillLegacyAnthropicCredential(): Promise<boolean> } {
   const secrets = (input.secrets ?? createEncryptedSecretStore)(
     deriveConnectorKey(input.keyMaterial, "model-credentials"),
   );
@@ -73,9 +73,9 @@ export function createModelCredentialStore(input: {
 
   return {
     async backfillLegacyAnthropicCredential() {
-      if (legacyClaudeOAuthEnabled()) return;
+      if (legacyClaudeOAuthEnabled()) return false;
       const saved = await record("anthropic");
-      if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return;
+      if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return false;
       try {
         const legacyClaudeSubscription = isClaudeSubscriptionToken(await secrets.get(saved.secretEnc));
         await input.backing.update("anthropic", (current) =>
@@ -83,10 +83,12 @@ export function createModelCredentialStore(input: {
             ? { ...current, legacyClaudeSubscription }
             : current,
         );
+        return true;
       } catch (error) {
         console.warn("[model] Could not classify the stored Anthropic credential", {
           reason: credentialReadFailure(error),
         });
+        return false;
       }
     },
     async resolve(provider) {

@@ -258,7 +258,17 @@ export function checkClaudeCodeAuth(config: Config): Promise<void> {
   const key = JSON.stringify([config.bin, config.home, config.path]);
   const existing = authChecks.get(key);
   if (existing) return existing;
-  const check = probeClaudeCodeAuth(config).finally(() => authChecks.delete(key));
+  const check = probeClaudeCodeAuth(config)
+    .catch((error: unknown) => {
+      if (!(error instanceof ClaudeCodeError)) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        console.warn("[claude-code] could not run sign-in check", {
+          code: typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : "UNKNOWN",
+        });
+      }
+      throw error;
+    })
+    .finally(() => authChecks.delete(key));
   authChecks.set(key, check);
   return check;
 }

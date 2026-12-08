@@ -1427,18 +1427,25 @@ export function buildApp(
       reportFailure(context, e);
       throw e;
     };
-  const stopTenantLoad = onTenantLoad(() => {
-    const credentialUpgrade = directModelCredentials
+  const upgradeLegacyCredential = async () => {
+    const upgraded = await directModelCredentials
       .backfillLegacyAnthropicCredential()
-      .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
-    return Promise.all([
+      .catch(swallowAs("tenant load: classify stored Anthropic credentials", false));
+    if (upgraded) await refreshModels().catch(reported("tenant load: refresh classified model credentials"));
+  };
+  const stopTenantLoad = onTenantLoad(() =>
+    Promise.all([
       configStore.hydrate?.().catch(reported("tenant load: hydrate configuration")),
-      credentialUpgrade.then(refreshModels).catch(reported("tenant load: hydrate models")),
+      refreshModels().catch(reported("tenant load: hydrate models")),
       identity.refresh().catch(reported("tenant load: hydrate identity")),
-    ]);
-  });
+    ]),
+  );
   const stopSettingsLoad = onTenantLoad(
-    () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
+    () =>
+      Promise.all([
+        loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
+        upgradeLegacyCredential(),
+      ]),
     TENANT_SETTINGS_REFRESH_MS,
   );
   const refreshModels = async () => {
