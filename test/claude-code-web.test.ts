@@ -39,6 +39,7 @@ assert.deepEqual(readdirSync(process.cwd()), []);
 const args = process.argv.slice(2);
 if (args[0] === "auth") {
   appendFileSync(process.env.HOME + "/auth-checks", "check\\n");
+  while (existsSync(process.env.HOME + "/pause-auth")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
   const loggedIn = !existsSync(process.env.HOME + "/signed-out");
   const authMethod = readFileSync(process.env.HOME + "/auth-method", "utf8");
@@ -335,6 +336,38 @@ try {
   const duringShare = await beforeShare;
   assert.equal(duringShare.result?.status, "refused");
   assert.ok(!(await built.sessions.getItems(sharedId!)).some((item) => item.kind === "AgentMessage"));
+  const shareDuringAuthThread = claimThread();
+  const shareDuringAuth = await built.sessions.getOrCreateByThread(
+    shareDuringAuthThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const pauseAuth = join(home, "pause-auth");
+  const countsBeforeShare = await readFile(join(home, "message-counts"), "utf8");
+  const checksBeforeShare = await readFile(authChecks, "utf8");
+  await writeFile(pauseAuth, "");
+  const authInterrupted = post("alice", { threadRef: shareDuringAuthThread }).then(waitFor);
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if ((await readFile(authChecks, "utf8")) !== checksBeforeShare) break;
+      await delay(20);
+    }
+    assert.notEqual(await readFile(authChecks, "utf8"), checksBeforeShare);
+    await built.sessions.shareChat(
+      testTenant,
+      shareDuringAuth.id,
+      [shareDuringAuth.id],
+      ["bob"],
+      sharedChatScope(shareDuringAuthThread),
+      new Map(),
+    );
+  } finally {
+    await unlink(pauseAuth);
+  }
+  assert.equal((await authInterrupted).result?.status, "refused");
+  assert.equal(await readFile(join(home, "message-counts"), "utf8"), countsBeforeShare);
   await writeFile(join(home, "signed-out"), "");
   const beforeReadiness = await readFile(authChecks, "utf8");
   assert.equal((await fetch(`${url}/readyz`)).status, 200);

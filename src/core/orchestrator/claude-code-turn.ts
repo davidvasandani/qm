@@ -214,10 +214,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (!session.title && !session.ephemeral) await titleSession(session);
     const text = await deps.advisoryLock.withLock(
       `model:claude-code:${tenant.id}`,
-      async () => {
-        if (!(await whilePrivate(async () => true))) throw new Error("Claude Code requires a private personal chat.");
-        return runClaudeCode(claudeCode, prepared, signal);
-      },
+      () =>
+        runClaudeCode(claudeCode, prepared, signal, async (spawn) => {
+          const dispatched = await whilePrivate(async () => {
+            spawn();
+            return true;
+          });
+          if (!dispatched) throw new Error("Claude Code requires a private personal chat.");
+        }),
       signal,
     );
     const reply = pgTextSafe(text);

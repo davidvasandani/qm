@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { withAbort } from "../util/async.ts";
+import { hashId } from "../util/crypto.ts";
 import { countTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
@@ -16,43 +17,54 @@ export const isClaudeCodeModel = (model: string | undefined): boolean =>
   model === CLAUDE_CODE_MODEL || model === AUTOMATIC_CLAUDE_CODE_MODEL;
 const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue.";
 
+type Dispatch = (spawn: () => void) => Promise<void>;
+
 async function invoke(
   config: Config,
   args: string[],
   timeout: number | undefined,
   signal?: AbortSignal,
   prompt?: string,
+  dispatch?: Dispatch,
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
   try {
     return await new Promise<string>((resolve, reject) => {
-      const child = execFile(
-        config.bin,
-        args,
-        {
-          cwd,
-          env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-          timeout,
-          killSignal: "SIGKILL",
-          maxBuffer: 4 * 1024 * 1024,
-          signal,
-        },
-        (error, stdout, stderr) => {
-          if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
-            console.warn("[claude-code] process failed", {
-              operation: args[0] === "auth" ? "auth-status" : "chat",
-              code: error.code ?? null,
-              signal: error.signal ?? null,
-              killed: error.killed ?? false,
-              diagnostic:
-                cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(stdout)) ?? "unclassified CLI failure",
-            });
-            reject(new Error("Claude Code on this server did not complete the request."));
-          } else resolve(stdout);
-        },
-      );
-      child.stdin?.on("error", () => undefined);
-      child.stdin?.end(prompt);
+      const spawn = () => {
+        signal?.throwIfAborted();
+        const child = execFile(
+          config.bin,
+          args,
+          {
+            cwd,
+            env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+            timeout,
+            killSignal: "SIGKILL",
+            maxBuffer: 4 * 1024 * 1024,
+            signal,
+          },
+          (error, stdout, stderr) => {
+            if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
+              const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(stdout));
+              console.warn("[claude-code] process failed", {
+                operation: args[0] === "auth" ? "auth-status" : "chat",
+                code: error.code ?? null,
+                signal: error.signal ?? null,
+                killed: error.killed ?? false,
+                diagnostic: diagnostic ?? "unclassified CLI failure",
+                ...(!diagnostic && stderr
+                  ? { stderrBytes: Buffer.byteLength(stderr), diagnosticId: hashId([stderr.slice(0, 1024)], 16) }
+                  : {}),
+              });
+              reject(new Error("Claude Code on this server did not complete the request."));
+            } else resolve(stdout);
+          },
+        );
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(prompt);
+      };
+      if (dispatch) void dispatch(spawn).catch(reject);
+      else spawn();
     });
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -67,6 +79,9 @@ function cliDiagnostic(stderr: string): string | undefined {
   if (message.includes("rate limit") || message.includes("quota") || message.includes("usage limit"))
     return "CLI usage limit reached";
   if (message.includes("overloaded") || message.includes("service unavailable")) return "CLI service unavailable";
+  if (/invalid (configuration|settings)|failed to parse|malformed (configuration|settings)/.test(message))
+    return "CLI settings could not be parsed";
+  if (/permission denied|access denied/.test(message)) return "CLI local access denied";
   if (message.includes("connection") || message.includes("network")) return "CLI connection failed";
   return undefined;
 }
@@ -154,7 +169,7 @@ export async function claudeCodePrompt(
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
-export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {
+export async function runClaudeCode(config: Config, prompt: string, signal: AbortSignal, dispatch: Dispatch) {
   await withAbort(() => checkClaudeCodeAuth(config), signal);
   const stdout = await invoke(
     config,
@@ -180,6 +195,7 @@ export async function runClaudeCode(config: Config, prompt: string, signal?: Abo
     undefined,
     signal,
     prompt,
+    dispatch,
   );
   const result = terminalResult(stdout);
   if (
