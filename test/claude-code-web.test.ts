@@ -230,7 +230,11 @@ try {
   assert.equal(approved.result?.status === "ok" ? approved.result.reply : undefined, "reply from CLI");
   claimRuns = false;
   const retried = (await built.runs.enqueue({ sessionId: approved.sessionId, request: approved.request })).run;
-  const claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  let claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  for (let attempt = 0; !claimed && attempt < 100; attempt++) {
+    await delay(10);
+    claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  }
   assert.ok(claimed?.leaseToken);
   assert.ok(approved.result?.sessionId);
   await built.sessions.append(

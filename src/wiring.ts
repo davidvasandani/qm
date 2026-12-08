@@ -1426,22 +1426,20 @@ export function buildApp(
       reportFailure(context, e);
       throw e;
     };
-  const stopTenantLoad = onTenantLoad(() =>
-    Promise.all([
+  const stopTenantLoad = onTenantLoad(() => {
+    void directModelCredentials
+      .backfillLegacyAnthropicCredential()
+      .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
+    return Promise.all([
       configStore.hydrate?.().catch(reported("tenant load: hydrate configuration")),
       refreshModels().catch(reported("tenant load: hydrate models")),
       identity.refresh().catch(reported("tenant load: hydrate identity")),
-    ]),
-  );
+    ]);
+  });
   const stopSettingsLoad = onTenantLoad(
     () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
     TENANT_SETTINGS_REFRESH_MS,
   );
-  const stopCredentialClassification = onTenantLoad(async () => {
-    void directModelCredentials
-      .backfillLegacyAnthropicCredential()
-      .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
-  });
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();
     await refreshCustomProviders();
@@ -3321,7 +3319,6 @@ export function buildApp(
     async stop(opts) {
       stopTenantLoad();
       stopSettingsLoad();
-      stopCredentialClassification();
       stopLayerWatch?.();
       stopLayerWatch = null;
       renderBasePreparing?.abort();
