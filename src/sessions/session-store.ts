@@ -573,6 +573,7 @@ export interface SessionStore {
   personHasAuthoredTurns(tenant: Tenant, principalIds: readonly string[]): Promise<boolean>;
 
   personHasSentWebMessage(tenant: Tenant, principalIds: readonly string[]): Promise<boolean>;
+  hasPinnedClaudeCodeChat(tenant: Tenant, scope: ScopeId): Promise<boolean>;
 
   sessionsByThreadRefs(threadRefs: readonly string[]): Promise<SessionRef[]>;
 

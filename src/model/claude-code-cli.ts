@@ -227,8 +227,6 @@ function parseCliJson(text: string) {
 
 type ChatMessage = { role: "user" | "assistant"; text: string | null };
 
-const MAX_PROMPT_BYTES = 512 * 1024;
-
 function fittingHistoryStart(length: number, fits: (start: number) => boolean): number {
   let start = 0;
   let end = length;
@@ -253,9 +251,8 @@ export async function claudeCodePrompt(
   const instructions = guidance?.trim() ? [JSON.stringify({ role: "system", text: guidance })] : [];
   const envelope = (prior: readonly string[]) => `[${[...instructions, ...prior, current].join(",")}]`;
   const required = envelope([]);
-  let bytes = Buffer.byteLength(required);
   let tokens = countTokens(required);
-  if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
+  if (tokens > maxTokens) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
   if (screenChars >= historyScreenChars) {
@@ -271,9 +268,8 @@ export async function claudeCodePrompt(
         break;
       }
     }
-    bytes += Buffer.byteLength(message) + 1;
     tokens += countTokens(`${message},`);
-    if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) break;
+    if (tokens > maxTokens) break;
     candidates.push(message);
   }
   const chronological = candidates.reverse();
@@ -297,7 +293,7 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
   const instructions = guidance ? [JSON.stringify(guidance)] : [];
   const history = messages.map((message) => JSON.stringify(message));
   const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) => Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countTokens(prompt) <= maxTokens;
+  const fits = (prompt: string) => countTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;

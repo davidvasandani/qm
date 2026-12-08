@@ -507,6 +507,15 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return Boolean(rows[0]?.present);
     },
 
+    async hasPinnedClaudeCodeChat(tenant, scope) {
+      const [row] = await db.forTenant(tenant).q(
+        `SELECT EXISTS(SELECT 1 FROM sessions
+          WHERE tenant_id = $1 AND scope_id = $2 AND type = 'dm' AND claude_code_chat IS TRUE) AS present`,
+        [tenant.id, scope],
+      );
+      return row?.present === true;
+    },
+
     async sessionsByThreadRefs(threadRefs): Promise<SessionRef[]> {
       if (threadRefs.length === 0) return [];
       const rows = await q("SELECT id, thread_ref, scope_id, type, title FROM sessions WHERE thread_ref = ANY($1)", [

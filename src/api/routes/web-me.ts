@@ -72,6 +72,16 @@ async function me(ctx: ApiCtx): Promise<void> {
   );
   const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
   const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
+  const modelAuthConnected = auth.connections.some(
+    (connection) => !auth.account || auth.account === "personal" || auth.account === connection.provider,
+  );
+  const hasPinnedChat =
+    !actor.imp &&
+    !claudeCodeOwner &&
+    auth.individualModelAuth &&
+    !modelAuthConnected &&
+    (await deps.sessions.hasPinnedClaudeCodeChat(tenantOf(ctx), personalScope(user)));
+
   const slackConnected = Boolean(slackInstalled);
   const generated = Boolean(deps.suggestedActivities);
   return sendJson(res, 200, {
@@ -87,12 +97,10 @@ async function me(ctx: ApiCtx): Promise<void> {
     slackAppIconUrl: slack.appIconUrl,
     ...(slackConnected ? { slackConnected: true } : {}),
     chatSurfaces: app.chatSurfaces(),
-    ...(claudeCodeOwner ? { claudeCodeOwner: true } : {}),
+    ...(claudeCodeOwner || hasPinnedChat ? { claudeCodeOwner: true } : {}),
     ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
-    modelAuthConnected: auth.connections.some(
-      (c) => !auth.account || auth.account === "personal" || auth.account === c.provider,
-    ),
+    modelAuthConnected,
     impersonatedBy: actor.imp ?? null,
     displayName: actor.n?.trim() || null,
     hasSentWebMessage,

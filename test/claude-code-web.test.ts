@@ -764,6 +764,15 @@ try {
   assert.ok(declineId);
   for (const key of Object.keys(env)) delete process.env[key];
   try {
+    await built.config.setIndividualModelAuth(true);
+    try {
+      const ownerWithoutProfile = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
+      const mode = (await ownerWithoutProfile.json()) as { claudeCodeOwner?: true; claudeCodeChat?: true };
+      assert.equal(mode.claudeCodeOwner, true);
+      assert.equal(mode.claudeCodeChat, undefined);
+    } finally {
+      await built.config.setIndividualModelAuth(false);
+    }
     const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`).then(waitFor);
     assert.equal(declined.result?.status, "refused");
     assert.match(declined.result.reason ?? "", /declined/i);
@@ -923,15 +932,12 @@ test("Claude Code reply revisions drop older history before dropping the require
   );
 });
 
-test("Claude Code budgets UTF-8 bytes including the JSON envelope", async () => {
-  const limit = 512 * 1024;
-  const overhead = Buffer.byteLength(JSON.stringify([{ role: "user", text: "" }]));
-  const room = limit - overhead;
-  const text = "é".repeat(Math.floor(room / 2)) + "x".repeat(room % 2);
+test("Claude Code accepts large prompts within the context budget", async () => {
+  const text = "hello world ".repeat(45_000);
   const expected = JSON.stringify([{ role: "user", text }]);
-  assert.equal(Buffer.byteLength(expected), limit);
-  assert.equal(await claudeCodePrompt([{ role: "assistant", text: "older" }], text, Infinity), expected);
-  assert.equal(await claudeCodePrompt([], text + "x", Infinity), null);
+  assert.ok(Buffer.byteLength(expected) > 512 * 1024);
+  assert.ok(countTokens(expected) < 120_000);
+  assert.equal(await claudeCodePrompt([], text, 120_000), expected);
 });
 
 test("screening can continue through all chunks after a strict verdict", async () => {
