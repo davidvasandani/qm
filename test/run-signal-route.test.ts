@@ -513,6 +513,23 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
   assert.deepEqual([apprSends, apprOut.status, apprOut.steered], [1, "pending_approval", undefined]);
 
   built.signals.send = send;
+  const cliApprovalId = `req-cli-${crypto.randomUUID().slice(0, 6)}`;
+  await built.approvals.put(cliApprovalId, {
+    sessionId: apprSession.id,
+    command: "echo hi",
+    createdAt: Date.now(),
+    request: steererRequest("web-eve", apprThread, "approve"),
+    call: { tool: "bash", input: { command: "echo hi" } },
+  });
+  const cli = await live(apprThread, { actor: eve, origin: { kind: "human" }, model: "claude-code" });
+  const cliApproval = await built.app.turn({
+    ...steererRequest("web-eve", apprThread, "approve"),
+    approval: { requestId: cliApprovalId, approved: true },
+    async: true,
+  });
+  assert.ok(cliApproval.status === "queued" && cliApproval.runId !== cli.run.id && !cliApproval.steered);
+  assert.deepEqual(await pend(cli.run.id), []);
+  await done(cli);
   const origThread = `slack:${cid}:${crypto.randomUUID()}`;
   await built.app.upsertChannels(ch, both, Date.now() + 30, [cid]);
   const { run: origRun } = await enq(origThread, {

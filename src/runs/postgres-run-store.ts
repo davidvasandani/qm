@@ -9,7 +9,7 @@ import { countedClaims, isTerminal, runPriority, stopErrorCode, withTraceCarrier
 import { createRunWatch, NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
 import { createRunReturns } from "./run-returns.ts";
 import { createRunReads } from "./run-reads.ts";
-import { parked, rowToRun, turnOrder } from "./run-rows.ts";
+import { rowToRun } from "./run-rows.ts";
 import { claimRows, claimThenBind, claimThenLoad, type ClaimedRow } from "../tenants/claim.ts";
 
 export interface PostgresRuntime {
@@ -21,21 +21,9 @@ function isUniqueViolation(err: unknown): boolean {
   return isObj(err) && err.code === "23505";
 }
 
-const before = (a: string, b: string) => `(CASE
-    WHEN ${parked(a)} IS NOT TRUE AND ${parked(b)} IS NOT TRUE
-      THEN (${a}.created_at, ${a}.seq) < (${b}.created_at, ${b}.seq)
-    ELSE (${turnOrder(a)}) < (${turnOrder(b)}) END)`;
-
-const claimable = (
-  now: string,
-  behindRunning = false,
-) => `candidate.status='pending' AND candidate.retry_after <= ${now}
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (${behindRunning ? "false" : "sibling.status='running'"} OR (sibling.status='pending'
-        AND (sibling.retry_after > ${now} OR ${before("sibling", "candidate")})))
-    OFFSET 0
-  )`;
+const claimable = (now: string, behindRunning = false) =>
+  `candidate.status='pending' AND candidate.retry_after <= ${now}
+   AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, ${now}, ${behindRunning}))`;
 
 const FENCE_HOLD_MS = 600_000;
 

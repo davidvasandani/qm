@@ -929,47 +929,22 @@ CREATE FUNCTION public.claim_render_scratch_bodies_tenants() RETURNS TABLE(tenan
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH RECURSIVE queued_claude_tenants(tenant_id) AS (
-         (SELECT pending.tenant_id FROM runs pending
-          WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
-          ORDER BY pending.tenant_id LIMIT 1)
-         UNION ALL
-         SELECT next_tenant.tenant_id
-         FROM queued_claude_tenants queued
+    AS $_$ WITH serving AS MATERIALIZED (
+         SELECT id FROM qm_serving_tenants() AS tenants(id)
+       ), queued_claude_tenants AS MATERIALIZED (
+         SELECT tenant.id AS tenant_id FROM serving tenant
          CROSS JOIN LATERAL (
-           SELECT pending.tenant_id FROM runs pending
-           WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
-             AND pending.tenant_id > queued.tenant_id
-           ORDER BY pending.tenant_id LIMIT 1
-         ) next_tenant
+           SELECT 1 FROM runs pending WHERE pending.tenant_id=tenant.id
+            AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+           LIMIT 1
+         ) pending
+         WHERE EXISTS (SELECT 1 FROM runs WHERE status='pending' AND qm_run_uses_claude_code(request))
        ), eligible AS NOT MATERIALIZED (
          SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (sibling.status='running' OR (sibling.status='pending'
-        AND (sibling.retry_after > $3 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
-    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
-    OFFSET 0
-  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-       ), occupied_claude AS MATERIALIZED (
-         SELECT active.tenant_id FROM runs active WHERE active.status='running'
-           AND qm_run_uses_claude_code(active.request)
+           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
        ), available_tenants AS MATERIALIZED (
          SELECT queued.tenant_id FROM queued_claude_tenants queued
-         WHERE queued.tenant_id IN (SELECT qm_serving_tenants())
-           AND queued.tenant_id NOT IN (SELECT occupied.tenant_id FROM occupied_claude occupied)
+         WHERE qm_claude_code_slot_available(queued.tenant_id, true)
        ), waiting_claude AS MATERIALIZED (
          SELECT head.tenant_id, head.id
          FROM available_tenants tenants
@@ -982,25 +957,8 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
        ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, qm_run_uses_claude_code(candidate.request) AS uses_claude_code
          FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (sibling.status='running' OR (sibling.status='pending'
-        AND (sibling.retry_after > $3 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
-    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
-    OFFSET 0
-  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
+           AND candidate.tenant_id IN (SELECT id FROM serving)
            AND CASE WHEN NOT EXISTS (SELECT 1 FROM queued_claude_tenants) THEN true
              ELSE NOT qm_run_uses_claude_code(candidate.request)
                OR (candidate.tenant_id,candidate.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
@@ -1348,25 +1306,7 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RET
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$ SELECT candidate.tenant_id, candidate.id FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (sibling.status='running' OR (sibling.status='pending'
-        AND (sibling.retry_after > $2 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
-    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
-    OFFSET 0
-  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+  AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false)) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
          AND candidate.claim_priority=0 AND candidate.created_at <= $1
          AND qm_claude_code_slot_available(candidate.tenant_id, qm_run_uses_claude_code(candidate.request))
          LIMIT 1 $_$;
@@ -1756,6 +1696,61 @@ BEGIN
   DELETE FROM personal_scope_tally;
 END $_$;
 
+SET LOCAL default_tablespace = '';
+
+SET LOCAL default_table_access_method = heap;
+
+CREATE TABLE public.runs (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    status text NOT NULL,
+    request text NOT NULL,
+    result text,
+    idempotency_key text,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_token text,
+    lease_expires_at bigint,
+    worker_id text,
+    created_at bigint NOT NULL,
+    started_at bigint,
+    finished_at bigint,
+    delivery_state text,
+    error_attempts integer DEFAULT 0 NOT NULL,
+    seq bigint NOT NULL,
+    turn_user_seq bigint,
+    retry_after bigint DEFAULT 0 NOT NULL,
+    returned_at bigint,
+    last_stop text,
+    claim_priority smallint DEFAULT 2 NOT NULL,
+    preemptions integer DEFAULT 0 NOT NULL,
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    handbacks integer DEFAULT 0 NOT NULL,
+    bot_limited boolean DEFAULT false NOT NULL
+);
+
+CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean) RETURNS SETOF integer
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
+      AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending'
+        AND (sibling.retry_after > $2 OR (CASE
+    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (($1).claim_priority > 0 AND ($1).last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+      THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
+    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM public.runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
+    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN ($1).claim_priority <> 0 THEN 1
+    WHEN EXISTS (
+      SELECT 1 FROM public.runs ahead WHERE ahead.tenant_id=($1).tenant_id AND ahead.session_id=($1).session_id AND ahead.status='pending'
+        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
+        AND (ahead.created_at, ahead.seq) < (($1).created_at, ($1).seq)
+    ) THEN 1 ELSE 0 END), ($1).created_at, ($1).seq) END))))
+    OFFSET 0
+    $_$;
+
 CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
@@ -2024,10 +2019,6 @@ CREATE FUNCTION public.undelivered_delivery_tenants(text) RETURNS TABLE(tenant_i
     SET search_path TO 'public', 'pg_temp'
     AS $_$ SELECT DISTINCT tenant_id, $1 FROM deliveries
             WHERE delivered_at IS NULL AND expired_at IS NULL AND NOT shadow AND destination->>'type' = $1 AND tenant_id IN (SELECT qm_serving_tenants()) $_$;
-
-SET LOCAL default_tablespace = '';
-
-SET LOCAL default_table_access_method = heap;
 
 CREATE TABLE public.ack_emoji (
     id text NOT NULL,
@@ -3218,35 +3209,6 @@ CREATE SEQUENCE public.run_signals_id_seq
     CACHE 1;
 
 ALTER SEQUENCE public.run_signals_id_seq OWNED BY public.run_signals.id;
-
-CREATE TABLE public.runs (
-    id text NOT NULL,
-    session_id text NOT NULL,
-    status text NOT NULL,
-    request text NOT NULL,
-    result text,
-    idempotency_key text,
-    attempts integer DEFAULT 0 NOT NULL,
-    max_attempts integer DEFAULT 3 NOT NULL,
-    lease_token text,
-    lease_expires_at bigint,
-    worker_id text,
-    created_at bigint NOT NULL,
-    started_at bigint,
-    finished_at bigint,
-    delivery_state text,
-    error_attempts integer DEFAULT 0 NOT NULL,
-    seq bigint NOT NULL,
-    turn_user_seq bigint,
-    retry_after bigint DEFAULT 0 NOT NULL,
-    returned_at bigint,
-    last_stop text,
-    claim_priority smallint DEFAULT 2 NOT NULL,
-    preemptions integer DEFAULT 0 NOT NULL,
-    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
-    handbacks integer DEFAULT 0 NOT NULL,
-    bot_limited boolean DEFAULT false NOT NULL
-);
 
 CREATE SEQUENCE public.runs_seq_seq
     START WITH 1
@@ -5814,5 +5776,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '36a38efd4db8959fa73c62cf07e813049436bf81b57462071526002940591df9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'a3c97f3c46153381a8c323b332fe24e0338b278dfb59be95098aa89cfd0c3418');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'ee2b84e0ccdc372221d940d59d18f02fb8308d483fb1402303865f4f23c543ae');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');

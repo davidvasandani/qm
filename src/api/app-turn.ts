@@ -333,7 +333,8 @@ export function createTurnMethods(
         if (decision.approved && (decision.scope ?? "once") !== "once") return null;
         if (record.sessionId !== session.id || (await approvalResumable(session, actorId, record)) !== "ok")
           return null;
-        if (!live || live.status !== "running" || leaseLapsed(live, Date.now())) return null;
+        if (!live || live.status !== "running" || leaseLapsed(live, Date.now()) || liveTurnOf(live).steerable === false)
+          return null;
         const liveOrigin = live.request.origin;
         if (
           !samePerson(live.request.actor.id, actorId) ||

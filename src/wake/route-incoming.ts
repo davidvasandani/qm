@@ -67,7 +67,7 @@ export function stopsLiveWork(message: Pick<Incoming, "origin" | "text" | "selfH
   );
 }
 
-export function liveTurnOf(run: Run, handlesThisMessage = false): LiveTurn {
+export function liveTurnOf(run: Run, handlesThisMessage = false): Extract<LiveTurn, { kind: "run" }> {
   return {
     kind: "run",
     origin: run.request.origin.kind,
