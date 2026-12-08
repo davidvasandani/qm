@@ -1,5 +1,7 @@
 import "./support/auto-fake-sprites.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { access, chmod, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -960,6 +962,66 @@ test("screening can continue through all chunks after a strict verdict", async (
   assert.equal(verdict.decision, "strict");
   assert.deepEqual(checked, ["flagged", "later"]);
 });
+
+test(
+  "Claude Code exits when its worker dies without running cleanup",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), "qm-claude-worker-test-"));
+    const pidFile = join(home, "pid");
+    const bin = join(home, "claude");
+    await writeFile(
+      bin,
+      `#!${process.execPath}
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      setInterval(() => {}, 1000);
+    `,
+      { mode: 0o700 },
+    );
+    const moduleUrl = new URL("../src/model/claude-code-cli.ts", import.meta.url).href;
+    const worker = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runClaudeCode } from ${JSON.stringify(moduleUrl)};
+    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT })}, "test", {
+      signal: new AbortController().signal,
+      dispatch: async (launch) => launch(),
+      authChecked: true,
+    });`,
+      ],
+      { stdio: "ignore" },
+    );
+    const workerClosed = once(worker, "close");
+    let cliPid: number | undefined;
+    t.after(async () => {
+      worker.kill("SIGKILL");
+      if (cliPid) {
+        try {
+          process.kill(cliPid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
+      await rm(home, { recursive: true, force: true });
+    });
+    for (let attempt = 0; attempt < 100 && !cliPid; attempt++) {
+      cliPid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      if (!cliPid) await delay(20);
+    }
+    assert.ok(cliPid, "the official command fixture must start before killing the worker");
+    worker.kill("SIGKILL");
+    await workerClosed;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const stat = await readFile(`/proc/${cliPid}/stat`, "utf8").catch(() => null);
+      if (!stat || stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ")) return;
+      await delay(20);
+    }
+    assert.fail("Claude Code continued running after its worker was killed");
+  },
+);
 
 test("history screening rechecks the same payload after a policy change", async () => {
   let calls = 0;

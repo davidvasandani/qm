@@ -25,6 +25,31 @@ export class ClaudeCodeSignInError extends ClaudeCodeError {}
 
 type Dispatch = (spawn: () => void) => Promise<void>;
 
+const CLAUDE_CODE_SUPERVISOR = `
+  const { spawn } = require("node:child_process");
+  const [bin, ...args] = process.argv.slice(1);
+  let child;
+  let finished = false;
+  function stop() {
+    if (finished) return;
+    if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+    else child?.kill("SIGKILL");
+  }
+  process.on("disconnect", stop);
+  if (!process.connected) stop();
+  else {
+    child = spawn(bin, args, { stdio: "inherit" });
+    child.on("error", error => {
+      console.error("Claude Code executable spawn failed:", error.code);
+    });
+    child.on("close", code => {
+      finished = true;
+      process.exitCode = code ?? 1;
+      if (process.connected) process.disconnect();
+    });
+  }
+`;
+
 async function invoke(
   config: Config,
   args: string[],
@@ -42,11 +67,13 @@ async function invoke(
       const launch = () => {
         signal?.throwIfAborted();
         const processGroup = process.platform !== "win32";
-        const child = spawn(config.bin, args, {
+        const child = spawn(process.execPath, ["-e", CLAUDE_CODE_SUPERVISOR, "--", config.bin, ...args], {
           cwd,
           env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
           detached: processGroup,
+          stdio: ["pipe", "pipe", "pipe", "ipc"],
         });
+        const { stdin, stdout, stderr: stderrStream } = child;
         const timeLimit = timeout ?? idleMs;
         let stopped = false;
         const stop = (reason: unknown) => {
@@ -58,9 +85,9 @@ async function invoke(
           } catch {
             child.kill("SIGKILL");
           }
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stderr.destroy();
+          stdin!.destroy();
+          stdout!.destroy();
+          stderrStream!.destroy();
           reject(reason);
         };
         const abort = () => stop(signal?.reason);
@@ -94,7 +121,7 @@ async function invoke(
           line = "";
           lineBytes = 0;
         }
-        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout!.setEncoding("utf8").on("data", (chunk: string) => {
           if (idleMs && timer) timer.refresh();
           if (auth) {
             if (output.length + chunk.length <= outputLimit) output += chunk;
@@ -106,7 +133,7 @@ async function invoke(
           for (const part of parts) recordLine(part, true);
           recordLine(tail, false);
         });
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderrStream!.setEncoding("utf8").on("data", (chunk: string) => {
           stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
         });
         child.on("error", (error: NodeJS.ErrnoException) => {
@@ -136,8 +163,8 @@ async function invoke(
             return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
           resolve(output);
         });
-        child.stdin.on("error", () => undefined);
-        child.stdin.end(prompt);
+        stdin!.on("error", () => undefined);
+        stdin!.end(prompt);
       };
       if (dispatch) void dispatch(launch).catch(reject);
       else launch();
