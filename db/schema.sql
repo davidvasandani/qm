@@ -5815,4 +5815,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', 'a3c97f3c46153381a8c323b332fe24e0338b278dfb59be95098aa89cfd0c3418');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'a76e2d4ad254cb95a081aadf440cf47f40dcbcdf518091e49244287fc88e3188');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');

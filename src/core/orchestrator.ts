@@ -536,7 +536,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
     async suggestNextPrompt(tenant, sessionId, principalId) {
       const session = await deps.sessions.get(sessionId);
-      if (!session) return { suggestion: null };
+      if (!session || session.claudeCodeChat) return { suggestion: null };
       Object.assign(currentModelRequestContext(), {
         sessionId,
         actorId: principalId,

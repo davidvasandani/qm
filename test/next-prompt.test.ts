@@ -29,6 +29,20 @@ test("next-prompt suggestions run only for people with the flag, on the session'
       },
     },
   });
+  const cli = await built.sessions.getOrCreateByThread(
+    "web:U1:private-cli",
+    "dm",
+    scopeId("personal", "U1"),
+    undefined,
+    "web",
+  );
+  await built.sessions.addParticipant(cli.id, "U1");
+  await built.sessions.append(
+    { sessionId: cli.id, claudeCodeChat: true },
+    { kind: "UserMessage", author: "U1", text: "Private Claude Code input", body: { speakerId: "U1" } },
+  );
+  await built.sessions.append({ sessionId: cli.id }, { kind: "AgentMessage", text: "Private Claude Code reply" });
+  assert.deepEqual(await built.app.suggestNextPrompt(testTenant, cli.id, "U1"), { suggestion: null });
   const turn = await built.app.turn({
     surface: "test",
     actor: { externalId: "U1" },

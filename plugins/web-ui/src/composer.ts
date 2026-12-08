@@ -762,7 +762,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (inputBlocked) placeholder = runtimePending ? "Loading runtime…" : "Sending your decision…";
     else if (docked.length) placeholder = "Or say what to change";
     else if (agent.state.isStreaming) placeholder = workingPlaceholder(agent);
-    suggestedNext = inputBlocked || docked.length ? null : nextPromptFor(agent);
+    suggestedNext = inputBlocked || docked.length || selectedModel === claudeCodeOption ? null : nextPromptFor(agent);
     if (suggestedNext) placeholder = suggestedNext;
     botRoute.consider(composerState.draft, canRouteToBot());
     let composerNotice: TemplateResult | typeof nothing = nothing;
