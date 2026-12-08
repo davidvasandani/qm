@@ -228,6 +228,32 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("claims a Claude Code decline ahead of a queued turn that needs the profile", async () => {
+    const thread = "decline-without-cli";
+    const [queued, decline] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code:auto" } })).run,
+      (
+        await store.runs.enqueue({
+          sessionId: thread,
+          request: { ...turn("decline"), model: "claude-code", approval: { approved: false, requestId: "held" } },
+        })
+      ).run,
+    ]);
+    assert.deepEqual(
+      (
+        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,1)", [Date.now() + 60_000, "without-profile", Date.now()])
+      ).map((row) => row.id),
+      [decline.id],
+    );
+    await withTenant(A, async () => {
+      assert.equal((await store.runs.get(queued.id))?.status, "pending");
+      const current = await store.runs.get(decline.id);
+      assert.ok(current?.leaseToken);
+      await store.runs.complete(current.id, current.leaseToken, { status: "silent" });
+      await store.runs.withdraw(queued.id);
+    });
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });

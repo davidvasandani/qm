@@ -715,7 +715,8 @@ export function createChatSurface(
     preserveOutgoingWorkingDot(threadRef);
     dropAbandonedNewChat(threadRef);
     detachActiveChat();
-    ctx.composer.resetComposer(!ephemeral && isGeneratedDraft(threadRef));
+    const restoredGeneratedDraft = !ephemeral && isGeneratedDraft(threadRef);
+    ctx.composer.resetComposer(restoredGeneratedDraft);
     forkOriginController.reset();
     chatState.ephemeral = ephemeral;
     chatState.fireAndForget = false;
@@ -743,6 +744,9 @@ export function createChatSurface(
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
     ctx.composer.state.draft = ephemeral ? "" : storedDraft(threadRef);
+    if (restoredGeneratedDraft && !ctx.composer.state.draft)
+      ctx.composer.state.error =
+        "This generated prompt could not be saved because browser storage was full. Open the original action to generate it again.";
     syncLocation();
     chatState.transcriptAnchorSeq = null;
     chatState.earlierCount = 0;

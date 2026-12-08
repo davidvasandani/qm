@@ -1,15 +1,28 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { clearAllDrafts, clearDraft, flushDrafts, newChatDraftKey, saveDraft, storedDraft } from "../src/drafts.ts";
+import {
+  clearAllDrafts,
+  clearDraft,
+  flushDrafts,
+  isGeneratedDraft,
+  newChatDraftKey,
+  saveDraft,
+  storedDraft,
+} from "../src/drafts.ts";
 
 const store = new Map<string, string>();
+let quota = Infinity;
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => void store.set(k, v),
+  setItem: (k: string, v: string) => {
+    if (v.length > quota) throw new DOMException("Storage is full", "QuotaExceededError");
+    store.set(k, v);
+  },
   removeItem: (k: string) => void store.delete(k),
 };
 
 beforeEach(() => {
+  quota = Infinity;
   clearAllDrafts();
   store.clear();
 });
@@ -81,4 +94,19 @@ test("another writer's storage update wins over a stale cache once flushed", () 
   flushDrafts();
   store.set("web-ui:drafts", JSON.stringify([["web:me:tab2", "other tab"]]));
   assert.equal(storedDraft("web:me:tab2"), "other tab");
+});
+
+test("a generated prompt exceeding browser quota does not prevent ordinary draft persistence", () => {
+  quota = 30_000;
+  const generated = "Long action instructions. ".repeat(2000);
+  saveDraft("generated", generated, true);
+  saveDraft("ordinary", "ordinary text remains saved");
+  flushDrafts();
+  assert.equal(storedDraft("generated"), generated);
+  const snapshot = store.get("web-ui:drafts")!;
+  assert.match(snapshot, /ordinary text remains saved/);
+  assert.doesNotMatch(snapshot, /Long action instructions/);
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.equal(storedDraft("generated"), "");
+  assert.equal(isGeneratedDraft("generated"), true);
 });

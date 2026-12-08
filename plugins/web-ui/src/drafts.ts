@@ -54,12 +54,28 @@ function loadDrafts(): Map<string, Draft> {
 function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
-  try {
-    const raw = JSON.stringify([...cache].map(([key, draft]) => [key, draft.text, draft.regular, draft.generated]));
+  const entries = [...cache];
+  const save = (omitGenerated: boolean) => {
+    const raw = JSON.stringify(
+      entries.map(([key, draft]) => [
+        key,
+        omitGenerated && draft.generated ? "" : draft.text,
+        draft.regular,
+        draft.generated,
+      ]),
+    );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
-  } catch {
-    void 0;
+  };
+  try {
+    save(false);
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
+    try {
+      save(true);
+    } catch {
+      void 0;
+    }
   }
 }
 

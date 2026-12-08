@@ -40,7 +40,7 @@ const CLAUDE_CODE_SUPERVISOR = `
   else {
     child = spawn(bin, args, { stdio: "inherit" });
     child.on("error", error => {
-      console.error("Claude Code executable spawn failed:", error.code);
+      process.send?.({ spawnError: error.code });
     });
     child.on("close", code => {
       finished = true;
@@ -115,6 +115,11 @@ async function invoke(
         let oversize = false;
         let stderr = "";
         let spawnError: NodeJS.ErrnoException | undefined;
+        let cliSpawnError: string | undefined;
+        child.on("message", (message) => {
+          const code = (message as { spawnError?: unknown } | null)?.spawnError;
+          if (typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code)) cliSpawnError = code;
+        });
         function recordLine(part: string, end: boolean) {
           lineBytes += Buffer.byteLength(part);
           if (lineBytes <= outputLimit) line += part;
@@ -147,11 +152,11 @@ async function invoke(
           cleanup();
           if (stopped) return;
           if (!auth && lineBytes) recordLine("", true);
-          if (spawnError || (code !== 0 && !(auth && code === 1 && output))) {
+          if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && output))) {
             const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(output));
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
-              code: spawnError?.code ?? code,
+              code: spawnError?.code ?? cliSpawnError ?? code,
               signal: killedBy,
               diagnostic: diagnostic ?? "unclassified CLI failure",
               ...(!diagnostic && stderr

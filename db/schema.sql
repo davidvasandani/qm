@@ -1807,6 +1807,8 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
     AS $_$
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
       AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending'
+        AND NOT (COALESCE(($1).request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
+          AND COALESCE(($1).request::jsonb#>>'{approval,approved}' = 'false', false) AND public.qm_run_uses_claude_code(sibling.request))
         AND (sibling.retry_after > $2 OR (CASE
     WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
       THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
@@ -5867,3 +5869,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', '7734d3dcbf11e022f30ef857d4d50566c71f1747d4f7db1a037bbe2f4607005c');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-backfill-standard-web-chat-route', 'e8783f69964008b05f22251059556dc7fcd3e11f0d510569a33ffed5ec75dfd7');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
