@@ -397,6 +397,17 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
 });
 
+test("Claude Code budgets UTF-8 bytes including the JSON envelope", async () => {
+  const limit = 512 * 1024;
+  const overhead = Buffer.byteLength(JSON.stringify([{ role: "user", text: "" }]));
+  const room = limit - overhead;
+  const text = "é".repeat(Math.floor(room / 2)) + "x".repeat(room % 2);
+  const expected = JSON.stringify([{ role: "user", text }]);
+  assert.equal(Buffer.byteLength(expected), limit);
+  assert.equal(await claudeCodePrompt([{ role: "assistant", text: "older" }], text, Infinity), expected);
+  assert.equal(await claudeCodePrompt([], text + "x", Infinity), null);
+});
+
 test("screening can continue through all chunks after a strict verdict", async () => {
   const checked: string[] = [];
   const verdict = await screenChunks(

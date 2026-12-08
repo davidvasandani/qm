@@ -125,6 +125,8 @@ function parseCliJson(text: string) {
 
 type ChatMessage = { role: "user" | "assistant"; text: string | null; needsScreening?: boolean };
 
+const MAX_PROMPT_BYTES = 512 * 1024;
+
 export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
@@ -132,13 +134,15 @@ export async function claudeCodePrompt(
   admitHistory: (messages: readonly string[]) => Promise<ReadonlySet<string>> = async (messages) => new Set(messages),
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
+  let bytes = Buffer.byteLength(current) + 2;
   let tokens = countTokens(`[${current}]`);
-  if (tokens > maxTokens) return null;
+  if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
   const candidates = [{ message: current, needsScreening: false }];
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
+    bytes += Buffer.byteLength(message) + 1;
     tokens += countTokens(`${message},`);
-    if (tokens > maxTokens) break;
+    if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) break;
     candidates.push({ message, needsScreening: item.needsScreening === true });
   }
   const pending = [...new Set(candidates.filter((item) => item.needsScreening).map((item) => item.message))];
