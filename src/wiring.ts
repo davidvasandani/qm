@@ -1450,7 +1450,13 @@ export function buildApp(
   const resolveModelProviderKeys = async () => {
     await refreshModels();
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
-      modelCredentials.resolve("anthropic"),
+      modelCredentials.resolve("anthropic").catch((error: unknown) => {
+        if (legacyClaudeOAuthEnabled()) throw error;
+        console.warn("[model] Could not load the Anthropic credential", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+        return null;
+      }),
       modelCredentials.resolve("openai"),
       modelCredentials.resolve("openrouter"),
       customProviders.enabled(),

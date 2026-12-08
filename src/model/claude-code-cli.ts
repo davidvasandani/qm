@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { countTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
 type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
@@ -82,6 +83,29 @@ function parseCliJson(text: string) {
   } catch {
     throw new Error("Claude Code on this server returned an invalid response.");
   }
+}
+
+export function claudeCodePrompt(
+  history: readonly { role: "user" | "assistant"; text: string | null }[],
+  text: string,
+  maxTokens: number,
+): string | null {
+  const current = JSON.stringify({ role: "user", text });
+  let tokens = countTokens(`[${current}]`);
+  if (tokens > maxTokens) return null;
+  const newestFirst = [current];
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = JSON.stringify(history[index]);
+    tokens += countTokens(`${message},`);
+    if (tokens > maxTokens) break;
+    newestFirst.push(message);
+  }
+  while (newestFirst.length > 1) {
+    const prompt = `[${[...newestFirst].reverse().join(",")}]`;
+    if (countTokens(prompt) <= maxTokens) return prompt;
+    newestFirst.pop();
+  }
+  return `[${current}]`;
 }
 
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {

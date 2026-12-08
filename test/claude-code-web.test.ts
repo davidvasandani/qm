@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
+import { claudeCodePrompt } from "../src/model/claude-code-cli.ts";
+import { countTokens } from "../src/util/tokens.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
 import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
@@ -114,6 +116,9 @@ try {
   await assert.rejects(readFile(authChecks), { code: "ENOENT" });
   assert.deepEqual(await Promise.all([status("alice"), status("alice")]), ["ready", "ready"]);
   assert.equal(await readFile(authChecks, "utf8"), "check\n");
+  const disconnected = await post("alice", { provider: "openai" }, "/api/user-model-auth/disconnect");
+  assert.equal(disconnected.status, 200);
+  assert.equal(((await disconnected.json()) as { claudeCode: string }).claudeCode, "ready");
   await writeFile(authMethod, "api_key");
   assert.equal(await status("alice"), "unavailable");
   await writeFile(authMethod, "oauth_token");
@@ -202,4 +207,12 @@ try {
   );
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.notEqual(continuedLegacy.request.model, "claude-code");
+});
+
+test("Claude Code budgets the JSON envelope and drops history when it cannot fit", () => {
+  const text = "current";
+  const current = JSON.stringify([{ role: "user", text }]);
+  const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
+  assert.equal(claudeCodePrompt(older, text, countTokens(current)), current);
+  assert.equal(claudeCodePrompt([], text, countTokens(current) - 1), null);
 });

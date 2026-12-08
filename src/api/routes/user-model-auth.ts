@@ -49,6 +49,14 @@ export async function modelAuthStatus(deps: ApiCtx["deps"], principal: string) {
 async function getStatus(ctx: ApiCtx): Promise<void> {
   const principal = caller(ctx);
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  return sendModelAuthStatus(ctx, principal, await modelAuthStatus(ctx.deps, principal));
+}
+
+async function sendModelAuthStatus(
+  ctx: ApiCtx,
+  principal: string,
+  status: Awaited<ReturnType<typeof modelAuthStatus>>,
+) {
   const cli = claudeCodeConfig();
   const claudeCode =
     !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
@@ -57,7 +65,6 @@ async function getStatus(ctx: ApiCtx): Promise<void> {
           () => "unavailable" as const,
         )
       : undefined;
-  const status = await modelAuthStatus(ctx.deps, principal);
   return sendJson(ctx.res, 200, { ...status, ...(claudeCode ? { claudeCode } : {}) });
 }
 
@@ -109,7 +116,8 @@ async function disconnect(ctx: ApiCtx): Promise<void> {
   const remaining = status.connections
     .map((c) => c.provider)
     .find((p): p is "anthropic" | "openai" => p === "anthropic" || p === "openai");
-  if (status.account === "company" || usable || (status.required && !remaining)) return sendJson(ctx.res, 200, status);
+  if (status.account === "company" || usable || (status.required && !remaining))
+    return sendModelAuthStatus(ctx, principal, status);
   await ctx.deps.config.setPersonalModelAuth(principal, status.required, remaining);
   audit(ctx, {
     principalId: principal,

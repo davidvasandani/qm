@@ -1,4 +1,4 @@
-import { CLAUDE_CODE_MODEL, runClaudeCode } from "../model/claude-code-cli.ts";
+import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
 import { claudeCodeConfig } from "../config.ts";
 import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
@@ -240,7 +240,6 @@ import {
   renderProjectHomeChannel,
   type SystemContextBlocks,
 } from "./orchestrator/prompt-blocks.ts";
-import { recentItemCountWithinBudget } from "../agent/context-compaction.ts";
 import { createCompaction, MAX_CONTEXT_TOKENS } from "./orchestrator/compaction.ts";
 import { mintTurnCapabilities } from "./orchestrator/capability-tokens.ts";
 import {
@@ -806,7 +805,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const thread = threadPersona(storedSession, input.surface === "slack" ? input.surfaceOrigin : undefined);
       const personaRead =
-        external || !deps.personas
+        claudeCode || external || !deps.personas
           ? Promise.resolve(null)
           : deps.personas.forTurn(input.personaId ?? thread.kept, actor.id, scopeId);
       const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] = await Promise.all([
@@ -1009,6 +1008,123 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           if (err instanceof ProjectRosterChanged) return rosterChanged(session.id);
           throw err;
         }
+      }
+      if (claudeCode) {
+        const session =
+          storedSession ??
+          (await deps.sessions.getOrCreateByThread(
+            conversation.threadRef,
+            "dm",
+            scopeId,
+            undefined,
+            "web",
+            sessionMode,
+          ));
+        screenSession.id = session.id;
+        const participants = await deps.sessions.participantsOf(session.id);
+        if (
+          !isPersonalClaudeCodeSession(session, scopeId) ||
+          participants.some((participant) => !samePerson(participant, actor.id))
+        ) {
+          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
+        }
+        const writer: SessionWriter = {
+          sessionId: session.id,
+          ...(input.runId ? { turnId: input.runId } : {}),
+          ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+        };
+        await deps.sessions.addParticipant(session.id, actor.id);
+        await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
+        if (!recoveredClaudeApproval && (input.approval || input.declinePendingApprovals)) {
+          const approvalTurn: ApprovalDecisionTurn = {
+            deps,
+            input,
+            actor,
+            conversation,
+            session,
+            scopeId,
+            resolution,
+            writer,
+            audit,
+            withManagedRosterVersion,
+            mirrorRunActivity,
+            commandUses: new Map(),
+            approvedCalls: [],
+            turnEvents: [],
+            setReleasedToolOutput: () => undefined,
+          };
+          const outcome = await applyTurnApprovals(approvalTurn, createApprovalDecisions(approvalTurn));
+          if (outcome) return outcome;
+        }
+        const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
+        const priorReply = turnItems.find(isAgentReply);
+        if (priorReply?.text) {
+          const priorUser = turnItems.find(isUserItem);
+          return {
+            status: "ok",
+            sessionId: session.id,
+            reply: priorReply.text,
+            sourceUserSeq: priorUser?.seq,
+            sourceAssistantEntrySeq: priorReply.seq,
+          };
+        }
+        if (!claudeCodePrompt([], input.text, MAX_CONTEXT_TOKENS))
+          return {
+            status: "refused",
+            sessionId: session.id,
+            reason: "This message exceeds the Claude Code chat context limit.",
+          };
+        const user =
+          turnItems.find(isUserItem) ??
+          (await deps.sessions.append(writer, {
+            kind: "UserMessage",
+            author: actor.id,
+            text: pgTextSafe(input.text),
+            body: { speakerId: actor.id, model: CLAUDE_CODE_MODEL },
+          }));
+        if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
+        if (!session.title && !session.ephemeral)
+          await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
+        const history = (
+          await deps.sessions.getItems(session.id, { messagesOnly: true, transcript: true, limit: 256 })
+        ).filter(
+          (item) =>
+            item.body.model === CLAUDE_CODE_MODEL &&
+            !item.hidden &&
+            item.turnId !== input.runId &&
+            (isUserItem(item) || isAgentReply(item)),
+        );
+        const messages = history.map((item) => ({
+          role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
+          text: item.text,
+        }));
+        const prompt = claudeCodePrompt(messages, input.text, MAX_CONTEXT_TOKENS)!;
+        const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
+        let reply: string;
+        try {
+          const signal = AbortSignal.any(signals);
+          const text = await deps.advisoryLock.withLock("model:claude-code", () =>
+            runClaudeCode(claudeCode, prompt, signal),
+          );
+          reply = pgTextSafe(text);
+        } catch (error) {
+          audit({ action: "model.claude-code", resource: session.id, status: "refused" });
+          if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
+          return { status: "refused", sessionId: session.id, reason: errMessage(error) };
+        }
+        const answer = await deps.sessions.append(writer, {
+          kind: "AgentMessage",
+          text: reply,
+          body: { model: CLAUDE_CODE_MODEL },
+        });
+        audit({ action: "model.claude-code", resource: session.id, status: "ok" });
+        return {
+          status: "ok",
+          sessionId: session.id,
+          reply,
+          sourceUserSeq: user.seq,
+          sourceAssistantEntrySeq: answer.seq,
+        };
       }
       const notebookOnly =
         input.memoryNotebookOnly === true ||
@@ -1352,114 +1468,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               : deps.personas.startOnDefaultModel(threadSession, persona.persona.id))
           : threadSession;
       screenSession.id = session.id;
-      if (claudeCode) {
-        const participants = await deps.sessions.participantsOf(session.id);
-        if (
-          !isPersonalClaudeCodeSession(session, scopeId) ||
-          participants.some((participant) => !samePerson(participant, actor.id))
-        ) {
-          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
-        }
-        const writer: SessionWriter = {
-          sessionId: session.id,
-          ...(input.runId ? { turnId: input.runId } : {}),
-          ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
-        };
-        await deps.sessions.addParticipant(session.id, actor.id);
-        await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
-        if (!recoveredClaudeApproval && (input.approval || input.declinePendingApprovals)) {
-          const approvalTurn: ApprovalDecisionTurn = {
-            deps,
-            input,
-            actor,
-            conversation,
-            session,
-            scopeId,
-            resolution,
-            writer,
-            audit,
-            withManagedRosterVersion,
-            mirrorRunActivity,
-            commandUses: new Map(),
-            approvedCalls: [],
-            turnEvents: [],
-            setReleasedToolOutput: () => undefined,
-          };
-          const outcome = await applyTurnApprovals(approvalTurn, createApprovalDecisions(approvalTurn));
-          if (outcome) return outcome;
-        }
-        const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
-        const priorReply = turnItems.find(isAgentReply);
-        if (priorReply?.text) {
-          const priorUser = turnItems.find(isUserItem);
-          return {
-            status: "ok",
-            sessionId: session.id,
-            reply: priorReply.text,
-            sourceUserSeq: priorUser?.seq,
-            sourceAssistantEntrySeq: priorReply.seq,
-          };
-        }
-        const message = { role: "user", text: input.text };
-        const remainingTokens = MAX_CONTEXT_TOKENS - countTokens(JSON.stringify(message));
-        if (remainingTokens < 0)
-          return {
-            status: "refused",
-            sessionId: session.id,
-            reason: "This message exceeds the Claude Code chat context limit.",
-          };
-        const user =
-          turnItems.find(isUserItem) ??
-          (await deps.sessions.append(writer, {
-            kind: "UserMessage",
-            author: actor.id,
-            text: pgTextSafe(input.text),
-            body: { speakerId: actor.id, model: CLAUDE_CODE_MODEL },
-          }));
-        if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
-        if (!session.title && !session.ephemeral)
-          await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
-        const history = (
-          await deps.sessions.getItems(session.id, { messagesOnly: true, transcript: true, limit: 256 })
-        ).filter(
-          (item) =>
-            item.body.model === CLAUDE_CODE_MODEL &&
-            !item.hidden &&
-            item.turnId !== input.runId &&
-            (isUserItem(item) || isAgentReply(item)),
-        );
-        const keep = recentItemCountWithinBudget(history, remainingTokens);
-        const messages = history
-          .slice(history.length - keep)
-          .map((item) => ({ role: isUserItem(item) ? "user" : "assistant", text: item.text }));
-        messages.push(message);
-        const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
-        let reply: string;
-        try {
-          const signal = AbortSignal.any(signals);
-          const text = await deps.advisoryLock.withLock("model:claude-code", () =>
-            runClaudeCode(claudeCode, JSON.stringify(messages), signal),
-          );
-          reply = pgTextSafe(text);
-        } catch (error) {
-          audit({ action: "model.claude-code", resource: session.id, status: "refused" });
-          if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
-          return { status: "refused", sessionId: session.id, reason: errMessage(error) };
-        }
-        const answer = await deps.sessions.append(writer, {
-          kind: "AgentMessage",
-          text: reply,
-          body: { model: CLAUDE_CODE_MODEL },
-        });
-        audit({ action: "model.claude-code", resource: session.id, status: "ok" });
-        return {
-          status: "ok",
-          sessionId: session.id,
-          reply,
-          sourceUserSeq: user.seq,
-          sourceAssistantEntrySeq: answer.seq,
-        };
-      }
       const origin = await originOf(session);
       Object.assign(currentModelRequestContext(), { sessionId: session.id, origin });
       const ephemeral = Boolean(session.ephemeral);

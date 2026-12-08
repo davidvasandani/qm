@@ -55,14 +55,8 @@ export function createModelCredentialStore(input: {
     if (saved?.disabled) return null;
     const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
     if (filterLegacy && saved?.legacyClaudeSubscription) return null;
-    try {
-      const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
-      return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
-    } catch (error) {
-      if (!filterLegacy) throw error;
-      console.warn("[model] Anthropic credential unavailable while legacy OAuth is disabled");
-      return null;
-    }
+    const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
+    return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
 
   return {
@@ -108,7 +102,10 @@ export function createModelCredentialStore(input: {
           if (filterLegacy)
             configured =
               saved?.legacyClaudeSubscription === undefined
-                ? !!(await resolve(provider, saved))
+                ? await resolve(provider, saved).then(Boolean, () => {
+                    console.warn("[model] Could not classify the stored Anthropic credential");
+                    return !!saved?.secretEnc;
+                  })
                 : !saved.disabled && !saved.legacyClaudeSubscription;
           if (saved)
             return {
