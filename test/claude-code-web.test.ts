@@ -55,7 +55,8 @@ for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
-assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
+assert.ok(["hello", "!security-risk", "!current-pair"].includes(messages.at(-1).text));
+if (messages.at(-1).text === "!current-pair") assert.ok(!messages.some(message => message.text === "!history-pair"));
 assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
 assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-risk"));
 
@@ -140,7 +141,9 @@ try {
   const authChecks = join(home, "auth-checks");
   await built.config.setIndividualModelAuth(true);
   const owner = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
-  assert.equal(((await owner.json()) as { modelAuthConnected: boolean }).modelAuthConnected, true);
+  const ownerModel = (await owner.json()) as { modelAuthConnected: boolean; claudeCodeChat: boolean };
+  assert.equal(ownerModel.modelAuthConnected, false);
+  assert.equal(ownerModel.claudeCodeChat, true);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
   const routeFor = async (user: string, threadRef: string) => {
@@ -371,6 +374,15 @@ try {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
+  const pairedThread = claimThread();
+  const pairedStart = await post("alice", { threadRef: pairedThread }).then(waitFor);
+  assert.equal(pairedStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: pairedStart.result.sessionId! },
+    { kind: "AgentMessage", text: "!history-pair" },
+  );
+  const paired = await post("alice", { threadRef: pairedThread, text: "!current-pair" }).then(waitFor);
+  assert.equal(paired.result?.status, "ok");
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
   assert.equal(initial.result?.status, "ok");

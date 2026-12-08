@@ -1393,7 +1393,7 @@ export async function boot(): Promise<void> {
   });
   authMode = appState.me.mode ?? "portal";
   clearPortalAttempt();
-  if (appState.me.individualModelAuth && !appState.me.modelAuthConnected) {
+  if (appState.me.individualModelAuth && !appState.me.modelAuthConnected && !appState.me.claudeCodeChat) {
     shellMounted = false;
     render(
       gateShell(html`<qm-model-connect gate @model-connect-ready=${retryBoot}></qm-model-connect>`),

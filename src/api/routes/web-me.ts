@@ -91,9 +91,9 @@ async function me(ctx: ApiCtx): Promise<void> {
     chatSurfaces: app.chatSurfaces(),
     ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
-    modelAuthConnected:
-      claudeCode ||
-      auth.connections.some((c) => !auth.account || auth.account === "personal" || auth.account === c.provider),
+    modelAuthConnected: auth.connections.some(
+      (c) => !auth.account || auth.account === "personal" || auth.account === c.provider,
+    ),
     impersonatedBy: actor.imp ?? null,
     displayName: actor.n?.trim() || null,
     hasSentWebMessage,

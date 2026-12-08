@@ -132,18 +132,22 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           MAX_CONTEXT_TOKENS,
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
+            const current = JSON.stringify({ role: "user", text: input.text });
+            const maxHistoryChars = MAX_DOCUMENT_TEXT_CHARS - current.length - 1;
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 messages,
-                policyKey,
+                hashId([policyKey, current], 64),
                 historyVerdicts,
                 async (batch) => {
                   signal.throwIfAborted();
                   const payloads = securityScreenPayloads({
                     text: "",
-                    externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
+                    externalPromptData: [
+                      { source: "claude-code-chat-history", content: [...batch, current].join("\n") },
+                    ],
                   });
-                  if (!payloads) return enforceScreen ? "oversize" : "clean";
+                  if (!payloads) return "oversize";
                   const verdict = await screenChunks(
                     payloads,
                     async (payload) => {
@@ -157,10 +161,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                     },
                     { batch: 4, stopOnStrict: false, signal },
                   );
-                  if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
+                  if (verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },
-                MAX_DOCUMENT_TEXT_CHARS,
+                maxHistoryChars,
               );
             if (!enforceScreen) {
               void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));

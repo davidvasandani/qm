@@ -9,6 +9,18 @@ CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, request_model 
         )
     $$;
 
+CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolean
+    LANGUAGE plpgsql VOLATILE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      IF NOT pg_try_advisory_xact_lock(hashtextextended('qm:claude-code-claim:' || claim_tenant::text, 0)) THEN
+        RETURN false;
+      END IF;
+      RETURN qm_claude_code_slot_available(claim_tenant, 'claude-code');
+    END
+    $$;
+
 CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -38,12 +50,15 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
          WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
            AND qm_claude_code_slot_available(waiting.tenant_id, waiting.request::jsonb->>'model')
          ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
+       ), ready_claude AS MATERIALIZED (
+         SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting
+         WHERE qm_try_claude_code_slot(waiting.tenant_id)
        ), picked AS (
          SELECT candidate.tenant_id, candidate.id
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
          WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
            COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
+           OR (e.tenant_id,e.id) IN (SELECT ready.tenant_id, ready.id FROM ready_claude ready)
          )
          ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
        )

@@ -16,7 +16,7 @@ for (const regularModels of [false, true]) {
             org: "test",
             claudeCodeChat: true,
             individualModelAuth: true,
-            modelAuthConnected: true,
+            modelAuthConnected: false,
           });
         if (path.startsWith("/api/runtime-config"))
           return Response.json(regularModels ? runtimeConfig : { ...runtimeConfig, models: [], modelCatalog: {} });
@@ -66,3 +66,33 @@ for (const regularModels of [false, true]) {
     }
   });
 }
+
+test("Claude Code does not satisfy personal model authentication for a standard chat", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          individualModelAuth: true,
+          modelAuthConnected: false,
+        });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: null });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const host = h.visibleConversation().state.host;
+    await settle(() => !!host?.querySelector("qm-model-connect[gate]"));
+    assert.ok(host?.querySelector("qm-model-connect[gate]"));
+    assert.equal(host?.querySelector("textarea"), null);
+  } finally {
+    await h.close();
+  }
+});

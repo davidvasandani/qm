@@ -112,7 +112,8 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         `WITH picked AS (
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
-             AND qm_claude_code_slot_available(candidate.tenant_id, candidate.request::jsonb->>'model')
+             AND CASE WHEN candidate.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+               THEN qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
