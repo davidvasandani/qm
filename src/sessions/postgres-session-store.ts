@@ -327,10 +327,17 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
 
     async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta) {
       await db.forTenant(tenant).transaction(async (client) => {
-        if (rosterFrom)
+        if (rosterFrom) {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
             sessionPrivacyLockKey(tenant.id, rosterFrom),
           ]);
+          await bumpDurableMapVersion(client, "approvals");
+          await client.query(
+            `DELETE FROM approvals WHERE tenant_id = $1 AND json->>'sessionId' = ANY($2::text[])
+               AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`,
+            [tenant.id, [...sessionIds], [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL]],
+          );
+        }
         await client.query(
           `WITH moved AS (
            UPDATE sessions s
@@ -357,14 +364,6 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             [...memberIds],
           ],
         );
-        if (rosterFrom) {
-          await bumpDurableMapVersion(client, "approvals");
-          await client.query(
-            `DELETE FROM approvals WHERE tenant_id = $1 AND json->>'sessionId' = ANY($2::text[])
-               AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`,
-            [tenant.id, [...sessionIds], [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL]],
-          );
-        }
       });
     },
 
