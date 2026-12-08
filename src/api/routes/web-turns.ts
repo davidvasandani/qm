@@ -409,15 +409,16 @@ async function webApproval(ctx: ApiCtx, preloaded?: Awaited<ReturnType<ApiCtx["a
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
+  const declinesHeldInput = p.approved === false && record.kind === "input";
   if (
     isClaudeCodeModel(request.model) &&
-    (!usesBrowserSession(ctx.req, { browser: "embed" }) || clientSurfaceOf(ctx.req.headers) !== "browser")
+    (!usesBrowserSession(ctx.req, { browser: "embed" }) ||
+      (!declinesHeldInput && clientSurfaceOf(ctx.req.headers) !== "browser"))
   )
     return sendJson(res, 403, {
       error: "forbidden",
       message: "Resolve this approval in its original Claude Code browser chat.",
     });
-  const declinesHeldInput = p.approved === false && record.kind === "input";
   const cli = declinesHeldInput ? undefined : claudeCodeForTenant(tenantOf(ctx).id);
   return submitTurn(
     ctx,

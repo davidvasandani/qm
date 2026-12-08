@@ -885,7 +885,8 @@ try {
     } finally {
       await built.config.setIndividualModelAuth(false);
     }
-    const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`).then(waitFor);
+    assert.equal((await post("alice", { approved: true }, `/api/approvals/${declineId}`, "desktop")).status, 403);
+    const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`, "desktop").then(waitFor);
     assert.equal(declined.result?.status, "refused");
     assert.match(declined.result.reason ?? "", /declined/i);
     const pinnedTranscript = await fetch(`${url}/api/sessions/${paired.result?.sessionId}`, {

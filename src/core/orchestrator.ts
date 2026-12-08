@@ -676,11 +676,17 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
       const wantsClaudeCode = isClaudeCodeModel(input.model);
-      if (!wantsClaudeCode && input.approval) {
-        const records = await pending.getMany([input.approval.requestId, ...(input.approval.also ?? [])]);
-        if (records.some((record) => record.kind === "input" && isClaudeCodeModel(record.request?.model)))
-          return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
-      }
+      const [approvalRecord, additionalApprovals] = await Promise.all([
+        input.approval ? pending.get(input.approval.requestId) : undefined,
+        !wantsClaudeCode && input.approval?.also?.length ? pending.getMany(input.approval.also) : [],
+      ]);
+      if (
+        !wantsClaudeCode &&
+        [approvalRecord, ...additionalApprovals].some(
+          (record) => record?.kind === "input" && isClaudeCodeModel(record.request?.model),
+        )
+      )
+        return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
       if (
         !wantsClaudeCode &&
         !input.approval &&
@@ -961,7 +967,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         ...new Set([...shownPeople.map((p) => p.name), ...unscreenedCredentials.map((c) => c.label)]),
       ].sort();
       const approvalSession = input.approval ? storedSession : null;
-      const approvalRecord = input.approval ? await pending.get(input.approval.requestId) : undefined;
       const recoveredClaudeApproval = !!(
         claudeCode &&
         approvalSession &&
