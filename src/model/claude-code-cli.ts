@@ -63,7 +63,9 @@ async function invoke(
   const auth = args[0] === "auth";
   const outputLimit = 4 * 1024 * 1024;
   try {
-    return await new Promise<string>((resolve, reject) => {
+    let stopLaunched: ((reason: unknown) => void) | undefined;
+    let pendingDispatch: Promise<void> | undefined;
+    const response = new Promise<string>((resolve, reject) => {
       const launch = () => {
         signal?.throwIfAborted();
         const processGroup = process.platform !== "win32";
@@ -90,6 +92,7 @@ async function invoke(
           stderrStream!.destroy();
           reject(reason);
         };
+        stopLaunched = stop;
         const abort = () => stop(signal?.reason);
         const timer =
           timeLimit &&
@@ -140,6 +143,7 @@ async function invoke(
           spawnError = error;
         });
         child.on("close", (code, killedBy) => {
+          stopLaunched = undefined;
           cleanup();
           if (stopped) return;
           if (!auth && lineBytes) recordLine("", true);
@@ -166,9 +170,17 @@ async function invoke(
         stdin!.on("error", () => undefined);
         stdin!.end(prompt);
       };
-      if (dispatch) void dispatch(launch).catch(reject);
-      else launch();
+      if (!dispatch) launch();
+      else
+        pendingDispatch = Promise.resolve()
+          .then(() => dispatch(launch))
+          .catch((error: unknown) => {
+            stopLaunched?.(error);
+            throw error;
+          });
     });
+    const [output] = await Promise.all([response, pendingDispatch]);
+    return output;
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

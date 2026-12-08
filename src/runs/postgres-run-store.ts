@@ -62,10 +62,7 @@ export function createPostgresRunStore(
     const countsAsError = opts?.countsAsError ?? false;
     const errorAttemptsAfter = run.errorAttempts + (countsAsError ? 1 : 0);
     const overClaimed = countedClaims(run) >= maxClaims;
-    if (
-      (!countsAsError && run.claudeCodeReplySaved) ||
-      (retry && errorAttemptsAfter < run.maxAttempts && !overClaimed)
-    ) {
+    if (retry && errorAttemptsAfter < run.maxAttempts && !overClaimed) {
       const { rowCount } = await q(
         `UPDATE runs SET status='pending', lease_token=NULL, lease_expires_at=NULL, worker_id=NULL,
            error_attempts=error_attempts+$4, retry_after=$5, last_stop=$6
@@ -318,7 +315,26 @@ export function createPostgresRunStore(
           [fenceToken, run.id, run.leaseToken, now, now + FENCE_HOLD_MS],
         );
         if (!fenced.rows[0]) return;
-        const r = await retire(rowToRun(fenced.rows[0]), reason, !tooOld);
+        const fencedRun = rowToRun(fenced.rows[0]);
+        if (fencedRun.claudeCodeReplySaved) {
+          const [saved] = await pg.forTenant(tenant).q(
+            `SELECT session_id, seq, text FROM items WHERE tenant_id = $1 AND turn_id = $2
+               AND kind = 'AgentMessage' AND variant IS NULL AND body->>'model' = 'claude-code'
+               ORDER BY seq DESC LIMIT 1`,
+            [tenant.id, fencedRun.id],
+          );
+          if (saved && typeof saved.text === "string") {
+            await runs.complete(fencedRun.id, fenceToken, {
+              status: "ok",
+              sessionId: String(saved.session_id),
+              reply: saved.text,
+              sourceAssistantEntrySeq: Number(saved.seq),
+              ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
+            });
+            return;
+          }
+        }
+        const r = await retire(fencedRun, reason, !tooOld);
         if (!r.applied) return;
         if (r.requeued) requeued++;
         else parked++;

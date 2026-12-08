@@ -631,6 +631,43 @@ try {
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
 
+  await writeFile(pauseFile, "");
+  try {
+    await assert.rejects(
+      runClaudeCode(
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        JSON.stringify([{ role: "user", text: "hello" }]),
+        {
+          authChecked: true,
+          signal: new AbortController().signal,
+          dispatch: async (launch) => {
+            launch();
+            for (let attempt = 0; attempt < 100; attempt++) {
+              if (
+                await access(join(home, "chat-active")).then(
+                  () => true,
+                  () => false,
+                )
+              )
+                break;
+              await delay(20);
+            }
+            await access(join(home, "chat-active"));
+            throw new Error("dispatch failed after launch");
+          },
+        },
+      ),
+      /dispatch failed after launch/,
+    );
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+    const next = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(next.result?.status, "ok");
+  } finally {
+    await rm(pauseFile, { force: true });
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
   claimRuns = false;
   const replayThread = claimThread();
   const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
@@ -659,7 +696,7 @@ try {
     await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
     await built.runs.reapExpired({ maxAgeMs: 0 });
     const recovery = await built.runs.get(replayId);
-    assert.equal(recovery?.status, "pending");
+    assert.equal(recovery?.status, "done");
     claimRuns = true;
     const replayed = await built.runs.waitFor(replayId, 20_000);
     assert.equal(replayed.result?.status, "ok");
