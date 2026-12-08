@@ -18,6 +18,7 @@ import {
   personalRuntimeAccess,
   requestedRuntimeError,
   type RuntimeDeps,
+  turnModelRefusal,
 } from "./api/runtime-config.ts";
 import { currentModelRequestContext } from "./model/request-context.ts";
 import { slackApprovalCard, slackApprovalCardRoute } from "./slack/approval-cards.ts";
@@ -2273,6 +2274,8 @@ export function buildApp(
     ...(apns ? { push: apns.send } : {}),
   });
   const orchestratorDeps: OrchestratorDeps = {
+    validateClaudeCodeFallback: (request, actorId, individual) =>
+      turnModelRefusal(appDeps, request, actorId, individual, undefined),
     advisoryLock,
     admittedWork,
     sessionStateBus,

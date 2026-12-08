@@ -950,6 +950,22 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
     ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
     OFFSET 0
   ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+         AND (
+           COALESCE(candidate.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
+           OR (
+             NOT EXISTS (
+               SELECT 1 FROM runs active WHERE active.status='running'
+                 AND active.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+             )
+             AND (candidate.tenant_id,candidate.id) = (
+               SELECT waiting.tenant_id, waiting.id FROM runs waiting
+               WHERE waiting.status='pending' AND waiting.retry_after <= $3
+                 AND waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+                 AND waiting.tenant_id IN (SELECT qm_serving_tenants())
+               ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
+             )
+           )
+         )
          ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $4
        )
        UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
@@ -4362,6 +4378,8 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
+CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree ((1)) WHERE ((status = 'running'::text) AND (((request)::jsonb ->> 'model'::text) = ANY (ARRAY['claude-code'::text, 'claude-code:auto'::text])));
+
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
 CREATE INDEX session_llm_requests_by_session ON public.session_llm_requests USING btree (session_id, created_at, step);
@@ -5714,3 +5732,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0031-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-channel-messages-memory-claimed', '7239e496c803c4bf9c6df78a89339bbe0c36525d9d3dc24e1c8c7e7a5d4ffd66');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-serialize-claude-code-claims', '5dd008e2608001f7244c3748978f80c9eda19dc8557f54254c9fdb91a1952b9a');

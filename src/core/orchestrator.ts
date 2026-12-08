@@ -682,9 +682,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
       const wantsClaudeCode = isClaudeCodeModel(input.model);
-      const cli = wantsClaudeCode ? claudeCodeForTenant(tenant.id) : undefined;
+      const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
+      const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         wantsClaudeCode &&
+        !claudeCodeDeclined &&
         (!cli ||
           external ||
           sessionTurn ||
@@ -702,13 +704,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const claudeCode = cli && (await usesClaudeCodeRoute(deps.sessions, storedSession, scopeId)) ? cli : undefined;
       if (
         wantsClaudeCode &&
+        !claudeCodeDeclined &&
         !claudeCode &&
         (input.model !== AUTOMATIC_CLAUDE_CODE_MODEL ||
           !storedSession ||
           !isPersonalClaudeCodeSession(storedSession, scopeId))
       )
         return { status: "refused", reason: "This conversation already uses its original chat model." };
-      if (wantsClaudeCode) input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : undefined };
+      const usesRegularFallback = wantsClaudeCode && !claudeCode && !claudeCodeDeclined;
+      if (wantsClaudeCode && !claudeCodeDeclined)
+        input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : input.claudeCodeFallbackModel };
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;
@@ -731,6 +736,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const modelAccount = ownWorkTurn
         ? (delegatedAccount ?? input.modelAccount ?? (await deps.config.getModelAccountDurable(actor.id)) ?? "company")
         : "company";
+      if (usesRegularFallback) {
+        const refusal = await deps.validateClaudeCodeFallback?.(
+          replayableRequest(input),
+          actor.id,
+          modelAccount !== "company",
+        );
+        if (refusal) return { status: "refused", reason: refusal };
+      }
       if (modelAccount !== (input.modelAccount ?? "company") && input.runId && input.runLeaseToken)
         await deps.runs?.rehome(tenant, input.runId, input.runLeaseToken, { modelAccount });
       const ownScopeBotWork = isOwnScopeBotWork({ actorId: actor.id, scopeId, botActor: input.botActor });
@@ -1034,6 +1047,42 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           throw err;
         }
       }
+      const applyClaudeCodeApprovals = (session: Session, writer: SessionWriter) => {
+        const turn: ApprovalDecisionTurn = {
+          deps,
+          input,
+          actor,
+          conversation,
+          session,
+          scopeId,
+          resolution,
+          writer,
+          audit,
+          withManagedRosterVersion,
+          mirrorRunActivity,
+          commandUses: new Map(),
+          approvedCalls: [],
+          turnEvents: [],
+          setReleasedToolOutput: () => undefined,
+        };
+        return applyTurnApprovals(turn, createApprovalDecisions(turn));
+      };
+      if (claudeCodeDeclined) {
+        if (!storedSession || approvalRecord?.kind !== "input")
+          return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
+        const writer: SessionWriter = {
+          sessionId: storedSession.id,
+          ...(input.runId ? { turnId: input.runId } : {}),
+          ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+        };
+        return (
+          (await applyClaudeCodeApprovals(storedSession, writer)) ?? {
+            status: "refused",
+            sessionId: storedSession.id,
+            reason: "Approval declined.",
+          }
+        );
+      }
       if (claudeCode) {
         const session =
           storedSession ??
@@ -1067,24 +1116,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         await deps.sessions.addParticipant(session.id, actor.id);
         await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
         if (!recoveredClaudeApproval && (input.approval || input.declinePendingApprovals)) {
-          const approvalTurn: ApprovalDecisionTurn = {
-            deps,
-            input,
-            actor,
-            conversation,
-            session,
-            scopeId,
-            resolution,
-            writer,
-            audit,
-            withManagedRosterVersion,
-            mirrorRunActivity,
-            commandUses: new Map(),
-            approvedCalls: [],
-            turnEvents: [],
-            setReleasedToolOutput: () => undefined,
-          };
-          const outcome = await applyTurnApprovals(approvalTurn, createApprovalDecisions(approvalTurn));
+          const outcome = await applyClaudeCodeApprovals(session, writer);
           if (outcome) return outcome;
         }
         const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
@@ -1176,6 +1208,27 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             signal,
           );
           reply = pgTextSafe(text);
+          const replyCheck = await deps.replyCheck?.({
+            surfaceName: "web",
+            guidance: turnGuidance(resolution.guidance, undefined),
+            input: input.text,
+            turn: {
+              tenant,
+              actorId: actor.id,
+              scopeLabel: scopeId,
+              sessionId: session.id,
+              runId: input.runId,
+              cancel: signal,
+            },
+          });
+          if (replyCheck?.enforce && (await replyCheck.check(reply)))
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "QM's reply check requires a revision. Try rephrasing your request.",
+            };
+          if (replyCheck && !replyCheck.enforce)
+            void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
         } catch (error) {
           audit({ action: "model.claude-code", resource: session.id, status: "refused" });
           if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };

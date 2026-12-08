@@ -272,6 +272,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       ? {
           ...turn,
           model: turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+          ...(turn.model && turn.model !== CLAUDE_CODE_MODEL ? { claudeCodeFallbackModel: turn.model } : {}),
           midTurn: "queue",
         }
       : turn,

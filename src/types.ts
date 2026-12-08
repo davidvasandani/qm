@@ -492,6 +492,7 @@ export interface TurnRequest {
   attachments?: IncomingAttachment[];
   inboundNotes?: string[];
   model?: string;
+  claudeCodeFallbackModel?: string;
   thinkingLevel?: string;
   fastMode?: boolean;
   readOnly?: boolean;

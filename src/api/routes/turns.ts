@@ -1,7 +1,7 @@
 import { fromJSONSchema, z, ZodObject } from "zod";
 import type { ClientToolDeclaration, SurfaceBriefing, TurnRequest } from "../../types.ts";
 import { promptText } from "../../util/text.ts";
-import { isClaudeCodeModel } from "../../model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { samePerson } from "../../directory/person.ts";
 import { isTerminal } from "../../runs/run-store.ts";
 import { sendJson } from "../http.ts";
@@ -114,6 +114,7 @@ function sanitizedTurnRequest(body: TurnRequest): { request: TurnRequest } | { e
     cronScript: _cronScript,
     infrequentCron: _infrequentCron,
     redeliveryKey: _redeliveryKey,
+    claudeCodeFallbackModel: _claudeCodeFallbackModel,
     ...safeBody
   } = body;
   if (typeof safeBody.idempotencyKey === "string" && safeBody.idempotencyKey.startsWith("slack:"))
@@ -161,7 +162,15 @@ export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<vo
   const wantAsync = url.searchParams.get("async") === "1" || body.async === true;
   const sanitized = sanitizedTurnRequest(body);
   if ("error" in sanitized) return sendJson(res, 400, { error: "bad_request", message: sanitized.error });
-  const result = await app.turn({ ...sanitized.request, async: wantAsync });
+  const result = await app.turn({
+    ...sanitized.request,
+    ...(ownerClaudeCode &&
+    body.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
+    typeof body.claudeCodeFallbackModel === "string"
+      ? { claudeCodeFallbackModel: body.claudeCodeFallbackModel }
+      : {}),
+    async: wantAsync,
+  });
   if (result.status === "queued") return sendJson(res, 202, result);
   const status = result.status === "refused" ? 403 : 200;
   return sendJson(res, status, result);

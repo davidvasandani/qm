@@ -91,6 +91,11 @@ try {
     testConfig({ anthropicApiKey: undefined, signingSecret: "claude-code-web-signing-secret-0123456" }),
     {
       canClaimRuns: () => claimRuns,
+      decisionBackend: {
+        async choose() {
+          return { "cli-reply-check": { revise: 1, keep: 0 } };
+        },
+      },
     },
   );
   built.runtime.start();
@@ -194,6 +199,21 @@ try {
   const recovered = await built.runs.waitFor(retried.id, 20_000);
   assert.equal(recovered.result?.status === "ok" ? recovered.result.reply : undefined, "reply from CLI");
 
+  claimRuns = false;
+  const claimThread = () => `web:alice:${randomUUID()}`;
+  const pending = await Promise.all([
+    post("alice", { threadRef: claimThread() }),
+    post("alice", { threadRef: claimThread() }),
+  ]);
+  assert.ok(pending.every((response) => response.status === 202));
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  const metered = await post("alice", { threadRef: claimThread() }, "/api/turn", "desktop");
+  assert.equal(metered.status, 202);
+  const claims = await built.runs.claim("cli-slot-test", 10_000, 3);
+  assert.equal(claims.length, 2);
+  assert.equal(claims.filter((run) => isClaudeCodeModel(run.request.model)).length, 1);
+  for (const run of claims) await built.runs.complete(run.id, run.leaseToken!, { status: "silent" });
+  claimRuns = true;
   const newThread = `web:alice:${randomUUID()}`;
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
   assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
@@ -239,11 +259,12 @@ try {
   claimRuns = false;
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
-  const browserSecond = await post("alice", { threadRef: newMixedThread });
+  const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });
   claimRuns = true;
   const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
   assert.equal(firstRegular.result?.status, "ok");
   assert.equal(secondRegular.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
   assert.equal(secondRegular.result?.status, "ok");
   assert.notEqual(secondRegular.result?.reply, "reply from CLI");
   const sharedThread = `web:alice:${randomUUID()}`;
@@ -310,6 +331,30 @@ try {
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
+  await unlink(join(home, "signed-out"));
+  if (built.decisions) {
+    const by = { actorId: "alice" };
+    await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
+    await built.decisions.saveRule(
+      testTenant,
+      {
+        id: "cli-reply-check",
+        hook: "turn_end",
+        question: "Should the draft be revised?",
+        options: {
+          keep: { description: "Keep", action: "keep" },
+          revise: { description: "Revise", action: "retry", message: "Revise the draft" },
+        },
+        model: { provider: "gw", model: "test" },
+        mode: "enforce",
+        onError: "keep",
+      },
+      by,
+    );
+    const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(checked.result?.status, "refused");
+    assert.match(checked.result.reason ?? "", /reply check requires a revision/);
+  }
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

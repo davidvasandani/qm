@@ -473,6 +473,9 @@ export function createTurnMethods(
         ...(req.attachments?.length ? { attachments: req.attachments } : {}),
         ...(req.inboundNotes?.length ? { inboundNotes: req.inboundNotes } : {}),
         ...((!individualAuth || req.surface === "web") && req.model ? { model: req.model } : {}),
+        ...(req.model === AUTOMATIC_CLAUDE_CODE_MODEL && req.claudeCodeFallbackModel
+          ? { claudeCodeFallbackModel: req.claudeCodeFallbackModel }
+          : {}),
         ...turnModelOptions({ ...req, automated }),
         ...(req.readOnly ? { readOnly: true } : {}),
         ...(privateRequest

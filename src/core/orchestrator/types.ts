@@ -116,6 +116,7 @@ export interface OrchestratorDeps {
   userModelCredentials?: UserModelCredentialStore;
   brandingDefault?: OrgBranding;
   surfaces: SurfaceRegistry;
+  validateClaudeCodeFallback?: (request: TurnRequest, actorId: string, individual: boolean) => Promise<string | null>;
   resolveSessionRuntime?: (route: SessionRoute) => Promise<RuntimeChoice>;
   sessions: SessionStore;
   sessionStateBus?: SessionStateBus;
