@@ -144,7 +144,7 @@ export async function runtimeConfigBody(
   const effective = purpose
     ? await resolveRuntimeChoice(config, org, scope, fallback, requested, undefined, purpose)
     : (scopeOverride ?? orgDefault);
-  const verifyAnthropic = resolveModel(requested?.modelId ?? effective.modelId)?.provider === "anthropic";
+  const verifyAnthropic = !purpose || resolveModel(requested?.modelId ?? effective.modelId)?.provider === "anthropic";
   const managedKeys = (await ctx.deps.modelCredentials?.availability(verifyAnthropic)) ?? configuredKeys;
   const purposeDefault = purpose ? await config.getPurposeRuntimeDurable(purpose) : undefined;
   const selected = [orgDefault, scopeOverride, effective, purposeDefault].filter((choice) => choice != null);

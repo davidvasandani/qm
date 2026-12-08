@@ -15,6 +15,7 @@ import { createModelCredentialStore, type StoredModelCredential } from "../src/m
 import { getRequiredModel, modelServiceable, resolveModel } from "../src/model/pi-models.ts";
 import { MODEL_REGISTRY } from "../src/model/model-registry.ts";
 import { testMap } from "./support/test-database.ts";
+import { runtimeConfigBody } from "../src/api/runtime-config.ts";
 import { personalScope } from "../src/types.ts";
 
 const buildApp = (...args: Parameters<typeof buildProductionApp>) => stopAtEnd(buildProductionApp(...args));
@@ -702,6 +703,14 @@ test("a metered Anthropic route can verify a historic key while the backfill is 
   });
   assert.equal((await credentials.availability()).openai, true);
   assert.equal(reads, 0);
-  assert.equal((await credentials.availability(true)).anthropic, true);
+  const { built, close } = start();
+  t.after(close);
+  const picker = await runtimeConfigBody(
+    { deps: { config: built.config, modelCredentials: credentials, baseModelDefault: "gpt-5.6-sol" } },
+    personalScope("alice"),
+  );
+  assert.equal(picker.effective.modelId, "gpt-5.6-sol");
+  assert.ok(picker.models.some((model) => resolveModel(model)?.provider === "anthropic"));
+  assert.equal((await credentials.availability()).anthropic, true);
   assert.equal(reads, 1);
 });

@@ -66,7 +66,22 @@ export function createModelCredentialStore(input: {
     if (saved?.disabled) return null;
     const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
     if (filterLegacy && saved?.legacyClaudeSubscription) return null;
-    const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
+    const secretEnc = saved?.secretEnc;
+    const key = secretEnc ? await secrets.get(secretEnc) : input.fallback?.[provider]?.trim();
+    if (filterLegacy && key && secretEnc && saved.legacyClaudeSubscription === undefined) {
+      const legacy = isClaudeSubscriptionToken(key);
+      await input.backing
+        .update("anthropic", (current) =>
+          current.secretEnc === secretEnc && current.legacyClaudeSubscription === undefined
+            ? { ...current, legacyClaudeSubscription: legacy }
+            : current,
+        )
+        .catch((error: unknown) => {
+          console.warn("[model] Could not record the stored Anthropic credential type", {
+            reason: credentialReadFailure(error),
+          });
+        });
+    }
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
 
@@ -75,16 +90,8 @@ export function createModelCredentialStore(input: {
       if (legacyClaudeOAuthEnabled()) return;
       const saved = await record("anthropic");
       if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return;
-      const secretEnc = saved.secretEnc;
       try {
-        const key = await secrets.get(secretEnc);
-        if (!key) return;
-        const legacy = isClaudeSubscriptionToken(key);
-        await input.backing.update("anthropic", (current) =>
-          current.secretEnc === secretEnc && current.legacyClaudeSubscription === undefined
-            ? { ...current, legacyClaudeSubscription: legacy }
-            : current,
-        );
+        await resolve("anthropic", saved);
       } catch (error) {
         console.warn("[model] Could not classify the stored Anthropic credential", {
           reason: credentialReadFailure(error),

@@ -111,6 +111,18 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       }),
     );
     assert.equal(await store.runs.personWaiting(Date.now()), false);
+    const decline = await withTenant(A, async () =>
+      store.runs.enqueue({
+        sessionId: "cli-decline",
+        request: { ...turn(A), model: "claude-code", approval: { requestId: "held", approved: false } },
+      }),
+    );
+    assert.equal(await store.runs.personWaiting(Date.now()), true);
+    const [declined] = await store.runs.claim("cli-decline-worker", 60_000, 2);
+    assert.ok(declined?.leaseToken);
+    assert.equal(declined.id, decline.run.id);
+    await withTenant(A, () => store.runs.complete(declined.id, declined.leaseToken!, { status: "silent" }));
+
     for (const claim of [first, second]) {
       await withTenant(claim.tenant_id, async () => {
         const run = await store.runs.get(claim.id);
