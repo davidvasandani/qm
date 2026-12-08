@@ -689,6 +689,44 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       )
         return { status: "refused", reason: "Start a new chat for this request. This chat uses Claude Code." };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
+      const priorClaudeItems =
+        wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat && input.runId
+          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
+          : [];
+      const priorClaudeUser = priorClaudeItems.find(isUserItem);
+      const priorClaudeReply = priorClaudeItems.find(isAgentReply);
+      if (storedSession && priorClaudeReply?.text) {
+        const recoverySignal = AbortSignal.any(
+          [input.cancel, input.shutdown].filter((value): value is AbortSignal => !!value),
+        );
+        try {
+          const recovered = await withPrivateClaudeCodeSession(
+            deps,
+            storedSession.id,
+            scopeId,
+            actor.id,
+            recoverySignal,
+            async (): Promise<TurnResult> => ({
+              status: "ok",
+              sessionId: storedSession.id,
+              reply: priorClaudeReply.text!,
+              sourceUserSeq: priorClaudeUser?.seq,
+              sourceAssistantEntrySeq: priorClaudeReply.seq,
+            }),
+          );
+          return (
+            recovered ?? {
+              status: "refused",
+              sessionId: storedSession.id,
+              reason: "Claude Code requires a private personal chat.",
+            }
+          );
+        } catch (error) {
+          if (input.shutdown?.aborted) return { status: "queued", sessionId: storedSession.id };
+          if (input.cancel?.aborted) return { status: "silent", sessionId: storedSession.id, stopped: true };
+          throw error;
+        }
+      }
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         wantsClaudeCode &&
@@ -997,40 +1035,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
         };
       };
-      const priorClaudeItems =
-        claudeSignal && storedSession && input.runId
-          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
-          : [];
-      const priorClaudeUser = priorClaudeItems.find(isUserItem);
-      const priorClaudeReply = priorClaudeItems.find(isAgentReply);
-      if (claudeSignal && storedSession && priorClaudeReply?.text) {
-        try {
-          const recovered = await withPrivateClaudeCodeSession(
-            deps,
-            storedSession.id,
-            scopeId,
-            actor.id,
-            claudeSignal,
-            async (): Promise<TurnResult> => ({
-              status: "ok",
-              sessionId: storedSession.id,
-              reply: priorClaudeReply.text!,
-              sourceUserSeq: priorClaudeUser?.seq,
-              sourceAssistantEntrySeq: priorClaudeReply.seq,
-            }),
-          );
-          return (
-            recovered ?? {
-              status: "refused",
-              sessionId: storedSession.id,
-              reason: "Claude Code requires a private personal chat.",
-            }
-          );
-        } catch (error) {
-          if (!claudeSignal.aborted) throw error;
-          return cancelledClaudeTurn(storedSession.id);
-        }
-      }
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,

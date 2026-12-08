@@ -465,6 +465,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     );
   }
 
+  function openRegularChat(): void {
+    if (ctx.chat.state.sessionId) ctx.chat.newChat();
+    ctx.chat.useRegularChat();
+  }
+
   function currentModelOption(): ModelOption | undefined {
     if (!options.prepareSubmit && !options.slack) {
       if (
@@ -704,6 +709,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
+        <button type="button" @click=${openRegularChat}>Start regular chat</button>
         ${ctx.chat
           .activePendingApprovals()
           .map(
@@ -791,7 +797,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         : undefined;
     const runtimeControls =
       selectedModel === claudeCodeOption
-        ? html`<span>${claudeCodeOption.label}</span>`
+        ? html`<span>${claudeCodeOption.label}</span>
+            <button type="button" @click=${openRegularChat}>
+              ${ctx.chat.state.sessionId ? "Start regular chat" : "Use regular chat"}
+            </button>`
         : modelPicker.render(agent, selectedModel, inputBlocked, routed);
     return html`
       <form

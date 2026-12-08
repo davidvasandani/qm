@@ -560,11 +560,16 @@ try {
     { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
   );
   await built.sessions.append(replayWriter, { kind: "AgentMessage", text: "already saved" });
+  delete process.env.CLAUDE_CODE_BIN;
   claimRuns = true;
-  assert.ok(await built.runs.releaseLease(replayId, replayLease.leaseToken));
-  const replayed = await built.runs.waitFor(replayId, 20_000);
-  assert.equal(replayed.result?.status, "ok");
-  assert.equal(replayed.result.reply, "already saved");
+  try {
+    assert.ok(await built.runs.releaseLease(replayId, replayLease.leaseToken));
+    const replayed = await built.runs.waitFor(replayId, 20_000);
+    assert.equal(replayed.result?.status, "ok");
+    assert.equal(replayed.result.reply, "already saved");
+  } finally {
+    process.env.CLAUDE_CODE_BIN = bin;
+  }
 
   const queuedThread = claimThread();
   await writeFile(pauseFile, "");
