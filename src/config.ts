@@ -1,3 +1,4 @@
+import { isTenantId } from "./tenants/context.ts";
 import { isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
 import { isClaudeSubscriptionToken, usableAnthropicKey } from "./model/claude-subscription.ts";
@@ -448,8 +449,10 @@ function vaultEnv(env: NodeJS.ProcessEnv): Pick<Config, "vault"> {
 }
 
 export function claudeCodeConfig(env = process.env) {
-  const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner } = env;
-  if (!bin && !home && !owner && !env.CLAUDE_CODE_CONCURRENCY) return undefined;
+  const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner, CLAUDE_CODE_TENANT: tenant } = env;
+  if (!bin && !home && !owner && !tenant && !env.CLAUDE_CODE_CONCURRENCY) return undefined;
+  if (tenant !== undefined && !isTenantId(tenant))
+    throw new Error("CLAUDE_CODE_TENANT must be a lowercase tenant UUID.");
   if (
     !bin ||
     !isAbsolute(bin) ||
@@ -460,7 +463,18 @@ export function claudeCodeConfig(env = process.env) {
   ) {
     throw new Error("Claude Code requires absolute binary and home paths, an owner, and concurrency 1.");
   }
-  return { bin, home, owner: owner.trim(), path: env.PATH };
+  return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
+}
+
+let claudeCodeBootTenant: string | undefined;
+
+export function bindClaudeCodeTenant(tenant: string | undefined): void {
+  claudeCodeBootTenant = tenant;
+}
+
+export function claudeCodeForTenant(tenant: string) {
+  const config = claudeCodeConfig();
+  return config && (config.tenant ?? claudeCodeBootTenant) === tenant ? config : undefined;
 }
 
 export function legacyClaudeOAuthEnabled(env = process.env): boolean {

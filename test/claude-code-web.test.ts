@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { claudeCodePrompt } from "../src/model/claude-code-cli.ts";
@@ -60,7 +61,12 @@ try {
   await chmod(bin, 0o700);
   const authMethod = join(home, "auth-method");
   await writeFile(authMethod, "claude.ai");
-  const env = { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: "alice" };
+  const env = {
+    CLAUDE_CODE_BIN: bin,
+    CLAUDE_CODE_HOME: home,
+    CLAUDE_CODE_OWNER: "alice",
+    CLAUDE_CODE_TENANT: TEST_TENANT,
+  };
   for (const [key, value] of Object.entries(env)) {
     const prior = process.env[key];
     process.env[key] = value;
@@ -113,6 +119,10 @@ try {
   assert.equal(((await owner.json()) as { modelAuthConnected: boolean }).modelAuthConnected, true);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
+  process.env.CLAUDE_CODE_TENANT = randomUUID();
+  assert.equal(await status("alice"), undefined);
+  assert.equal((await post("alice", { model: "claude-code" })).status, 403);
+  process.env.CLAUDE_CODE_TENANT = TEST_TENANT;
   await assert.rejects(readFile(authChecks), { code: "ENOENT" });
   assert.deepEqual(await Promise.all([status("alice"), status("alice")]), ["ready", "ready"]);
   assert.equal(await readFile(authChecks, "utf8"), "check\n");
@@ -161,7 +171,10 @@ try {
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
   assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
-  const desktop = await post("alice", { threadRef: newThread }, "/api/turn", "desktop").then(waitFor);
+  const active = await post("alice", { threadRef: newThread });
+  const desktopSend = await post("alice", { threadRef: newThread, midTurn: "steer" }, "/api/turn", "desktop");
+  const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
+  assert.notEqual(activeRun.id, desktop.id);
   assert.notEqual(desktop.request.model, "claude-code");
   const newSession = await built.sessions.getByThread(newThread);
   assert.ok(newSession);

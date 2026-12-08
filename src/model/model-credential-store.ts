@@ -104,7 +104,7 @@ export function createModelCredentialStore(input: {
               saved?.legacyClaudeSubscription === undefined
                 ? await resolve(provider, saved).then(Boolean, () => {
                     console.warn("[model] Could not classify the stored Anthropic credential");
-                    return !!saved?.secretEnc;
+                    return false;
                   })
                 : !saved.disabled && !saved.legacyClaudeSubscription;
           if (saved)

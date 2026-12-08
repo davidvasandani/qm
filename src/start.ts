@@ -31,7 +31,7 @@ import { createWebEvents } from "./api/routes/web-events.ts";
 import { webMeConfig } from "./api/routes/web-me.ts";
 import { createWebShell } from "./web/shell.ts";
 import { resolveBranding } from "./resolution/branding.ts";
-import { orgScope } from "./config.ts";
+import { bindClaudeCodeTenant, orgScope } from "./config.ts";
 import { createBrandingCache, type OrgBranding } from "../plugins/chassis/src/branding.ts";
 
 function tenantBranding(load: () => Promise<OrgBranding>): () => Promise<OrgBranding> {
@@ -72,6 +72,7 @@ export async function startQm(
       console.error(`[scheduler] misconfiguration: could not install the cron job queue: ${errMessage(error)}`);
     });
   const tenant = await bindBootTenant(() => readBootTenant(config.databaseUrl!));
+  bindClaudeCodeTenant(tenant);
   const slackConfig = slackPluginConfigFromEnv(env);
   const slackApiUrl = env.SLACK_API_URL?.trim() ? normalizeSlackApiUrl(env.SLACK_API_URL.trim()) : undefined;
   let slackEnvironmentState: "absent" | "configured" | "partial" =

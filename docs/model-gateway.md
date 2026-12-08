@@ -122,16 +122,17 @@ IDs above preserve routing, authorization, pricing, and saved selections.
 
 A single-process deployment can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together.
 
-| Variable                  | Value                                                                   |
-| ------------------------- | ----------------------------------------------------------------------- |
-| `CLAUDE_CODE_BIN`         | Absolute path to the official `claude` executable                       |
-| `CLAUDE_CODE_HOME`        | Absolute path to a private, dedicated home owned by the QM service user |
-| `CLAUDE_CODE_OWNER`       | The owner's authenticated QM principal ID                               |
-| `CLAUDE_CODE_CONCURRENCY` | `1`, the default                                                        |
+| Variable                  | Value                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_BIN`         | Absolute path to the official `claude` executable                                 |
+| `CLAUDE_CODE_HOME`        | Absolute path to a private, dedicated home owned by the QM service user           |
+| `CLAUDE_CODE_OWNER`       | The owner's authenticated QM principal ID                                         |
+| `CLAUDE_CODE_TENANT`      | Tenant UUID. A single-tenant deployment defaults to the tenant loaded at startup. |
+| `CLAUDE_CODE_CONCURRENCY` | `1`, the default                                                                  |
 
 The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The authenticated owner’s AI access settings and chat report profile failures. Service readiness remains independent of the CLI profile. The CLI reads its own profile. QM stores chat messages in the normal session transcript.
 
-New personal browser conversations and the owner's default DM use this connection automatically. They support text only. Channels, shared threads, desktop and mobile clients, and background runs keep their regular routing. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
+New personal browser conversations use this connection automatically. A conversation with existing messages keeps the route that started it. They support text only. Channels, shared threads, desktop and mobile clients, and background runs keep their regular routing. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
 
 The legacy Claude subscription login is disabled by default when Claude Code is configured. Deployments without Claude Code retain their previous default. The `ENABLE_LEGACY_CLAUDE_OAUTH` variable can override either default.
 

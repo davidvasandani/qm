@@ -1,5 +1,5 @@
 import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../model/claude-code-cli.ts";
-import { claudeCodeConfig } from "../config.ts";
+import { claudeCodeForTenant } from "../config.ts";
 import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
@@ -668,7 +668,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (admissionRefusal) return admissionRefusal;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
-      const claudeCode = input.model === CLAUDE_CODE_MODEL ? claudeCodeConfig() : undefined;
+      const claudeCode = input.model === CLAUDE_CODE_MODEL ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         input.model === CLAUDE_CODE_MODEL &&
         (!claudeCode ||

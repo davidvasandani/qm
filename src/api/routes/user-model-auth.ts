@@ -1,6 +1,6 @@
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { checkClaudeCodeAuth } from "../../model/claude-code-cli.ts";
-import { claudeCodeConfig } from "../../config.ts";
+import { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
 import { legacyClaudeOAuthEnabled } from "../../config.ts";
 import type { ModelProvider } from "../../model/provider-endpoints.ts";
@@ -13,7 +13,7 @@ import {
 import { errMessage } from "../../util/errors.ts";
 import { sendJson } from "../http.ts";
 import { validateProviderApiKey } from "./admin/model-providers.ts";
-import { withActor, type ApiCtx, type Route } from "./route.ts";
+import { withActor, tenantOf, type ApiCtx, type Route } from "./route.ts";
 import { audit } from "./shared.ts";
 
 function caller(ctx: ApiCtx): string | null {
@@ -57,7 +57,7 @@ async function sendModelAuthStatus(
   principal: string,
   status: Awaited<ReturnType<typeof modelAuthStatus>>,
 ) {
-  const cli = claudeCodeConfig();
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
   const claudeCode =
     !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
       ? await checkClaudeCodeAuth(cli).then(

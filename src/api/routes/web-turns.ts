@@ -7,7 +7,7 @@ import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type TurnRequest } from "../../types.ts";
 import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
-import { claudeCodeConfig } from "../../config.ts";
+import { claudeCodeForTenant } from "../../config.ts";
 import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
@@ -263,7 +263,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
-  const cli = claudeCodeConfig();
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
   const ownerCandidate =
     !approval &&
     !!cli &&
@@ -273,7 +273,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const stored = ownerCandidate ? await ctx.deps.sessions.getByThread(threadRef) : null;
   const eligibleSession = !stored || isPersonalClaudeCodeSession(stored, personalScope(user));
   const firstMessage =
-    stored && eligibleSession && p.model !== CLAUDE_CODE_MODEL && threadRef !== `web:${user}:default`
+    stored && eligibleSession && p.model !== CLAUDE_CODE_MODEL
       ? (
           await ctx.deps.sessions.getItems(stored.id, {
             messagesOnly: true,
@@ -333,7 +333,7 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
-  const cli = claudeCodeConfig();
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
   return submitTurn(
     ctx,
     {

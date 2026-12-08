@@ -3,7 +3,7 @@ import { analyticsHookConfig } from "../../../plugins/chassis/src/analytics-conf
 import { browserErrorConfig } from "../../../plugins/chassis/src/browser-error-config.ts";
 import { parseSuggestedActivities, type SuggestedActivity } from "../../../plugins/chassis/src/suggested-activities.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
-import { claudeCodeConfig, orgId } from "../../config.ts";
+import { claudeCodeForTenant, orgId } from "../../config.ts";
 import { starterActivities } from "../../suggestions/company-seeds.ts";
 import { resolveBranding } from "../../resolution/branding.ts";
 import { swallowAs } from "../../util/errors.ts";
@@ -71,7 +71,9 @@ async function me(ctx: ApiCtx): Promise<void> {
     ],
   );
   const claudeCode =
-    !actor.imp && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(claudeCodeConfig()?.owner, user);
+    !actor.imp &&
+    clientSurfaceOf(ctx.req.headers) === "browser" &&
+    samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
   const slackConnected = Boolean(slackInstalled);
   const generated = Boolean(deps.suggestedActivities);
   return sendJson(res, 200, {
