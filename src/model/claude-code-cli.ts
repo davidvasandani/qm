@@ -202,6 +202,17 @@ type ChatMessage = { role: "user" | "assistant"; text: string | null };
 
 const MAX_PROMPT_BYTES = 512 * 1024;
 
+function fittingHistoryStart(length: number, fits: (start: number) => boolean): number {
+  let start = 0;
+  let end = length;
+  while (start < end) {
+    const next = Math.floor((start + end) / 2);
+    if (fits(next)) end = next;
+    else start = next + 1;
+  }
+  return start;
+}
+
 export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
@@ -232,9 +243,8 @@ export async function claudeCodePrompt(
     candidates.push(message);
   }
   const chronological = candidates.reverse();
-  let start = 0;
-  while (start < chronological.length && countTokens(envelope(chronological.slice(start))) > maxTokens) start++;
-  const prior = chronological.slice(start);
+  const fits = (start: number) => countTokens(envelope(chronological.slice(start))) <= maxTokens;
+  const prior = fits(0) ? chronological : chronological.slice(fittingHistoryStart(chronological.length, fits));
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
@@ -257,14 +267,7 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;
-  let start = 1;
-  let end = history.length;
-  while (start < end) {
-    const next = Math.floor((start + end) / 2);
-    if (fits(envelope(next))) end = next;
-    else start = next + 1;
-  }
-  return envelope(start);
+  return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }
 
 export async function runClaudeCode(

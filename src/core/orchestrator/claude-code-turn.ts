@@ -181,7 +181,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       return {
         status: "refused",
         sessionId: session.id,
-        reason: "This message exceeds the Claude Code chat context limit.",
+        reason: "This message exceeds the Claude Code context budget or QM’s 512 KiB prompt limit.",
       };
     if (historyUnavailable)
       return {
