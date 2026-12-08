@@ -527,8 +527,11 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
     approval: { requestId: cliApprovalId, approved: true },
     async: true,
   });
-  assert.ok(cliApproval.status === "queued" && cliApproval.runId !== cli.run.id && !cliApproval.steered);
+  assert.ok(
+    cliApproval.status === "queued" && cliApproval.runId && cliApproval.runId !== cli.run.id && !cliApproval.steered,
+  );
   assert.deepEqual(await pend(cli.run.id), []);
+  assert.ok(await built.runs.withdraw(cliApproval.runId));
   await done(cli);
   const origThread = `slack:${cid}:${crypto.randomUUID()}`;
   await built.app.upsertChannels(ch, both, Date.now() + 30, [cid]);

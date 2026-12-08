@@ -206,6 +206,7 @@ try {
   );
   assert.ok(finished.result?.sessionId);
   assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  assert.deepEqual(await built.app.regenerateTitle(finished.result.sessionId, "alice"), { title: "hello" });
   await built.config.setIndividualModelAuth(false);
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
   assert.ok(privateFork);
@@ -549,6 +550,24 @@ try {
       await delay(20);
     }
     await access(join(home, "chat-active"));
+    const forged = await built.app.signalRun(
+      runId,
+      {
+        kind: "steer",
+        text: "hello",
+        request: {
+          surface: "web",
+          clientSurface: "browser",
+          model: "claude-code",
+          actor: { externalId: "alice" },
+          conversation: { kind: "dm", threadRef: queuedThread },
+          origin: { kind: "human" },
+          text: "hello",
+        },
+      },
+      "alice",
+    );
+    assert.deepEqual(forged, { accepted: false, reason: "not_steerable" });
     const signal = await post("alice", { kind: "steer", text: "hello" }, `/api/runs/${runId}/signal`);
     assert.equal(signal.status, 200, await signal.clone().text());
     queuedRunId = ((await signal.json()) as { queuedRunId: string }).queuedRunId;

@@ -26,13 +26,13 @@ export function createSessionTitles(deps: {
     sessionId: string,
     scopeId: ScopeId,
     transcript: string,
-    opts: { principalId?: string; fallbackText?: string } = {},
+    opts: { principalId?: string; fallbackText?: string; generate?: boolean } = {},
   ): Promise<string | undefined> {
-    const { principalId, fallbackText } = opts;
+    const { principalId, fallbackText, generate = true } = opts;
     if (!transcript.trim()) return undefined;
     let title: string | undefined;
     try {
-      title = await deps.agent.generateTitle?.(transcript);
+      if (generate) title = await deps.agent.generateTitle?.(transcript);
     } catch (e) {
       recordErrorInBinding(
         deps.errors,

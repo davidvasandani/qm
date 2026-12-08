@@ -162,15 +162,18 @@ export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<vo
   const wantAsync = url.searchParams.get("async") === "1" || body.async === true;
   const sanitized = sanitizedTurnRequest(body);
   if ("error" in sanitized) return sendJson(res, 400, { error: "bad_request", message: sanitized.error });
-  const result = await app.turn({
-    ...sanitized.request,
-    ...(ownerClaudeCode &&
-    body.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
-    typeof body.claudeCodeFallbackModel === "string"
-      ? { claudeCodeFallbackModel: body.claudeCodeFallbackModel }
-      : {}),
-    async: wantAsync,
-  });
+  const result = await app.turn(
+    {
+      ...sanitized.request,
+      ...(ownerClaudeCode &&
+      body.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
+      typeof body.claudeCodeFallbackModel === "string"
+        ? { claudeCodeFallbackModel: body.claudeCodeFallbackModel }
+        : {}),
+      async: wantAsync,
+    },
+    ownerClaudeCode ? { ownerClaudeCode } : undefined,
+  );
   if (result.status === "queued") return sendJson(res, 202, result);
   const status = result.status === "refused" ? 403 : 200;
   return sendJson(res, status, result);
