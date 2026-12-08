@@ -396,6 +396,18 @@ try {
   assert.equal(inboundTimeout.result?.status, "refused");
   assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
   assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  const declineThread = claimThread();
+  const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);
+  const declineId = beforeDisable.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(declineId);
+  for (const key of Object.keys(env)) delete process.env[key];
+  try {
+    const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`).then(waitFor);
+    assert.equal(declined.result?.status, "refused");
+    assert.match(declined.result.reason ?? "", /declined/i);
+  } finally {
+    Object.assign(process.env, env);
+  }
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
@@ -481,4 +493,16 @@ test("history screening never reconstructs a flagged combination from individual
     const result = await screenClaudeCodeHistory(messages, "policy", cache, classify);
     assert.equal(result.allowed.size, 1);
   }
+});
+
+test("history screening evaluates combinations across the former batch boundary", async () => {
+  const messages = ["first", ...Array.from({ length: 16 }, (_, i) => String(i)), "last"];
+  const result = await screenClaudeCodeHistory(
+    messages,
+    "policy",
+    new LRUCache<string, boolean>({ max: 16 }),
+    async (batch) => (batch.includes("first") && batch.includes("last") ? "flagged" : "clean"),
+  );
+  assert.ok(result.allowed.size > 0);
+  assert.ok(!(result.allowed.has("first") && result.allowed.has("last")));
 });

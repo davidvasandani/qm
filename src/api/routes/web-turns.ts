@@ -346,7 +346,8 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
-  const cli = claudeCodeForTenant(tenantOf(ctx).id);
+  const declinesHeldInput = p.approved === false && record.kind === "input";
+  const cli = declinesHeldInput ? undefined : claudeCodeForTenant(tenantOf(ctx).id);
   return submitTurn(
     ctx,
     {
@@ -355,7 +356,7 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
       clientSurface: clientSurfaceOf(ctx.req.headers),
       ...(idempotencyKey ? { idempotencyKey } : {}),
     },
-    !!cli && samePerson(cli.owner, user),
+    declinesHeldInput || (!!cli && samePerson(cli.owner, user)),
   );
 }
 

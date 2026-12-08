@@ -27,7 +27,7 @@ import { createApprovalContinuation } from "./triggers/approval-continuation.ts"
 import { createRenderDeployProvider, type StoredRenderDeploy } from "./deploy/render-deploy-provider.ts";
 import { createRenderDeployArtifacts, type StoredRenderDeployCredential } from "./deploy/render-deploy-artifacts.ts";
 import { createRenderAppStorage, type StoredRenderAppStorage } from "./deploy/render-app-storage.ts";
-import { createVaultSecretStores } from "./credentials/vault-secret-store.ts";
+import { createVaultSecretStores, VaultError } from "./credentials/vault-secret-store.ts";
 import { createEncryptedSecretStore, type SecretStoreFactory } from "./credentials/secret-store.ts";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
@@ -1453,9 +1453,15 @@ export function buildApp(
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
       modelCredentials.resolve("anthropic").catch((error: unknown) => {
         if (legacyClaudeOAuthEnabled()) throw error;
-        console.warn("[model] Could not load the Anthropic credential", {
-          errorType: error instanceof Error ? error.name : "unknown",
-        });
+        const detail = errMessage(error);
+        let reason = "credential backend read failed";
+        if (error instanceof VaultError) reason = `Vault HTTP ${error.status}`;
+        else if (/VAULT_ADDR is not set|Vault token auth needs/.test(detail)) reason = "Vault is not configured";
+        else if (/malformed encrypted secret|authenticate data/.test(detail))
+          reason = "encrypted credential could not be decoded";
+        else if (error instanceof TypeError && detail === "fetch failed")
+          reason = "credential backend connection failed";
+        console.warn("[model] Could not load the Anthropic credential", { reason });
         return null;
       }),
       modelCredentials.resolve("openai"),

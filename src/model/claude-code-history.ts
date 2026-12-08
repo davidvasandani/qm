@@ -35,7 +35,6 @@ export async function* claudeCodeHistory(
 }
 
 type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable";
-const SCREENING_BATCH_SIZE = 16;
 
 export async function screenClaudeCodeHistory(
   messages: readonly string[],
@@ -43,7 +42,6 @@ export async function screenClaudeCodeHistory(
   cache: LRUCache<string, boolean>,
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
 ): Promise<{ allowed: ReadonlySet<string>; unavailable: boolean }> {
-  const allowed = new Set<string>();
   let unavailable = false;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = hashId([policyKey, JSON.stringify(batch)], 64);
@@ -71,8 +69,6 @@ export async function screenClaudeCodeHistory(
     return left.length >= right.length ? left : right;
   }
 
-  for (let index = 0; index < messages.length && !unavailable; index += SCREENING_BATCH_SIZE) {
-    for (const message of await review(messages.slice(index, index + SCREENING_BATCH_SIZE))) allowed.add(message);
-  }
+  const allowed = new Set(await review(messages));
   return { allowed, unavailable };
 }
