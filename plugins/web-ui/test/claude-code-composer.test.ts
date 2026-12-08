@@ -160,3 +160,55 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     await h.close();
   }
 });
+
+test("Fire and Forget shows and sends the regular model in an owner chat", async () => {
+  let sent: { model?: string; fireAndForget?: boolean } | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") {
+        sent = JSON.parse(String(init?.body));
+        return Response.json({ status: "queued", runId: "fire-1" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const threadRef = conversation.newChat();
+    await settle(
+      () => conversation.state.threadRef === threadRef && conversation.state.claudeCodeRoute === "claude-code",
+    );
+    assert.equal(conversation.state.sessionId, null);
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    conversation.armFireAndForget();
+    assert.equal(conversation.state.fireAndForget, true);
+    assert.notEqual(conversation.composer.currentModelOption()?.model.id, "claude-code");
+    await settle(
+      () => conversation.state.host?.querySelector(".send-btn")?.getAttribute("aria-label") === "Fire and forget",
+    );
+    const host = conversation.state.host!;
+    assert.doesNotMatch(host.querySelector(".composer-left")?.textContent ?? "", /Claude Code/);
+    const input = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    input.value = "fire this";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(() => !!sent);
+    assert.equal(sent?.fireAndForget, true);
+    assert.ok(sent?.model);
+    assert.notEqual(sent?.model, "claude-code");
+  } finally {
+    await h.close();
+  }
+});

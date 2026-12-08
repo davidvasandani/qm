@@ -105,10 +105,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     };
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
-    if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
-      const outcome = await applyApprovals(session, writer);
-      if (outcome) return outcome;
-    }
     const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
     const priorReply = turnItems.find(isAgentReply);
     if (priorReply?.text && (await whilePrivate(async () => true))) {
@@ -203,6 +199,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
       };
+    if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
+      const outcome = await applyApprovals(session, writer);
+      if (outcome) return outcome;
+    }
     const user =
       priorUser ??
       (await whilePrivate(() =>

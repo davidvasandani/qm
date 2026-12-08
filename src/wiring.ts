@@ -1434,7 +1434,13 @@ export function buildApp(
     ]),
   );
   const stopSettingsLoad = onTenantLoad(
-    () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
+    () =>
+      Promise.all([
+        loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
+        directModelCredentials
+          .backfillLegacyAnthropicCredential()
+          .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined)),
+      ]),
     TENANT_SETTINGS_REFRESH_MS,
   );
   const refreshModels = async () => {

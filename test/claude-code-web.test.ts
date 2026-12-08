@@ -545,6 +545,22 @@ try {
   } finally {
     Object.assign(process.env, env);
   }
+  const heldHistoryThread = claimThread();
+  const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
+  assert.equal(heldHistoryStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: heldHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "!security-screen-unavailable" },
+  );
+  const heldHistory = await post("alice", {
+    threadRef: heldHistoryThread,
+    text: "!security-risk",
+  }).then(waitFor);
+  const heldHistoryId = heldHistory.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldHistoryId);
+  const blockedApproval = await post("alice", { approved: true }, `/api/approvals/${heldHistoryId}`).then(waitFor);
+  assert.equal(blockedApproval.result?.status, "refused");
+  assert.ok(await built.app.getApproval(heldHistoryId, "alice"));
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);

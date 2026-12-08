@@ -665,6 +665,9 @@ test("legacy credential classification backfills the marker after one secret rea
     }),
   });
   assert.equal((await credentials.availability()).anthropic, false);
+  assert.equal(reads, 0);
+  await credentials.backfillLegacyAnthropicCredential();
+  await credentials.backfillLegacyAnthropicCredential();
   assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, true);
   assert.equal(await credentials.resolve("anthropic"), null);
   assert.equal((await credentials.availability()).anthropic, false);

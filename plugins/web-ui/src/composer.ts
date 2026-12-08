@@ -467,7 +467,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       me?.claudeCodeChat &&
       me.individualModelAuth &&
       !me.modelAuthConnected &&
-      ctx.chat.state.claudeCodeRoute === "standard"
+      (ctx.chat.state.claudeCodeRoute === "standard" || fireArmed())
     );
   }
 
@@ -479,7 +479,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         needsPersonalModelAccount()
       )
         return undefined;
-      if (ctx.chat.state.claudeCodeRoute === "claude-code") return claudeCodeOption;
+      if (ctx.chat.state.claudeCodeRoute === "claude-code" && !fireArmed()) return claudeCodeOption;
     }
     return regularModelOption();
   }
@@ -1989,7 +1989,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   async function fireAway(agent: Agent, draft: string): Promise<void> {
-    const selection = submission(regularModelOption());
+    const selection = submission();
     const sendButton = (): HTMLElement | null => ctx.chat.state.host?.querySelector<HTMLElement>(".send-btn") ?? null;
     const chip = sentFrom(sendButton());
     clearComposerDom(agent);
