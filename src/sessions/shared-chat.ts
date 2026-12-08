@@ -4,7 +4,6 @@ import type { FileArtifactStore } from "../files/file-artifact-store.ts";
 import type { AdvisoryLock } from "../persistence/advisory-lock.ts";
 import type { ManagedGroupDirectory } from "../resolution/scope-membership.ts";
 import type { DurableMap } from "../persistence/durable-map.ts";
-import type { RunStore } from "../runs/run-store.ts";
 import type { Tenant } from "../tenants/context.ts";
 import {
   parseScopeId,
@@ -114,7 +113,6 @@ export interface SharedChatDeps {
   >;
   files: Pick<FileArtifactStore, "resolveByIds">;
   acl: Pick<AclStore, "grant">;
-  runs: Pick<RunStore, "rehomeInFlight">;
   approvals: Pick<DurableMap<PendingApprovalRecord>, "selectEntries" | "mutateMany">;
   advisoryLock: AdvisoryLock;
   member(principalId: string): Principal | null;
@@ -194,6 +192,20 @@ export function createSharedChats(deps: SharedChatDeps) {
               : [],
           ),
         );
+        const requests = moving
+          ? new Map(
+              tree.map((session) => [
+                session.threadRef,
+                sharedChatRequest(
+                  ref,
+                  session.threadRef,
+                  next,
+                  audience,
+                  session.id === root.id ? undefined : metas.get(session.id)?.conversation,
+                ),
+              ]),
+            )
+          : undefined;
         await deps.sessions.shareChat(
           tenant,
           moving ? root.id : null,
@@ -201,23 +213,9 @@ export function createSharedChats(deps: SharedChatDeps) {
           memberIds,
           sharedChatScope(ref),
           metas,
+          requests,
         );
         if (!moving) return;
-        await deps.runs.rehomeInFlight(
-          tenant,
-          new Map(
-            tree.map((session) => [
-              session.threadRef,
-              sharedChatRequest(
-                ref,
-                session.threadRef,
-                next,
-                audience,
-                session.id === root.id ? undefined : metas.get(session.id)?.conversation,
-              ),
-            ]),
-          ),
-        );
         const members = next.members.map((externalId) => ({ externalId }));
         const pending = await deps.approvals.selectEntries({
           where: { field: "sessionId", anyOfFold: tree.map((session) => session.id) },

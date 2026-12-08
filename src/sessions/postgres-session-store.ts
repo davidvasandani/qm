@@ -325,18 +325,43 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.map((r) => ({ id: r.id as string, threadRef: r.thread_ref as string }));
     },
 
-    async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta) {
+    async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta, requests) {
       await db.forTenant(tenant).transaction(async (client) => {
         if (rosterFrom) {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
             sessionPrivacyLockKey(tenant.id, rosterFrom),
           ]);
-          await bumpDurableMapVersion(client, "approvals");
-          await client.query(
-            `DELETE FROM approvals WHERE tenant_id = $1 AND json->>'sessionId' = ANY($2::text[])
-               AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`,
-            [tenant.id, [...sessionIds], [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL]],
-          );
+          if (requests?.size) {
+            await client.query(
+              `UPDATE runs r SET request = (
+           CASE WHEN r.status = 'pending'
+              AND r.request::jsonb->>'model' = 'claude-code:auto'
+              AND r.request::jsonb->'approval' IS NULL
+              AND r.turn_user_seq IS NULL
+              AND m.request::jsonb#>>'{conversation,kind}' = 'group'
+             THEN ((r.request::jsonb - 'model') || m.request::jsonb)
+               || CASE WHEN r.request::jsonb->>'claudeCodeFallbackModel' IS NULL THEN jsonb_build_object('claudeCodeFallbackModel', NULL::text)
+                       ELSE jsonb_build_object('model', r.request::jsonb->>'claudeCodeFallbackModel') END
+             ELSE r.request::jsonb || m.request::jsonb
+           END
+         )::text
+           FROM unnest($2::text[], $3::text[]) AS m(thread_ref, request)
+          WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')`,
+              [tenant.id, [...requests.keys()], [...requests.values()].map((request) => jsonbStringify(request))],
+            );
+          }
+          const privateInput = `tenant_id = $1 AND lower(json->>'sessionId') = ANY($2::text[])
+            AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`;
+          const approvalParams = [
+            tenant.id,
+            sessionIds.map((id) => id.toLowerCase()),
+            [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL],
+          ];
+          const pending = await client.query(`SELECT 1 FROM approvals WHERE ${privateInput} LIMIT 1`, approvalParams);
+          if (pending.rowCount) {
+            await bumpDurableMapVersion(client, "approvals");
+            await client.query(`DELETE FROM approvals WHERE ${privateInput}`, approvalParams);
+          }
         }
         await client.query(
           `WITH moved AS (

@@ -57,6 +57,12 @@ export function allowsClaudeCode(
   );
 }
 
+export function isPinnedPrivateClaudeCodeChat(session: Session, scope: string): boolean {
+  return (
+    session.claudeCodeChat === true && session.scopeId === scope && session.type === "dm" && session.surface === "web"
+  );
+}
+
 export function isPersonalClaudeCodeSession(session: Session, scope: string): boolean {
   return (
     session.scopeId === scope &&
@@ -100,8 +106,8 @@ export async function claudeCodeRoute(
   const scope = personalScope(user);
   if (turn.regularChat || !allowsClaudeCode(user, user, scope, turn)) {
     if (
-      stored?.claudeCodeChat &&
-      isPersonalClaudeCodeSession(stored, scope) &&
+      stored &&
+      isPinnedPrivateClaudeCodeChat(stored, scope) &&
       turn.surface === "web" &&
       turn.clientSurface === "browser" &&
       turn.origin?.kind === "human" &&
@@ -111,7 +117,8 @@ export async function claudeCodeRoute(
     return "regular";
   }
   const configured = samePerson(claudeCodeForTenant(tenantId)?.owner, user);
-  if (!(await usesClaudeCodeRoute(sessions, stored, scope, configured))) return "regular";
+  if (!(await usesClaudeCodeRoute(sessions, stored, scope, configured)))
+    return stored && isPinnedPrivateClaudeCodeChat(stored, scope) ? "incompatible" : "regular";
   return configured ? "configured" : "unavailable";
 }
 

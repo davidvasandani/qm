@@ -253,6 +253,17 @@ try {
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
   assert.ok(privateFork);
   assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");
+  await built.sessions.setPersona(privateFork.session.id, "test-persona");
+  const incompatiblePersona = await post("alice", { threadRef: privateFork.session.threadRef, regularChat: true });
+  assert.equal(incompatiblePersona.status, 400);
+  assert.match(await incompatiblePersona.text(), /Start a new chat/);
+  const incompatibleSnapshot = await fetch(`${url}/api/sessions/${privateFork.session.id}`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  });
+  assert.equal(
+    ((await incompatibleSnapshot.json()) as { session: { claudeCodeRoute?: string } }).session.claudeCodeRoute,
+    "unavailable",
+  );
   const held = await send("!security-risk");
   assert.equal(held.result?.status, "pending_approval");
   const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
@@ -447,6 +458,8 @@ try {
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
+    const active = await built.runs.activeForThread(sharedThread);
+    assert.ok(active);
     await built.sessions.shareChat(
       testTenant,
       shared.id,
@@ -454,11 +467,6 @@ try {
       ["bob"],
       sharedChatScope(sharedThread),
       new Map(),
-    );
-    const active = await built.runs.activeForThread(sharedThread);
-    assert.ok(active);
-    await built.runs.rehomeInFlight(
-      testTenant,
       new Map([
         [sharedThread, { conversation: { ...active.request.conversation, kind: "group", channelRef: sharedThread } }],
       ]),

@@ -6,6 +6,7 @@ import {
   allowsClaudeCode,
   claudeCodeApprovalDigest,
   isPersonalClaudeCodeSession,
+  isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
 } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
@@ -684,8 +685,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         !wantsClaudeCode &&
         !input.approval &&
         input.surface === "web" &&
-        storedSession?.claudeCodeChat &&
-        isPersonalClaudeCodeSession(storedSession, scopeId)
+        storedSession &&
+        isPinnedPrivateClaudeCodeChat(storedSession, scopeId)
       )
         return { status: "refused", reason: "Start a new chat for this request. This chat uses Claude Code." };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;

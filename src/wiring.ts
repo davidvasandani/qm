@@ -1923,7 +1923,6 @@ export function buildApp(
     sessions,
     files,
     acl,
-    runs,
     get approvals() {
       return approvals;
     },

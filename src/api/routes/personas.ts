@@ -1,3 +1,4 @@
+import { isPinnedPrivateClaudeCodeChat } from "../../model/claude-code-scope.ts";
 import { sendJson } from "../http.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
 import { audit, isObj, isOrgAdmin, orgScope, requirePersonAuthority } from "./shared.ts";
@@ -11,7 +12,7 @@ import type { ProjectIcon } from "../../projects/project-store.ts";
 import type { Cron } from "../../triggers/types.ts";
 import { isOwnScopeBotWork } from "../../resolution/context-filter.ts";
 import { sessionVisibleTo } from "../../sessions/session-rows.ts";
-import { parseScopeId, scopeId, type ScopeId } from "../../types.ts";
+import { parseScopeId, personalScope, scopeId, type ScopeId } from "../../types.ts";
 import { actionApproved } from "../action-approval.ts";
 import { viewerScopeLabels } from "./directory.ts";
 
@@ -528,6 +529,8 @@ async function setSessionPersona(ctx: ApiCtx): Promise<void> {
   const personaId = isObj(ctx.body) ? ctx.body.personaId : undefined;
   if (personaId !== null && (typeof personaId !== "string" || !personaId))
     return sendJson(ctx.res, 400, { error: "bad_request", message: "personaId (string or null) required" });
+  if (personaId && isPinnedPrivateClaudeCodeChat(viewed.session, personalScope(principalId)))
+    return sendJson(ctx.res, 409, { error: "Start a regular chat to use a persona." });
   respond(ctx, await personas.assign(principalId, viewed.session, personaId), "persona");
 }
 
