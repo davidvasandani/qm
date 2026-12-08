@@ -327,6 +327,7 @@ export function createChatSurface(
 
   const goalCancels = new Set<string>();
   const goalResumes = new Set<string>();
+  let claudeCodeLookup: { agent: Agent; promise: Promise<void> } | undefined;
   const chatState = {
     agent: null as Agent | null,
     host: null as HTMLElement | null,
@@ -748,7 +749,7 @@ export function createChatSurface(
       convertToLlm: () => [],
     });
     chatState.agent = agent;
-    if (checkClaudeRoute) refreshClaudeCodeRoute();
+    if (checkClaudeRoute) void refreshClaudeCodeRoute();
     clearLiveWork();
     resetBackgroundPanel();
     chatState.resolvingApprovals.clear();
@@ -766,8 +767,13 @@ export function createChatSurface(
     void ctx.composer.refreshRuntimeSelection(scopeId, agent);
 
     let titlePollStarted = false;
+    let routeConfirmedAfterFirstTurn = !checkClaudeRoute || messages.length > 0;
     bindAgentLifecycle(agent, threadRef, normalStreamFn, onWork, {
       onEvent: (e) => {
+        if (!routeConfirmedAfterFirstTurn && e.type === "agent_end" && agent === chatState.agent) {
+          routeConfirmedAfterFirstTurn = true;
+          void refreshClaudeCodeRoute(true);
+        }
         if (!titlePollStarted && agent.state.isStreaming) {
           titlePollStarted = true;
           const row = sessionsState.list.find((r) => r.threadRef === threadRef);
@@ -801,15 +807,16 @@ export function createChatSurface(
     consumeBackgroundPanelRequest();
   }
 
-  function refreshClaudeCodeRoute(): void {
+  function refreshClaudeCodeRoute(force = false): Promise<void> {
     const { agent, threadRef, scopeId } = chatState;
-    if (!agent || !threadRef || chatState.claudeCodeRoute !== "checking") return;
-    if (ctx.composer.state.error) {
+    if (!agent || !threadRef || (!force && chatState.claudeCodeRoute !== "checking")) return Promise.resolve();
+    if (claudeCodeLookup?.agent === agent) return claudeCodeLookup.promise;
+    if (ctx.composer.state.error && chatState.claudeCodeRoute === "checking") {
       ctx.composer.state.error = "";
       drawActiveChat(agent);
     }
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-    void api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
+    const promise = api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
       .then(({ model }) => {
         if (agent !== chatState.agent) return;
         chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
@@ -818,10 +825,15 @@ export function createChatSurface(
         drawActiveChat(agent);
       })
       .catch((error: unknown) => {
-        if (agent !== chatState.agent) return;
+        if (agent !== chatState.agent || chatState.claudeCodeRoute !== "checking") return;
         ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
         drawActiveChat(agent);
+      })
+      .finally(() => {
+        if (claudeCodeLookup?.promise === promise) claudeCodeLookup = undefined;
       });
+    claudeCodeLookup = { agent, promise };
+    return promise;
   }
 
   function currentTurnOptions(): TurnOptions {
@@ -833,7 +845,7 @@ export function createChatSurface(
       ...(chatState.ephemeral ? { ephemeral: true } : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };
-    if (ctx.composer.followsDefault()) return target;
+    if (selected.model.id === "claude-code" || ctx.composer.followsDefault()) return target;
     return {
       effortLevel: ctx.composer.state.effortLevel,
       fastMode: ctx.composer.state.fastMode,

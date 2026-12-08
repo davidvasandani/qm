@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
+import { LRUCache } from "lru-cache";
+import { screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -330,4 +332,23 @@ test("screening can continue through all chunks after a strict verdict", async (
   );
   assert.equal(verdict.decision, "strict");
   assert.deepEqual(checked, ["flagged", "later"]);
+});
+
+test("history screening isolates flagged text and reuses verdicts under the same policy", async () => {
+  let calls = 0;
+  const cache = new LRUCache<string, boolean>({ max: 16 });
+  const messages = ["first", "blocked", "last"];
+  const classify = async (batch: readonly string[]) => {
+    calls++;
+    return batch.includes("blocked") ? ("flagged" as const) : ("clean" as const);
+  };
+  const first = await screenClaudeCodeHistory(messages, "policy", cache, classify);
+  assert.deepEqual([...first.allowed], ["first", "last"]);
+  assert.ok(calls > 1);
+  calls = 0;
+  const reused = await screenClaudeCodeHistory(messages, "policy", cache, classify);
+  assert.deepEqual(reused.allowed, first.allowed);
+  assert.equal(calls, 0);
+  await screenClaudeCodeHistory(messages, "other policy", cache, classify);
+  assert.ok(calls > 0);
 });

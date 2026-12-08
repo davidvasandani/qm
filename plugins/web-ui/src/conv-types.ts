@@ -82,7 +82,7 @@ export interface ChatSurface {
   stopLiveRun(): Promise<void>;
   isStopping(): boolean;
   currentTurnOptions(): TurnOptions;
-  refreshClaudeCodeRoute(): void;
+  refreshClaudeCodeRoute(force?: boolean): Promise<void>;
   turnRuntime(): TurnRuntime | null;
   newChat(context?: { scopeId: string; name: string | null }, threadRef?: string): string;
   newTemporaryChat(): string;

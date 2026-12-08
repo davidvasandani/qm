@@ -5,7 +5,7 @@ import {
   isClaudeCodeModel,
   runClaudeCode,
 } from "../model/claude-code-cli.ts";
-import { claudeCodeHistory } from "../model/claude-code-history.ts";
+import { claudeCodeHistory, screenClaudeCodeHistory } from "../model/claude-code-history.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
@@ -1105,35 +1105,30 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           claudeCodeHistory(deps.sessions, session.id, priorUser?.seq),
           input.text,
           MAX_CONTEXT_TOKENS,
-          async (message) => {
-            if (securityPolicy.screening === "off") return true;
-            const key = hashId(
-              [tenant.id, scopeId, deps.securityScreener?.provider ?? "", canonicalJson(securityPolicy), message],
-              64,
-            );
-            const known = claudeHistoryVerdicts.get(key);
-            if (known !== undefined) return known;
-            const payloads = securityScreenPayloads({
-              text: "",
-              externalPromptData: [{ source: "claude-code-chat-history", content: message }],
-            });
-            const verdict = payloads?.length
-              ? await screenChunks(
+          async (messages) => {
+            if (securityPolicy.screening === "off") return new Set(messages);
+            const policyKey = canonicalJson([tenant.id, scopeId, deps.securityScreener?.provider, securityPolicy]);
+            const screened = await screenClaudeCodeHistory(
+              messages,
+              policyKey,
+              claudeHistoryVerdicts,
+              async (batch) => {
+                const payloads = securityScreenPayloads({
+                  text: "",
+                  externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
+                });
+                if (!payloads) return enforceScreen ? "oversize" : "clean";
+                const verdict = await screenChunks(
                   payloads,
                   classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }),
-                  {
-                    batch: 4,
-                    stopOnStrict: false,
-                  },
-                )
-              : undefined;
-            if (!verdict || verdict.unscreened) {
-              if (enforceScreen) historyUnavailable = true;
-              return !enforceScreen;
-            }
-            const allowed = verdict.decision === "auto";
-            claudeHistoryVerdicts.set(key, allowed);
-            return allowed;
+                  { batch: 4, stopOnStrict: false },
+                );
+                if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
+                return verdict.decision === "auto" ? "clean" : "flagged";
+              },
+            );
+            historyUnavailable = screened.unavailable;
+            return screened.allowed;
           },
         );
         if (!prepared)

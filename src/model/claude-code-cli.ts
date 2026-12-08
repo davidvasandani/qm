@@ -123,20 +123,23 @@ export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
   maxTokens: number,
-  admitHistory: (message: string) => Promise<boolean> = async () => true,
+  admitHistory: (messages: readonly string[]) => Promise<ReadonlySet<string>> = async (messages) => new Set(messages),
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   let tokens = countTokens(`[${current}]`);
   if (tokens > maxTokens) return null;
-  const newestFirst = [current];
+  const candidates = [{ message: current, needsScreening: false }];
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
-    const next = tokens + countTokens(`${message},`);
-    if (next > maxTokens) break;
-    if (item.needsScreening && !(await admitHistory(message))) continue;
-    tokens = next;
-    newestFirst.push(message);
+    tokens += countTokens(`${message},`);
+    if (tokens > maxTokens) break;
+    candidates.push({ message, needsScreening: item.needsScreening === true });
   }
+  const pending = [...new Set(candidates.filter((item) => item.needsScreening).map((item) => item.message))];
+  const admitted = pending.length ? await admitHistory(pending) : new Set<string>();
+  const newestFirst = candidates
+    .filter((item) => !item.needsScreening || admitted.has(item.message))
+    .map((item) => item.message);
   while (newestFirst.length > 1) {
     const prompt = `[${newestFirst.toReversed().join(",")}]`;
     if (countTokens(prompt) <= maxTokens) return prompt;

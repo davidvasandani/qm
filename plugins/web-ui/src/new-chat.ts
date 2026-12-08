@@ -32,6 +32,9 @@ export async function sendInStartedChat(
   const agent = conversation?.state.agent;
   if (!conversation || !agent) return;
   if (attachments.length) conversation.composer.restageAttachments(attachments, "");
-  await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
+  await Promise.all([
+    conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent),
+    conversation.refreshClaudeCodeRoute(),
+  ]);
   if (conversation.state.threadRef === session.threadRef) void conversation.composer.submit();
 }
