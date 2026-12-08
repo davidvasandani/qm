@@ -260,7 +260,7 @@ export function createPostgresRunStore(
               AND r.turn_user_seq IS NULL
               AND m.request::jsonb#>>'{conversation,kind}' = 'group'
              THEN ((r.request::jsonb - 'model') || m.request::jsonb)
-               || CASE WHEN r.request::jsonb->>'claudeCodeFallbackModel' IS NULL THEN '{}'::jsonb
+               || CASE WHEN r.request::jsonb->>'claudeCodeFallbackModel' IS NULL THEN jsonb_build_object('claudeCodeFallbackModel', NULL::text)
                        ELSE jsonb_build_object('model', r.request::jsonb->>'claudeCodeFallbackModel') END
              ELSE r.request::jsonb || m.request::jsonb
            END

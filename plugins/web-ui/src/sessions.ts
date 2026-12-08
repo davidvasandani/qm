@@ -54,7 +54,6 @@ import {
   type PendingApproval,
   type CoreProject,
   type CoreSession,
-  userSendMessage,
 } from "./core-bridge";
 import { deepLinkPath, isPlainLeftClick, sessionLink, UI_BASE } from "./deep-link";
 import {
@@ -715,9 +714,14 @@ export function startNewChat(
 }
 
 export async function promptNewRegularChat(text: string): Promise<void> {
+  saveDraft(newChatDraftKey(appState.me?.user), text);
   const conversation = startNewChat();
-  conversation?.useRegularChat();
-  await conversation?.state.agent?.prompt(userSendMessage(text));
+  const agent = conversation?.state.agent;
+  if (!conversation || !agent) return;
+  conversation.useRegularChat();
+  await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
+  if (conversation.state.agent === agent && conversation.composer.currentModelOption())
+    await conversation.composer.submit();
 }
 
 export function openNewChat(scopeId: string | null, name: string | null, threadRef?: string): Conversation | null {

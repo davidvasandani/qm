@@ -67,11 +67,9 @@ export async function screenClaudeCodeHistory(
   messages: readonly string[],
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
-  maxSplits = 6,
-): Promise<{ allowed: readonly string[]; unavailable: boolean; truncated?: true }> {
+  splitFlagged = true,
+): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
-  let truncated = false;
-  let splitsRemaining = maxSplits;
   const verdicts = new Map<string, HistoryVerdict>();
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = JSON.stringify(batch);
@@ -87,12 +85,7 @@ export async function screenClaudeCodeHistory(
     if (!batch.length || unavailable) return [];
     const verdict = await check(batch);
     if (verdict === "clean") return batch;
-    if (unavailable || batch.length === 1) return [];
-    if (splitsRemaining === 0) {
-      if (maxSplits > 0) truncated = true;
-      return [];
-    }
-    splitsRemaining--;
+    if (unavailable || !splitFlagged || batch.length === 1) return [];
     const midpoint = Math.ceil(batch.length / 2);
     const right = await review(batch.slice(midpoint));
     const left = await review(batch.slice(0, midpoint));
@@ -113,5 +106,5 @@ export async function screenClaudeCodeHistory(
     start--;
   }
   const allowed = await review(messages.slice(start));
-  return { allowed, unavailable, ...(truncated ? { truncated: true as const } : {}) };
+  return { allowed, unavailable };
 }

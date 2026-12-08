@@ -21,6 +21,7 @@ export interface Harness {
   refreshPins: () => Promise<void>;
   boot: () => Promise<void>;
   openChatSearch: () => void;
+  promptNewRegularChat: (text: string) => Promise<void>;
   switchView: (view: "chats" | "settings") => void;
   renderList: () => void;
   drawChatsPage: () => void;
@@ -285,6 +286,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
       failuresLeft = status === 200 ? 0 : Number.POSITIVE_INFINITY;
     },
     openSession: sessions.openSession as Harness["openSession"],
+    promptNewRegularChat: sessions.promptNewRegularChat as Harness["promptNewRegularChat"],
     sendInStartedChat: newChat.sendInStartedChat as Harness["sendInStartedChat"],
     setConnections: (items, status = 200) => {
       connectedItems = items;

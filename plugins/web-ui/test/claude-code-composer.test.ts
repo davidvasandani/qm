@@ -106,6 +106,38 @@ test("Claude Code does not satisfy personal model authentication for a standard 
   }
 });
 
+test("a generated regular prompt stays in the draft behind the model connection gate", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          individualModelAuth: true,
+          modelAuthConnected: false,
+        });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.promptNewRegularChat("Compare the results for this search");
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.equal(conversation.composer.state.draft, "Compare the results for this search");
+    assert.ok(conversation.state.host?.querySelector("qm-model-connect[gate]"));
+    assert.equal(h.requests.includes("/api/turn"), false);
+  } finally {
+    await h.close();
+  }
+});
+
 test("a started Claude Code chat sends while regular runtime configuration is loading", async () => {
   let runtimeStalled = false;
   const stalled = Promise.withResolvers<Response>();

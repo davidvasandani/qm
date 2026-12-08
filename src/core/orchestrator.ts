@@ -770,9 +770,9 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
         (!wantsClaudeCode &&
           input.claudeCodeFallbackModel !== undefined &&
-          input.model === input.claudeCodeFallbackModel);
+          input.model === (input.claudeCodeFallbackModel ?? undefined));
       if (wantsClaudeCode && !claudeCodeDeclined)
-        input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : input.claudeCodeFallbackModel };
+        input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : (input.claudeCodeFallbackModel ?? undefined) };
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;

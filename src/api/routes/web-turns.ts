@@ -307,17 +307,19 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const ownerClaudeCode = claudeRoute === "configured";
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
+  if (!ownerClaudeCode) {
+    if (resolved.stored && !approval && turn.model === AUTOMATIC_CLAUDE_CODE_MODEL) turn.model = undefined;
+    return submitTurn(ctx, turn);
+  }
   return submitTurn(
     ctx,
-    ownerClaudeCode
-      ? {
-          ...turn,
-          model: turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
-          ...(turn.model && !isClaudeCodeModel(turn.model) ? { claudeCodeFallbackModel: turn.model } : {}),
-          midTurn: "queue",
-        }
-      : turn,
-    ownerClaudeCode,
+    {
+      ...turn,
+      model: turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+      ...(turn.model && !isClaudeCodeModel(turn.model) ? { claudeCodeFallbackModel: turn.model } : {}),
+      midTurn: "queue",
+    },
+    true,
   );
 }
 

@@ -346,7 +346,7 @@ try {
   claimRuns = true;
   const newThread = `web:alice:${randomUUID()}`;
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
-  assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
+  assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply?.endsWith("reply from CLI")));
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
   const briefed = await post("alice", { threadRef: claimThread(), surfaceBriefing: { name: "Briefing" } }).then(
     waitFor,
@@ -420,6 +420,7 @@ try {
   const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
   let sharedId: string | undefined;
   let sharedFollowUpRunId: string | undefined;
+  let queuedDefaultBeforeShare: Response | undefined;
   let queuedBeforeShare: Response | undefined;
   try {
     for (let i = 0; i < 200; i++) {
@@ -435,6 +436,8 @@ try {
     await access(join(home, "chat-active"));
     queuedBeforeShare = await post("alice", { threadRef: sharedThread, model: "not-a-web-model" });
     assert.equal(queuedBeforeShare.status, 202);
+    queuedDefaultBeforeShare = await post("alice", { threadRef: sharedThread, text: "default fallback" });
+    assert.equal(queuedDefaultBeforeShare.status, 202);
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
@@ -476,6 +479,10 @@ try {
   const rerouted = await waitFor(queuedBeforeShare);
   assert.equal(isClaudeCodeModel(rerouted.request.model), false);
   assert.equal(rerouted.result?.status, "refused");
+  assert.ok(queuedDefaultBeforeShare);
+  const defaultFallback = await waitFor(queuedDefaultBeforeShare);
+  assert.equal(defaultFallback.request.claudeCodeFallbackModel, null);
+  assert.equal(isClaudeCodeModel(defaultFallback.request.model), false);
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   const fork = await built.app.forkSession(sharedId!, "bob");
@@ -550,6 +557,11 @@ try {
   );
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
+  const staleAutomatic = await post("alice", { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL }).then(
+    waitFor,
+  );
+  assert.equal(isClaudeCodeModel(staleAutomatic.request.model), false);
+  assert.equal(staleAutomatic.result?.status, "ok");
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
   await unlink(join(home, "signed-out"));
@@ -1106,29 +1118,13 @@ test("history screening keeps the newest complete messages within the screener l
   assert.deepEqual(result.allowed, ["newer", "newest"]);
 });
 
-test("history screening limits repeated checks when many messages are flagged", async () => {
-  let checks = 0;
-  const result = await screenClaudeCodeHistory(
-    Array.from({ length: 100 }, (_, i) => String(i)),
-    async () => {
-      checks++;
-      return "flagged";
-    },
+test("history screening can isolate clean text beyond the first six splits", async () => {
+  const messages = Array.from({ length: 20 }, (_, index) => String(index));
+  const result = await screenClaudeCodeHistory(messages, async (batch) =>
+    batch.length === 1 && batch[0] === "0" ? "clean" : "flagged",
   );
-  assert.deepEqual(result.allowed, []);
+  assert.deepEqual(result.allowed, ["0"]);
   assert.equal(result.unavailable, false);
-  assert.ok(checks <= 13);
-});
-
-test("history screening reports when its split limit excludes unreviewed history", async () => {
-  const result = await screenClaudeCodeHistory(
-    ["first", "second", "third", "fourth"],
-    async () => "flagged",
-    Infinity,
-    1,
-  );
-  assert.equal(result.truncated, true);
-  assert.deepEqual(result.allowed, []);
 });
 
 test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {

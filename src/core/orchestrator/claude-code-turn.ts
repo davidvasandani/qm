@@ -124,8 +124,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     await bindScreenSession(session.id);
     const standingGuidance = await guidance();
     let historyUnavailable = false;
-    let historyTruncated = false;
     let historySizeLimited = false;
+    let historyFlagged = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
@@ -148,7 +148,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },
                 MAX_DOCUMENT_TEXT_CHARS,
-                input.approval?.approved ? 0 : undefined,
+                enforceScreen && !input.approval?.approved,
               );
             if (!enforceScreen) {
               void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
@@ -156,7 +156,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
-            historyTruncated = screened.truncated === true;
+            historyFlagged = !input.approval?.approved && screened.allowed.length < window.length;
             return screened.allowed;
           },
           standingGuidance,
@@ -266,10 +266,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
     if (historySizeLimited)
       reply = `QM omitted some earlier messages because they did not fit within one screening request.\n\n${reply}`;
-    if (historyTruncated)
-      reply = `QM omitted some earlier messages because screening reached its review limit.
-
-${reply}`;
+    if (historyFlagged) reply = `QM omitted some earlier messages that did not pass screening.\n\n${reply}`;
     signal.throwIfAborted();
     const answer = await whilePrivate(() =>
       deps.sessions.append(
