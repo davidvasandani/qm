@@ -135,6 +135,6 @@ New personal browser conversations and the owner's default DM use this connectio
 
 The legacy Claude subscription login is disabled by default when Claude Code is configured. Deployments without Claude Code retain their previous default. The `ENABLE_LEGACY_CLAUDE_OAUTH` variable can override either default.
 
-To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from a configured absolute systemd credential path and passes it to the official CLI. The wrapper receives a scrubbed environment, including no `CREDENTIALS_DIRECTORY`. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
+To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from a configured absolute systemd credential path and passes it to the official CLI. For a unit named `qm.service` with a credential named `claude-setup`, the wrapper reads `/run/credentials/qm.service/claude-setup`. The wrapper receives a scrubbed environment, including no `CREDENTIALS_DIRECTORY`. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
 
 Claude Code turns follow QM's configured inbound screening policy. If enforcement is on and the screener is unavailable, the turn is refused.
