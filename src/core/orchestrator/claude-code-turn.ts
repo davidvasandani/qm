@@ -5,7 +5,8 @@ import { samePerson } from "../../directory/person.ts";
 import { CLAUDE_CODE_MODEL, ClaudeCodeError, claudeCodePrompt, runClaudeCode } from "../../model/claude-code-cli.ts";
 import {
   claudeCodeHistory,
-  claudeCodeHistoryPayloads,
+  claudeCodeHistoryPayload,
+  claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../../model/claude-code-history.ts";
 import { isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
@@ -26,7 +27,6 @@ import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
 import type { turnGuidance } from "./reply-check.ts";
-import { screenChunks } from "./security-screen.ts";
 import type { OrchestratorDeps, OrchestratorInput } from "./types.ts";
 
 interface ClaudeCodeTurn {
@@ -140,46 +140,24 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
             const current = JSON.stringify({ role: "user", text: input.text });
-            const maxHistoryChars = MAX_DOCUMENT_TEXT_CHARS - current.length - 1;
-            if (enforceScreen && maxHistoryChars <= 0) {
-              historyCannotFit = true;
-              return [];
+            const maxChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
+            const window = claudeCodeHistoryWindow(messages, current, maxChars);
+            if (!window.length) {
+              historyCannotFit = enforceScreen;
+              return enforceScreen ? [] : messages;
             }
             const reviewHistory = () =>
               screenClaudeCodeHistory(
-                messages,
+                window,
                 hashId([policyKey, current], 64),
                 enforceScreen ? historyVerdicts : undefined,
                 async (batch) => {
                   signal.throwIfAborted();
-                  const payloads = claudeCodeHistoryPayloads(
-                    batch,
-                    current,
-                    deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS,
-                  );
-                  if (!payloads) {
-                    historyCannotFit = true;
-                    return "oversize";
-                  }
-                  let unavailableChunk = false;
-                  const verdict = await screenChunks(
-                    payloads,
-                    async (payload) => {
-                      const key = hashId([policyKey, "chunk", payload], 64);
-                      const cached = historyVerdicts.get(key);
-                      if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
-                      const result = await classifyHistory(payload, session.id);
-                      if (!result || result.unscreened) unavailableChunk = true;
-                      if (enforceScreen && result && !result.unscreened)
-                        historyVerdicts.set(key, result.decision === "auto");
-                      return result;
-                    },
-                    { batch: 4, stopOnStrict: false, signal },
-                  );
-                  if (unavailableChunk || verdict.unscreened) return "unavailable";
+                  const verdict = await classifyHistory(claudeCodeHistoryPayload(batch, current), session.id);
+                  if (!verdict || verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";
                 },
-                maxHistoryChars,
+                MAX_DOCUMENT_TEXT_CHARS,
                 input.approval?.approved ? 0 : undefined,
               );
             if (!enforceScreen) {
@@ -188,7 +166,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
-            historyCannotFit = !screened.allowed.length && historyCannotFit;
             return screened.allowed;
           },
         ),

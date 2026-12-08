@@ -398,18 +398,21 @@ async function webRunSignal(ctx: ApiCtx): Promise<void> {
     if ("error" in resolved) return sendJson(ctx.res, 403, resolved);
     request = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);
   }
-  return postRunSignal({
-    ...ctx,
-    body: {
-      kind,
-      ...(kind === "client_result" ? { callId: p.callId, result: p.result } : {}),
-      ...(text !== undefined ? { text } : {}),
-      ...(request ? { request } : {}),
-      ...(typeof p.queuedRunId === "string" ? { queuedRunId: p.queuedRunId } : {}),
-      ...(kind === "abort" && p.tree === true ? { tree: true } : {}),
-      ...(kind === "steer" && p.remark === true ? { remark: true } : {}),
+  return postRunSignal(
+    {
+      ...ctx,
+      body: {
+        kind,
+        ...(kind === "client_result" ? { callId: p.callId, result: p.result } : {}),
+        ...(text !== undefined ? { text } : {}),
+        ...(request ? { request } : {}),
+        ...(typeof p.queuedRunId === "string" ? { queuedRunId: p.queuedRunId } : {}),
+        ...(kind === "abort" && p.tree === true ? { tree: true } : {}),
+        ...(kind === "steer" && p.remark === true ? { remark: true } : {}),
+      },
     },
-  });
+    clientSurfaceOf(ctx.req.headers),
+  );
 }
 
 async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {

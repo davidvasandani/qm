@@ -9,7 +9,11 @@ import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { LRUCache } from "lru-cache";
-import { claudeCodeHistoryPayloads, screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
+import {
+  claudeCodeHistoryPayload,
+  claudeCodeHistoryWindow,
+  screenClaudeCodeHistory,
+} from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -495,6 +499,35 @@ try {
   assert.equal(replayed.result?.status, "ok");
   assert.equal(replayed.result.reply, "already saved");
 
+  const queuedThread = claimThread();
+  await writeFile(pauseFile, "");
+  let queuedRunId: string;
+  try {
+    const sending = await post("alice", { threadRef: queuedThread });
+    assert.equal(sending.status, 202);
+    const { runId } = (await sending.json()) as { runId: string };
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(20);
+    }
+    await access(join(home, "chat-active"));
+    const signal = await post("alice", { kind: "steer", text: "hello" }, `/api/runs/${runId}/signal`);
+    assert.equal(signal.status, 200, await signal.clone().text());
+    queuedRunId = ((await signal.json()) as { queuedRunId: string }).queuedRunId;
+    assert.ok(queuedRunId);
+  } finally {
+    await unlink(pauseFile);
+  }
+  const queuedAsChat = await built.runs.waitFor(queuedRunId, 20_000);
+  assert.equal(queuedAsChat.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(queuedAsChat.result?.status, "ok");
+
   const retryThread = claimThread();
   const retrySession = await built.sessions.getOrCreateByThread(
     retryThread,
@@ -751,16 +784,15 @@ test("history screening limits repeated checks when many messages are flagged", 
   assert.ok(checks <= 13);
 });
 
-test("each history screening payload includes the current prompt and fits the classifier", () => {
+test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {
   const history = Array.from({ length: 80 }, (_, index) => `message ${index} ${"\\".repeat(15)}`);
   const current = JSON.stringify({ role: "user", text: "latest message" });
   const limit = 1600;
-  const payloads = claudeCodeHistoryPayloads(history, current, limit);
-  assert.ok(payloads && payloads.length > 1);
-  for (const payload of payloads) {
-    assert.ok(payload.length <= limit);
-    const entries = JSON.parse(payload) as Array<{ source: string; content: string }>;
-    assert.deepEqual(entries[1], { source: "claude-code-current-message", content: current });
-  }
-  assert.equal(claudeCodeHistoryPayloads(history, "x".repeat(limit), limit), null);
+  const window = claudeCodeHistoryWindow(history, current, limit);
+  assert.ok(window.length > 0 && window.length < history.length);
+  assert.deepEqual(window, history.slice(-window.length));
+  const payload = claudeCodeHistoryPayload(window, current);
+  assert.ok(payload.length <= limit);
+  assert.ok(claudeCodeHistoryPayload(history.slice(-window.length - 1), current).length > limit);
+  assert.deepEqual(claudeCodeHistoryWindow(history, "x".repeat(limit), limit), []);
 });

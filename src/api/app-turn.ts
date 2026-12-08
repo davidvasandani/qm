@@ -911,7 +911,7 @@ export function createTurnMethods(
       return (await deps.runs.withdraw(runId)) ? { withdrawn: true } : { withdrawn: false, reason: "started" };
     },
 
-    async signalRun(runId, { remark, ...signal }, viewer) {
+    async signalRun(runId, { remark, ...signal }, viewer, clientSurface) {
       if (!deps.signals) return { accepted: false, reason: "signals_unavailable" };
       const run = await deps.runs.get(runId);
       if (!run) return { accepted: false, reason: "not_found" };
@@ -1010,8 +1010,9 @@ export function createTurnMethods(
         if (signal.queuedRunId || !request) return { accepted: false, reason: "not_steerable", why: route.reason };
         const own = await methods.turn({
           ...request,
+          ...(clientSurface ? { clientSurface } : {}),
           text: signal.text ?? "",
-          ...(isClaudeCodeModel(run.request.model) && request.clientSurface === "browser"
+          ...(isClaudeCodeModel(run.request.model) && (clientSurface ?? request.clientSurface) === "browser"
             ? { model: AUTOMATIC_CLAUDE_CODE_MODEL }
             : {}),
           ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),

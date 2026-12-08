@@ -201,7 +201,7 @@ async function postRunDeliveryState(ctx: ApiCtx): Promise<void> {
   return sendJson(res, 200, { ok: true });
 }
 
-export async function postRunSignal(ctx: ApiCtx): Promise<void> {
+export async function postRunSignal(ctx: ApiCtx, clientSurface?: TurnRequest["clientSurface"]): Promise<void> {
   const { res, app, body, actor } = ctx;
   const id = ctx.params.id!;
   const kind = isObj(body) && typeof body.kind === "string" ? body.kind : "";
@@ -246,6 +246,7 @@ export async function postRunSignal(ctx: ApiCtx): Promise<void> {
       ...(remark ? { remark } : {}),
     },
     actor?.p,
+    clientSurface,
   );
   if (outcome.accepted) return sendJson(res, 200, outcome);
   if (outcome.reason === "not_found") return sendJson(res, 404, { error: "not_found" });

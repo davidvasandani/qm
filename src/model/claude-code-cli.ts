@@ -99,7 +99,11 @@ function cliDiagnostic(stderr: string): string | undefined {
   if (message.includes("overloaded") || message.includes("service unavailable")) return "CLI service unavailable";
   if (/invalid (configuration|settings)|failed to parse|malformed (configuration|settings)/.test(message))
     return "CLI settings could not be parsed";
-  if (/permission denied|access denied/.test(message)) return "CLI local access denied";
+  if (/permission denied|access denied|\beacces\b/.test(message)) return "CLI local access denied";
+  if (/cannot (open|read)|\beisdir\b/.test(message)) return "CLI wrapper or input file could not be opened";
+  if (/command not found|module not found|err_module_not_found|cannot find module/.test(message))
+    return "CLI installation or dependency missing";
+  if (/no such file or directory|\benoent\b/.test(message)) return "CLI executable or input file missing";
   if (message.includes("connection") || message.includes("network")) return "CLI connection failed";
   return undefined;
 }

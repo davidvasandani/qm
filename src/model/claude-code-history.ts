@@ -36,34 +36,27 @@ export async function* claudeCodeHistory(
   }
 }
 
-export function claudeCodeHistoryPayloads(
+export function claudeCodeHistoryPayload(messages: readonly string[], current: string): string {
+  return JSON.stringify([
+    { source: "claude-code-chat-history", content: messages.join("\n") },
+    { source: "claude-code-current-message", content: current },
+  ]);
+}
+
+export function claudeCodeHistoryWindow(
   messages: readonly string[],
   current: string,
   maxChars: number,
-): string[] | null {
-  const encode = (history: string) =>
-    JSON.stringify([
-      { source: "claude-code-chat-history", content: history },
-      { source: "claude-code-current-message", content: current },
-    ]);
-  const history = messages.join("\n");
-  const complete = encode(history);
-  if (complete.length <= maxChars) return [complete];
-  if (encode("").length + 512 > maxChars) return null;
-  const payloads: string[] = [];
-  function append(part: string): void {
-    const payload = encode(part);
-    if (payload.length <= maxChars) {
-      payloads.push(payload);
-      return;
-    }
-    const middle = Math.floor(part.length / 2);
-    const overlap = Math.min(64, Math.floor(part.length / 4));
-    append(part.slice(0, middle + overlap));
-    append(part.slice(middle - overlap));
+): readonly string[] {
+  let size = claudeCodeHistoryPayload([], current).length;
+  let start = messages.length;
+  while (start > 0) {
+    const next = JSON.stringify(messages[start - 1]!).length - 2 + (start === messages.length ? 0 : 2);
+    if (size + next > maxChars) break;
+    size += next;
+    start--;
   }
-  append(history);
-  return payloads;
+  return messages.slice(start);
 }
 
 type HistoryVerdict = "clean" | "flagged" | "oversize" | "unavailable";

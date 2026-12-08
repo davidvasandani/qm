@@ -415,6 +415,7 @@ export interface App {
     runId: string,
     signal: RunSignal & { tree?: boolean; remark?: boolean },
     viewer?: string,
+    clientSurface?: TurnRequest["clientSurface"],
   ): Promise<{ accepted: boolean; reason?: string; why?: string; queuedRunId?: string; replayed?: boolean }>;
   replayOrphanedRunSignals(runId: string): Promise<void>;
   steerRun(run: Run, signal: RunSignal): Promise<SteerResult>;

@@ -768,7 +768,8 @@ export function createChatSurface(
     void ctx.composer.refreshRuntimeSelection(scopeId, agent);
 
     let titlePollStarted = false;
-    let routeConfirmedAfterFirstTurn = !checkClaudeRoute || messages.length > 0;
+    let routeConfirmedAfterFirstTurn =
+      (!checkClaudeRoute && chatState.claudeCodeRoute !== "claude-code") || messages.length > 0;
     bindAgentLifecycle(agent, threadRef, normalStreamFn, onWork, {
       onEvent: (e) => {
         if (!routeConfirmedAfterFirstTurn && e.type === "agent_end" && agent === chatState.agent) {

@@ -24,7 +24,20 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
 CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH eligible AS NOT MATERIALIZED (
+    AS $_$ WITH RECURSIVE queued_claude_tenants(tenant_id) AS (
+         (SELECT pending.tenant_id FROM runs pending
+          WHERE pending.status='pending' AND pending.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+          ORDER BY pending.tenant_id LIMIT 1)
+         UNION ALL
+         SELECT next_tenant.tenant_id
+         FROM queued_claude_tenants queued
+         CROSS JOIN LATERAL (
+           SELECT pending.tenant_id FROM runs pending
+           WHERE pending.status='pending' AND pending.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+             AND pending.tenant_id > queued.tenant_id
+           ORDER BY pending.tenant_id LIMIT 1
+         ) next_tenant
+       ), eligible AS NOT MATERIALIZED (
          SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
   AND NOT EXISTS (
     SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
@@ -49,8 +62,9 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
          SELECT active.tenant_id FROM runs active WHERE active.status='running'
            AND active.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
        ), available_tenants AS MATERIALIZED (
-         SELECT serving.tenant_id FROM qm_serving_tenants() serving(tenant_id)
-         WHERE serving.tenant_id NOT IN (SELECT occupied.tenant_id FROM occupied_claude occupied)
+         SELECT queued.tenant_id FROM queued_claude_tenants queued
+         WHERE queued.tenant_id IN (SELECT qm_serving_tenants())
+           AND queued.tenant_id NOT IN (SELECT occupied.tenant_id FROM occupied_claude occupied)
        ), waiting_claude AS MATERIALIZED (
          SELECT head.tenant_id, head.id
          FROM available_tenants tenants
