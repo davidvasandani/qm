@@ -217,6 +217,15 @@ try {
   assert.equal(desktopTranscript.status, 200);
   const desktopSession = (await desktopTranscript.json()) as { session: { claudeCodeRoute?: string } };
   assert.equal(desktopSession.session.claudeCodeRoute, "unavailable");
+  const direct = await built.app.turn({
+    actor: { externalId: "alice" },
+    conversation: { kind: "dm", threadRef: "web:alice:default" },
+    origin: { kind: "direct" },
+    surface: "web",
+    text: "hello",
+  });
+  assert.equal(direct.status, "refused");
+  assert.match(direct.reason ?? "", /Start a new chat/);
   const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
   assert.equal(incompatible.status, 400);
   assert.match(await incompatible.text(), /Start a new chat/);
@@ -400,7 +409,7 @@ try {
       await delay(10);
     }
     await access(join(home, "chat-active"));
-    queuedBeforeShare = await post("alice", { threadRef: sharedThread });
+    queuedBeforeShare = await post("alice", { threadRef: sharedThread, model: "not-a-web-model" });
     assert.equal(queuedBeforeShare.status, 202);
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
@@ -442,6 +451,7 @@ try {
   assert.ok(queuedBeforeShare);
   const rerouted = await waitFor(queuedBeforeShare);
   assert.equal(isClaudeCodeModel(rerouted.request.model), false);
+  assert.equal(rerouted.result?.status, "refused");
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   const fork = await built.app.forkSession(sharedId!, "bob");

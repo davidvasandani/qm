@@ -682,7 +682,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         !wantsClaudeCode &&
         !input.approval &&
         input.surface === "web" &&
-        input.origin.kind === "human" &&
         storedSession?.claudeCodeChat &&
         isPersonalClaudeCodeSession(storedSession, scopeId)
       )
@@ -754,7 +753,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           !isPersonalClaudeCodeSession(storedSession, scopeId))
       )
         return { status: "refused", reason: "This conversation already uses its original chat model." };
-      const usesRegularFallback = wantsClaudeCode && !claudeCode && !claudeCodeDeclined;
+      const usesRegularFallback =
+        (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
+        (!wantsClaudeCode &&
+          input.claudeCodeFallbackModel !== undefined &&
+          input.model === input.claudeCodeFallbackModel);
       if (wantsClaudeCode && !claudeCodeDeclined)
         input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : input.claudeCodeFallbackModel };
       const delegatingRequest =

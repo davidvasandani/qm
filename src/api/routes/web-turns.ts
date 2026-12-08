@@ -9,7 +9,7 @@ import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
-import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
+import { claudeCodeRoute, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -237,6 +237,12 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const scope = typeof p.scopeId === "string" && p.scopeId ? p.scopeId : undefined;
   const resolved = await resolveWebConversation(ctx, user, threadRef, scope, trimmed(p.channelName, 200));
   if ("error" in resolved) return sendJson(ctx.res, 403, resolved);
+  if (
+    ctx.actor?.imp &&
+    resolved.stored?.claudeCodeChat &&
+    isPersonalClaudeCodeSession(resolved.stored, personalScope(user))
+  )
+    return refuseImpersonated(ctx.res);
   const privateConversation = ownsWebThread(threadRef, user) && resolved.conversation.kind === "dm";
   const ephemeral = p.ephemeral === true;
   if (ephemeral && (!privateConversation || ctx.actor?.imp))
