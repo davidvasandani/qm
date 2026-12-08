@@ -83,6 +83,23 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     );
   });
 
+  it("claims one Claude Code turn per tenant without blocking another tenant", async () => {
+    for (const tenant of [A, B]) {
+      for (const sessionId of ["cli-first", "cli-second"]) {
+        await withTenant(tenant, () =>
+          store.runs.enqueue({ sessionId, request: { ...turn(tenant), model: "claude-code" } }),
+        );
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const claims = await store.runs.claim("cli-slots", 60_000, 4);
+      assert.deepEqual(claims.map((run) => run.tenantId).sort(), [A, B].sort());
+      assert.equal(await store.runs.personWaiting(Date.now()), false);
+      for (const run of claims)
+        await withTenant(run.tenantId!, () => store.runs.complete(run.id, run.leaseToken!, { status: "silent" }));
+    }
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });

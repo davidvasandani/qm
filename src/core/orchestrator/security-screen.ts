@@ -6,7 +6,7 @@ import { UNSCREENED_REASON, type SecurityScreenVerdict } from "../../security/se
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import type { TurnLlmRequestRecord } from "../../agent/agent.ts";
 import { swallowAs } from "../../util/errors.ts";
-import { sleep } from "../../util/async.ts";
+import { sleep, withAbort } from "../../util/async.ts";
 import { headSlice } from "../../util/text.ts";
 import { SECURITY_FLAGGED, type AuditEvent } from "../../audit/audit-log.ts";
 import {
@@ -77,6 +77,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 
 export interface SecurityScreenContext {
   mode: "observe" | "enforce";
+  signal?: AbortSignal;
   hook?: SecurityScreenHook;
   surface?: string;
   origin?: TurnOrigin["kind"];
@@ -186,8 +187,13 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
         abort.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
       );
       try {
-        const result = await Promise.race([screenOnce(requestId, abort.signal), timedOut]).catch(
-          swallowAs("orchestrator: security screen", undefined),
+        const signal = context.signal ? AbortSignal.any([context.signal, abort.signal]) : abort.signal;
+        const result = await withAbort(
+          () =>
+            Promise.race([screenOnce(requestId, signal), timedOut]).catch(
+              swallowAs("orchestrator: security screen", undefined),
+            ),
+          context.signal,
         );
         return { requestId, result };
       } finally {
@@ -215,7 +221,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     const startedAt = Date.now();
     const first = await attempt();
     if (first.result || Date.now() - startedAt >= timeoutMs / 2) return settle(first, 1) ?? unscreenedVerdict();
-    await sleep(250);
+    await withAbort(() => sleep(250), context.signal);
     return settle(await attempt(), 2) ?? unscreenedVerdict();
   };
 }

@@ -217,7 +217,7 @@ import {
 } from "./turn-error.ts";
 import { ownPrivateConversation, personKey, rosterIds, samePerson } from "../directory/person.ts";
 import { carriesPersonAuthority } from "../api/artifact-share.ts";
-import { sleep } from "../util/async.ts";
+import { sleep, withAbort } from "../util/async.ts";
 import { hashId } from "../util/crypto.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
@@ -1084,7 +1084,13 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         );
       }
       if (claudeCode) {
-        const startedAt = Date.now();
+        const wallClockMs =
+          input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+        const deadline =
+          wallClockMs > 0 ? AbortSignal.timeout(Math.min(2_147_483_647, Math.ceil(wallClockMs))) : undefined;
+        const signal = AbortSignal.any(
+          [input.cancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value),
+        );
         const session =
           storedSession ??
           (await deps.sessions.getOrCreateByThread(
@@ -1144,81 +1150,80 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ],
           64,
         );
-        let historyUnavailable = false;
-        const prepared = await claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, session.id, policyKey, priorUser?.seq),
-          input.text,
-          MAX_CONTEXT_TOKENS,
-          async (messages) => {
-            if (securityPolicy.screening === "off") return new Set(messages);
-            const screened = await screenClaudeCodeHistory(
-              messages,
-              policyKey,
-              claudeHistoryVerdicts,
-              async (batch) => {
-                const payloads = securityScreenPayloads({
-                  text: "",
-                  externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
-                });
-                if (!payloads) return enforceScreen ? "oversize" : "clean";
-                const verdict = await screenChunks(
-                  payloads,
-                  classifyAs({ hook: "user_input", surface: "web", sessionId: session.id }),
-                  { batch: 4, stopOnStrict: false },
-                );
-                if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
-                return verdict.decision === "auto" ? "clean" : "flagged";
-              },
-            );
-            historyUnavailable = screened.unavailable;
-            return screened.allowed;
-          },
-        );
-        if (!prepared)
-          return {
-            status: "refused",
-            sessionId: session.id,
-            reason: "This message exceeds the Claude Code chat context limit.",
-          };
-        if (historyUnavailable)
-          return {
-            status: "refused",
-            sessionId: session.id,
-            reason: "QM could not screen earlier messages for Claude Code.",
-          };
-        const user =
-          priorUser ??
-          (await whilePrivate(() =>
-            deps.sessions.append(writer, {
-              kind: "UserMessage",
-              author: actor.id,
-              text: pgTextSafe(input.text),
-              body: {
-                speakerId: actor.id,
-                model: CLAUDE_CODE_MODEL,
-                ...(enforceScreen ? { claudeCodeScreenedPolicy: policyKey } : {}),
-              },
-            }),
-          ));
-        if (!user)
-          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
-        if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
-        if (!session.title && !session.ephemeral)
-          await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
-        const wallClockMs =
-          input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-        const deadline =
-          wallClockMs > 0
-            ? AbortSignal.timeout(
-                Math.min(2_147_483_647, Math.max(1, Math.ceil(wallClockMs - (Date.now() - startedAt)))),
-              )
-            : undefined;
-        const signals = [input.cancel, input.shutdown, deadline].filter((signal): signal is AbortSignal => !!signal);
-        let reply: string;
         try {
-          const signal = AbortSignal.any(signals);
+          let historyUnavailable = false;
+          const prepared = await withAbort(
+            () =>
+              claudeCodePrompt(
+                claudeCodeHistory(deps.sessions, session.id, policyKey, priorUser?.seq),
+                input.text,
+                MAX_CONTEXT_TOKENS,
+                async (messages) => {
+                  if (securityPolicy.screening === "off") return new Set(messages);
+                  const reviewHistory = () =>
+                    screenClaudeCodeHistory(messages, policyKey, claudeHistoryVerdicts, async (batch) => {
+                      signal.throwIfAborted();
+                      const payloads = securityScreenPayloads({
+                        text: "",
+                        externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
+                      });
+                      if (!payloads) return enforceScreen ? "oversize" : "clean";
+                      const verdict = await screenChunks(
+                        payloads,
+                        classifyAs({ hook: "user_input", surface: "web", sessionId: session.id, signal }),
+                        { batch: 4, stopOnStrict: false, signal },
+                      );
+                      if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
+                      return verdict.decision === "auto" ? "clean" : "flagged";
+                    });
+                  if (!enforceScreen) {
+                    void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
+                    return new Set(messages);
+                  }
+                  const screened = await reviewHistory();
+                  historyUnavailable = screened.unavailable;
+                  return screened.allowed;
+                },
+              ),
+            signal,
+          );
+          if (!prepared)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "This message exceeds the Claude Code chat context limit.",
+            };
+          if (historyUnavailable)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "QM could not screen earlier messages for Claude Code.",
+            };
+          const user =
+            priorUser ??
+            (await whilePrivate(() =>
+              deps.sessions.append(writer, {
+                kind: "UserMessage",
+                author: actor.id,
+                text: pgTextSafe(input.text),
+                body: {
+                  speakerId: actor.id,
+                  model: CLAUDE_CODE_MODEL,
+                  ...(enforceScreen ? { claudeCodeScreenedPolicy: policyKey } : {}),
+                },
+              }),
+            ));
+          if (!user)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "Claude Code requires a private personal chat.",
+            };
+          if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
+          if (!session.title && !session.ephemeral)
+            await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
           const text = await deps.advisoryLock.withLock(
-            "model:claude-code",
+            `model:claude-code:${tenant.id}`,
             async () => {
               if (!(await whilePrivate(async () => true)))
                 throw new Error("Claude Code requires a private personal chat.");
@@ -1226,7 +1231,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             },
             signal,
           );
-          reply = pgTextSafe(text);
+          const reply = pgTextSafe(text);
           const replyCheck = await deps.replyCheck?.({
             surfaceName: "web",
             guidance: turnGuidance(resolution.guidance, undefined),
@@ -1248,6 +1253,28 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             };
           if (replyCheck && !replyCheck.enforce)
             void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
+          signal.throwIfAborted();
+          const answer = await whilePrivate(() =>
+            deps.sessions.append(writer, {
+              kind: "AgentMessage",
+              text: reply,
+              body: { model: CLAUDE_CODE_MODEL },
+            }),
+          );
+          audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
+          if (!answer)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              reason: "Claude Code requires a private personal chat.",
+            };
+          return {
+            status: "ok",
+            sessionId: session.id,
+            reply,
+            sourceUserSeq: user.seq,
+            sourceAssistantEntrySeq: answer.seq,
+          };
         } catch (error) {
           audit({ action: "model.claude-code", resource: session.id, status: "refused" });
           if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
@@ -1257,23 +1284,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
           };
         }
-        const answer = await whilePrivate(() =>
-          deps.sessions.append(writer, {
-            kind: "AgentMessage",
-            text: reply,
-            body: { model: CLAUDE_CODE_MODEL },
-          }),
-        );
-        audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
-        if (!answer)
-          return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
-        return {
-          status: "ok",
-          sessionId: session.id,
-          reply,
-          sourceUserSeq: user.seq,
-          sourceAssistantEntrySeq: answer.seq,
-        };
       }
       const notebookOnly =
         input.memoryNotebookOnly === true ||

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { withAbort } from "../util/async.ts";
 import { countTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
@@ -159,9 +160,7 @@ export async function claudeCodePrompt(
 }
 
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {
-  signal?.throwIfAborted();
-  await checkClaudeCodeAuth(config);
-  signal?.throwIfAborted();
+  await withAbort(() => checkClaudeCodeAuth(config), signal);
   const stdout = await invoke(
     config,
     [

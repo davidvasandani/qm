@@ -226,6 +226,9 @@ try {
   assert.equal(claims.length, 2);
   assert.equal(claims.find((run) => isClaudeCodeModel(run.request.model))?.id, readyId);
   assert.ok(!claims.some((run) => run.id === blockedId));
+  assert.equal(await built.runs.personWaiting(Date.now()), false, "slot-blocked runs cannot preempt other work");
+  const pendingSession = (await built.runs.get(blockedId))!.sessionId;
+  assert.deepEqual(await built.runs.personWaitingIn([pendingSession], Date.now()), new Set());
   for (const run of [...claims, running]) await built.runs.complete(run.id, run.leaseToken!, { status: "silent" });
   claimRuns = true;
   const newThread = `web:alice:${randomUUID()}`;
@@ -364,6 +367,18 @@ try {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
+  const slowHistoryThread = claimThread();
+  const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
+  assert.equal(initial.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: initial.result.sessionId! },
+    { kind: "AgentMessage", text: "!security-screen-hang" },
+  );
+  const beforeScreenTimeout = await readFile(authChecks, "utf8");
+  const historyTimeout = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
+  assert.equal(historyTimeout.result?.status, "refused");
+  assert.match(historyTimeout.result.reason ?? "", /turn's time limit/);
+  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);

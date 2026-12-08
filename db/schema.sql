@@ -951,13 +951,10 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
     OFFSET 0
   ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
        ), waiting_claude AS (
-         SELECT waiting.tenant_id, waiting.id FROM eligible waiting
+         SELECT DISTINCT ON (waiting.tenant_id) waiting.tenant_id, waiting.id FROM eligible waiting
          WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
-           AND NOT EXISTS (
-             SELECT 1 FROM runs active WHERE active.status='running'
-               AND active.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
-           )
-         ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
+           AND qm_claude_code_slot_available(waiting.tenant_id, waiting.request::jsonb->>'model')
+         ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
        ), picked AS (
          SELECT candidate.tenant_id, candidate.id
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
@@ -1322,7 +1319,9 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RET
     ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
     OFFSET 0
   ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-         AND candidate.claim_priority=0 AND candidate.created_at <= $1 LIMIT 1 $_$;
+         AND candidate.claim_priority=0 AND candidate.created_at <= $1
+         AND qm_claude_code_slot_available(candidate.tenant_id, candidate.request::jsonb->>'model')
+         LIMIT 1 $_$;
 
 CREATE FUNCTION public.claim_web_activity() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1487,6 +1486,17 @@ BEGIN
   END IF;
   RETURN bound::uuid;
 END $$;
+
+CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, request_model text) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      SELECT COALESCE(request_model,'') NOT IN ('claude-code','claude-code:auto')
+        OR NOT EXISTS (
+          SELECT 1 FROM runs active WHERE active.tenant_id=tenant AND active.status='running'
+            AND active.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+        )
+    $$;
 
 CREATE FUNCTION public.qm_move_exact_personal_scopes() RETURNS TABLE(scope_table text, scope_tenant uuid, moved_rows bigint, dropped_rows bigint)
     LANGUAGE plpgsql
@@ -4377,7 +4387,7 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
-CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree ((1)) WHERE ((status = 'running'::text) AND (((request)::jsonb ->> 'model'::text) = ANY (ARRAY['claude-code'::text, 'claude-code:auto'::text])));
+CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND (((request)::jsonb ->> 'model'::text) = ANY (ARRAY['claude-code'::text, 'claude-code:auto'::text])));
 
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
@@ -5731,4 +5741,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0031-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-channel-messages-memory-claimed', '7239e496c803c4bf9c6df78a89339bbe0c36525d9d3dc24e1c8c7e7a5d4ffd66');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-serialize-claude-code-claims', 'ef8f0fc0736e79658e47df8cae71ea0d451e64b45c0d2a21fd833b2013ec9fc3');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-serialize-claude-code-claims', '63b28180874a7b1ca1659b6238cc32f3961ceeb1d5b394effdcdb003aaaabd94');

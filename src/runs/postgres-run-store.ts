@@ -112,6 +112,7 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         `WITH picked AS (
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
+             AND qm_claude_code_slot_available(candidate.tenant_id, candidate.request::jsonb->>'model')
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
@@ -173,7 +174,8 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
     async personWaitingIn(sessionIds, createdBefore) {
       const { rows } = await q(
         `SELECT DISTINCT candidate.session_id FROM runs candidate WHERE candidate.session_id = ANY($1::text[])
-           AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}`,
+           AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}
+           AND qm_claude_code_slot_available(candidate.tenant_id, candidate.request::jsonb->>'model')`,
         [sessionIds, createdBefore, Date.now()],
       );
       return new Set(rows.map((row) => row.session_id as string));
