@@ -638,7 +638,6 @@ test("a missing historical Anthropic secret leaves OpenAI available with legacy 
   });
   await assert.rejects(credentials.resolve("anthropic"), /VAULT_ADDR/);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
-  assert.deepEqual(await credentials.availability(true), { anthropic: false, openai: true, openrouter: false });
   assert.equal(await credentials.resolve("openai"), "openai-test");
 });
 
@@ -666,8 +665,6 @@ test("legacy credential classification backfills the marker after one secret rea
       async delete() {},
     }),
   });
-  assert.equal((await credentials.availability()).anthropic, false);
-  assert.equal(reads, 0);
   await credentials.backfillLegacyAnthropicCredential();
   await credentials.backfillLegacyAnthropicCredential();
   assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, true);
@@ -701,8 +698,6 @@ test("a metered Anthropic route can verify a historic key while the backfill is 
       async delete() {},
     }),
   });
-  assert.equal((await credentials.availability()).openai, true);
-  assert.equal(reads, 0);
   const { built, close } = start();
   t.after(close);
   const picker = await runtimeConfigBody(
@@ -711,6 +706,6 @@ test("a metered Anthropic route can verify a historic key while the backfill is 
   );
   assert.equal(picker.effective.modelId, "gpt-5.6-sol");
   assert.ok(picker.models.some((model) => resolveModel(model)?.provider === "anthropic"));
-  assert.equal((await credentials.availability()).anthropic, true);
+  assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
   assert.equal(reads, 1);
 });

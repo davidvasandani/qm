@@ -144,8 +144,7 @@ export async function runtimeConfigBody(
   const effective = purpose
     ? await resolveRuntimeChoice(config, org, scope, fallback, requested, undefined, purpose)
     : (scopeOverride ?? orgDefault);
-  const verifyAnthropic = !purpose || resolveModel(requested?.modelId ?? effective.modelId)?.provider === "anthropic";
-  const managedKeys = (await ctx.deps.modelCredentials?.availability(verifyAnthropic)) ?? configuredKeys;
+  const managedKeys = (await ctx.deps.modelCredentials?.availability()) ?? configuredKeys;
   const purposeDefault = purpose ? await config.getPurposeRuntimeDurable(purpose) : undefined;
   const selected = [orgDefault, scopeOverride, effective, purposeDefault].filter((choice) => choice != null);
   const allowlist = await config.getWebuiModelsDurable(org);
@@ -317,8 +316,7 @@ export async function turnModelRefusal(
     return validateWebTurnModelOptions(req, available.models);
   }
   const fallback = deps.runtimeFallback ?? { modelId: defaultModel() };
-  const wantsAnthropic = !!req.model && resolveModel(req.model)?.provider === "anthropic";
-  let providers = (await deps.modelCredentials?.availability(wantsAnthropic)) ?? deps.providerKeys;
+  const providers = (await deps.modelCredentials?.availability()) ?? deps.providerKeys;
   const hydrate = async () =>
     deps.modelCredentials && providers?.openrouter ? selectableModelCatalog(deps.modelCredentialFetch) : undefined;
   const modelCredentials = deps.modelCredentials && { ...deps.modelCredentials, availability: async () => providers! };
@@ -330,15 +328,6 @@ export async function turnModelRefusal(
       resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose),
       picker(),
     ]);
-    if (
-      !wantsAnthropic &&
-      !providers?.anthropic &&
-      resolveModel(runtime.modelId)?.provider === "anthropic" &&
-      deps.modelCredentials
-    ) {
-      providers = await deps.modelCredentials.availability(true);
-      if (providers.anthropic) ({ models: pickerModels } = await picker());
-    }
   } catch (error) {
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;

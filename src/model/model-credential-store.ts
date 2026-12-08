@@ -35,8 +35,8 @@ export interface ModelCredentialStore {
   resolve(provider: ModelProvider): Promise<string | null>;
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
-  statuses(verifyAnthropic?: boolean): Promise<ModelCredentialStatus[]>;
-  availability(verifyAnthropic?: boolean): Promise<ModelProviderAvailability>;
+  statuses(): Promise<ModelCredentialStatus[]>;
+  availability(): Promise<ModelProviderAvailability>;
 }
 
 function credentialReadFailure(error: unknown): string {
@@ -131,7 +131,7 @@ export function createModelCredentialStore(input: {
       if (saved?.secretEnc) await secrets.delete(saved.secretEnc);
     },
 
-    async statuses(verifyAnthropic = false) {
+    async statuses() {
       return Promise.all(
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
           const saved = await record(provider);
@@ -140,7 +140,6 @@ export function createModelCredentialStore(input: {
           if (filterLegacy) {
             if (saved?.disabled) configured = false;
             else if (saved?.legacyClaudeSubscription !== undefined) configured = !saved.legacyClaudeSubscription;
-            else if (saved?.secretEnc && !verifyAnthropic) configured = false;
             else
               configured = await resolve(provider, saved).then(Boolean, (error: unknown) => {
                 console.warn("[model] Could not read the Anthropic credential for model selection", {
@@ -164,10 +163,8 @@ export function createModelCredentialStore(input: {
       );
     },
 
-    async availability(verifyAnthropic = false) {
-      const configured = new Map(
-        (await this.statuses(verifyAnthropic)).map((status) => [status.provider, status.configured]),
-      );
+    async availability() {
+      const configured = new Map((await this.statuses()).map((status) => [status.provider, status.configured]));
       return {
         anthropic: configured.get("anthropic") === true,
         openai: configured.get("openai") === true,

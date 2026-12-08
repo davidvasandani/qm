@@ -691,9 +691,9 @@ export function buildApp(
   });
   const modelCredentials: ModelCredentialStore = {
     ...directModelCredentials,
-    async availability(verifyAnthropic) {
+    async availability() {
       await gatewayCatalog?.refresh();
-      const direct = await directModelCredentials.availability(verifyAnthropic);
+      const direct = await directModelCredentials.availability();
       return {
         ...direct,
         ...(directProviderAvailability.codexOAuth ? { codexOAuth: true } : {}),
@@ -1433,12 +1433,15 @@ export function buildApp(
       identity.refresh().catch(reported("tenant load: hydrate identity")),
     ]),
   );
-  const stopSettingsLoad = onTenantLoad(() => {
+  const stopSettingsLoad = onTenantLoad(
+    () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
+    TENANT_SETTINGS_REFRESH_MS,
+  );
+  const stopCredentialClassification = onTenantLoad(async () => {
     void directModelCredentials
       .backfillLegacyAnthropicCredential()
       .catch(swallowAs("tenant load: classify stored Anthropic credentials", undefined));
-    return loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings"));
-  }, TENANT_SETTINGS_REFRESH_MS);
+  });
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();
     await refreshCustomProviders();
@@ -3318,6 +3321,7 @@ export function buildApp(
     async stop(opts) {
       stopTenantLoad();
       stopSettingsLoad();
+      stopCredentialClassification();
       stopLayerWatch?.();
       stopLayerWatch = null;
       renderBasePreparing?.abort();
