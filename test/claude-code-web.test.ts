@@ -70,7 +70,6 @@ if (existsSync(process.env.HOME + "/expect-guidance")) {
   assert.ok(messages.some(message => message.role === "system" && message.text.includes("Answer precisely.")));
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
-if (messages.some(message => message.text === "hello from desktop")) appendFileSync(process.env.HOME + "/desktop-seen", "yes");
 assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
@@ -311,6 +310,8 @@ try {
   const [activeRun, desktop] = await Promise.all([waitFor(active), waitFor(desktopSend)]);
   assert.notEqual(activeRun.id, desktop.id);
   assert.equal(isClaudeCodeModel(desktop.request.model), false);
+  assert.equal(desktop.result?.status, "refused");
+  assert.match(desktop.result.reason ?? "", /Start a new chat/);
   const newSession = await built.sessions.getByThread(newThread);
   assert.ok(newSession);
   await built.sessions.appendMany(
@@ -332,7 +333,6 @@ try {
   const continued = await post("alice", { threadRef: newThread }).then(waitFor);
   assert.equal(continued.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(continued.result?.status, "ok", JSON.stringify(continued.result));
-  assert.equal(await readFile(join(home, "desktop-seen"), "utf8"), "yes");
   const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
   assert.ok(counts.at(-1)! > 260);
   const unavailable = await send("!security-screen-unavailable");

@@ -137,6 +137,29 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       await withTenant(run.tenantId!, () => store.runs.complete(run.id, run.leaseToken!, { status: "silent" }));
   });
 
+  it("does not lock a regular run outside the selected Claude Code claim batch", async () => {
+    const [cli, regular] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: "one-slot-cli", request: { ...turn("cli"), model: "claude-code" } })).run,
+      (await store.runs.enqueue({ sessionId: "one-slot-regular", request: turn("regular") })).run,
+    ]);
+    await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "one-slot", now]);
+        assert.equal(first.rows[0]?.id, cli.id);
+        const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second-slot", now]);
+        assert.equal(second[0]?.id, regular.id);
+      }),
+    );
+    await withTenant(A, async () => {
+      for (const { id } of [cli, regular]) {
+        const claimed = await store.runs.get(id);
+        assert.ok(claimed?.leaseToken);
+        await store.runs.complete(id, claimed.leaseToken, { status: "silent" });
+      }
+    });
+  });
+
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {
     const a = await withTenant(A, async () => {
       const { run } = await store.runs.enqueue({ sessionId: "r", request: turn("a"), maxAttempts: 3 });

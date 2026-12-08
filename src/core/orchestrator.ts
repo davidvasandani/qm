@@ -682,7 +682,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         !wantsClaudeCode &&
         !input.approval &&
         input.surface === "web" &&
-        input.clientSurface === "browser" &&
         input.origin.kind === "human" &&
         storedSession?.claudeCodeChat &&
         isPersonalClaudeCodeSession(storedSession, scopeId)

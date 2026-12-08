@@ -111,19 +111,22 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
            AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
            AND candidate.tenant_id IN (SELECT id FROM serving)
          ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
-         FOR UPDATE SKIP LOCKED LIMIT $4
+         LIMIT $4
        ), claude_candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
            true AS uses_claude_code
          FROM waiting_claude waiting JOIN runs candidate USING (tenant_id, id)
          WHERE candidate.status='pending'
-         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
-         FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
-       ), candidates AS (
+       ), ordered_candidates AS (
          SELECT * FROM regular_candidates
          UNION ALL
          SELECT * FROM claude_candidates
-         ORDER BY claim_priority, created_at, seq LIMIT $4
+       ), candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, ordered.uses_claude_code
+         FROM ordered_candidates ordered JOIN runs candidate USING (tenant_id, id)
+         WHERE candidate.status='pending'
+         ORDER BY ordered.claim_priority, ordered.created_at, ordered.seq
+         FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
        ), picked AS (
          SELECT c.tenant_id, c.id FROM candidates c
          WHERE CASE WHEN c.uses_claude_code
