@@ -233,7 +233,11 @@ class ModelConnect extends LitElement {
     if (this.working || this.entering) return;
     if (id !== "company" && !this.kindOf(id)) {
       if (this.open === id) this.close();
-      else void this.connectWith(id, id === "anthropic" && !this.status?.legacyClaudeOAuth ? "apikey" : "subscription");
+      else
+        void this.connectWith(
+          id,
+          id === "anthropic" && this.status?.legacyClaudeOAuth === false ? "apikey" : "subscription",
+        );
       return;
     }
     if (this.status?.account !== id) void this.use(id);
@@ -545,7 +549,7 @@ class ModelConnect extends LitElement {
     return html`<div class="mc-panel">
       ${body} ${error}
       ${
-        p.id === "anthropic" && !this.status?.legacyClaudeOAuth
+        p.id === "anthropic" && this.status?.legacyClaudeOAuth === false
           ? nothing
           : html`<button
               class="settings-theme-link mc-alt"

@@ -16,8 +16,8 @@ export async function startPrivateChat(): Promise<CoreSession> {
   return session;
 }
 
-export async function openStartedChat(session: CoreSession, draft = "") {
-  if (draft) saveDraft(session.threadRef, draft);
+export async function openStartedChat(session: CoreSession, draft = "", regular = false) {
+  if (draft) saveDraft(session.threadRef, draft, regular);
   replacePendingSession(session.threadRef, session);
   await openSession(session);
   return allConversations().find((conv) => conv.state.threadRef === session.threadRef);
@@ -29,7 +29,7 @@ export async function sendInStartedChat(
   attachments: Attachment[] = [],
   options: { regular?: boolean } = {},
 ): Promise<void> {
-  const conversation = await openStartedChat(session, draft);
+  const conversation = await openStartedChat(session, draft, options.regular);
   const agent = conversation?.state.agent;
   if (!conversation || !agent) return;
   if (options.regular) conversation.useRegularChat();

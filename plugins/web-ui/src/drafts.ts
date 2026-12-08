@@ -140,7 +140,7 @@ export function forgetRegularDraftRoute(key: string): void {
 export function saveDraft(key: string, text: string, generated = false): void {
   writeDraft(key, {
     text: generated ? text : text.slice(0, DRAFT_MAX_CHARS),
-    ...(isRegularDraft(key) ? { regular: true } : {}),
+    ...(generated || isRegularDraft(key) ? { regular: true } : {}),
     ...(generated && text.trim() ? { generated: true } : {}),
   });
 }

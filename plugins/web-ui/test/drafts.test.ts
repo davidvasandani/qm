@@ -5,6 +5,7 @@ import {
   clearDraft,
   flushDrafts,
   isGeneratedDraft,
+  isRegularDraft,
   newChatDraftKey,
   saveDraft,
   storedDraft,
@@ -113,4 +114,5 @@ test("a generated prompt exceeding browser quota does not prevent ordinary draft
   store.set("web-ui:drafts", snapshot + " ");
   assert.equal(storedDraft("generated"), "");
   assert.equal(isGeneratedDraft("generated"), true);
+  assert.equal(isRegularDraft("generated"), true);
 });
