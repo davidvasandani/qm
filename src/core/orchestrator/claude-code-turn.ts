@@ -43,7 +43,11 @@ interface ClaudeCodeTurn {
   guidance: ReturnType<typeof turnGuidance>;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (session: Session, writer: SessionWriter) => Promise<TurnResult | undefined>;
-  classifyHistory: (payload: string, sessionId: string) => Promise<SecurityScreenVerdict | undefined>;
+  classifyHistory: (
+    payload: string,
+    sessionId: string,
+    signal: AbortSignal,
+  ) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
 }
@@ -149,8 +153,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 messages,
                 hashId([policyKey, ...current], 64),
                 historyVerdicts,
-                async (batch) => {
-                  signal.throwIfAborted();
+                async (batch, splitDeadline) => {
+                  const screenSignal = splitDeadline ? AbortSignal.any([signal, splitDeadline]) : signal;
+                  screenSignal.throwIfAborted();
                   const payloads = securityScreenPayloads({
                     text: "",
                     externalPromptData: [
@@ -164,12 +169,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                       const key = hashId([policyKey, "chunk", payload], 64);
                       const cached = historyVerdicts.get(key);
                       if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
-                      const result = await classifyHistory(payload, session.id);
+                      const result = await classifyHistory(payload, session.id, screenSignal);
                       if (enforceScreen && result && !result.unscreened)
                         historyVerdicts.set(key, result.decision === "auto");
                       return result;
                     },
-                    { batch: 4, stopOnStrict: false, signal },
+                    { batch: 4, stopOnStrict: false, signal: screenSignal },
                   );
                   if (verdict.unscreened) return "unavailable";
                   return verdict.decision === "auto" ? "clean" : "flagged";

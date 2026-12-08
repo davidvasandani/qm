@@ -263,7 +263,13 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
-  const ownerClaudeCode = !approval && (await routesToClaudeCode(ctx, user, { ...turn, attachments: undefined }));
+  const claudeRoute = approval ? "regular" : await claudeCodeRoute(ctx, user, { ...turn, attachments: undefined });
+  if (claudeRoute === "unavailable")
+    return sendJson(ctx.res, 503, {
+      error: "claude_code_unavailable",
+      message: "Claude Code is unavailable for this chat.",
+    });
+  const ownerClaudeCode = claudeRoute === "configured";
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   return submitTurn(
@@ -280,12 +286,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   );
 }
 
-async function routesToClaudeCode(ctx: ApiCtx, user: string, turn: Parameters<typeof allowsClaudeCode>[3]) {
-  const cli = claudeCodeForTenant(tenantOf(ctx).id);
+async function claudeCodeRoute(ctx: ApiCtx, user: string, turn: Parameters<typeof allowsClaudeCode>[3]) {
   const scope = personalScope(user);
-  if (!cli || !allowsClaudeCode(cli.owner, user, scope, turn)) return false;
+  if (!allowsClaudeCode(user, user, scope, turn)) return "regular";
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
+  const configured = samePerson(cli?.owner, user);
   const stored = await ctx.deps.sessions.getByThread(turn.conversation.threadRef);
-  return usesClaudeCodeRoute(ctx.deps.sessions, stored, scope);
+  if (!(await usesClaudeCodeRoute(ctx.deps.sessions, stored, scope, configured))) return "regular";
+  return configured ? "configured" : "unavailable";
 }
 
 async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
@@ -298,12 +306,12 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
     !ctx.actor?.imp &&
     (!scope || scope === personalScope(user)) &&
     !(await ctx.app.entersSharedChat(threadRef)) &&
-    (await routesToClaudeCode(ctx, user, {
+    (await claudeCodeRoute(ctx, user, {
       surface: "web",
       clientSurface: clientSurfaceOf(ctx.req.headers),
       origin: { kind: "human" },
       conversation: { kind: "dm", threadRef },
-    }));
+    })) !== "regular";
   return sendJson(ctx.res, 200, { model: cli ? CLAUDE_CODE_MODEL : null });
 }
 

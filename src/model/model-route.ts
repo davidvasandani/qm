@@ -62,7 +62,7 @@ export interface ModelRouteOptions {
   openaiApiKey?: string;
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
-  resolveProviderKeys?: () => Promise<ProviderKeys>;
+  resolveProviderKeys?: (provider: string) => Promise<ProviderKeys>;
   ownProviders?: () => Promise<ReadonlySet<string>>;
 }
 
@@ -103,8 +103,8 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
         ...(opts.openaiApiKey ? { openai: opts.openaiApiKey } : {}),
         ...(opts.openrouterApiKey ? { openrouter: opts.openrouterApiKey } : {}),
       };
-  const companyKeys = async (): Promise<ProviderKeys> => {
-    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.()) };
+  const companyKeys = async (provider: string): Promise<ProviderKeys> => {
+    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider)) };
     if (!usableAnthropicKey(keys.anthropic)) delete keys.anthropic;
     return keys;
   };
@@ -120,7 +120,7 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
-      : await Promise.all([companyKeys(), companyGateway(model)]);
+      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model)]);
     return {
       modelId,
       model,

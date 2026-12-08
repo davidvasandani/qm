@@ -702,7 +702,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ${composerState.error ? html`<button type="button" @click=${ctx.chat.refreshClaudeCodeRoute}>Retry</button>` : nothing}
       </div>`;
     if (needsPersonalModelAccount())
-      return html`<div class="composer-wrap">${header}<qm-model-connect gate></qm-model-connect></div>`;
+      return html`<div class="composer-wrap">
+        ${header}<qm-model-connect gate @model-connect-ready=${() => ctx.chat.drawActiveChat(agent)}></qm-model-connect>
+      </div>`;
     if (!selectedModel) {
       const pausedApprovals = ctx.chat.activePendingApprovals();
       const selected =

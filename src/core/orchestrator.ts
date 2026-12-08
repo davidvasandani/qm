@@ -1133,8 +1133,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
           },
           applyApprovals: applyClaudeCodeApprovals,
-          classifyHistory: (payload, sessionId) =>
-            classifyAs({ hook: "user_input", surface: "web", sessionId })(payload),
+          classifyHistory: (payload, sessionId, signal) =>
+            classifyAs({ hook: "user_input", surface: "web", sessionId, signal })(payload),
           titleSession: async (session) => {
             await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
           },

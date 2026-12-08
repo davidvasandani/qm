@@ -478,6 +478,11 @@ try {
     const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`).then(waitFor);
     assert.equal(declined.result?.status, "refused");
     assert.match(declined.result.reason ?? "", /declined/i);
+    const preservedThread = pairedThread;
+    assert.equal(await routeFor("alice", preservedThread), "claude-code");
+    const unavailableChat = await post("alice", { threadRef: preservedThread });
+    assert.equal(unavailableChat.status, 503);
+    assert.match(await unavailableChat.text(), /Claude Code is unavailable/);
   } finally {
     Object.assign(process.env, env);
   }
@@ -608,4 +613,20 @@ test("history screening keeps the newest complete messages within the screener l
     12,
   );
   assert.deepEqual(result.allowed, ["newer", "newest"]);
+});
+
+test("history screening limits repeated checks when many messages are flagged", async () => {
+  let checks = 0;
+  const result = await screenClaudeCodeHistory(
+    Array.from({ length: 100 }, (_, i) => String(i)),
+    "policy",
+    new LRUCache<string, boolean>({ max: 64 }),
+    async () => {
+      checks++;
+      return "flagged";
+    },
+  );
+  assert.deepEqual(result.allowed, []);
+  assert.equal(result.unavailable, false);
+  assert.ok(checks <= 13);
 });

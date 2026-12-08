@@ -68,3 +68,15 @@ test("disabled legacy Claude credentials leave unrelated company routes availabl
   assert.deepEqual(openai.keys, { openai: "openai-test" });
   assert.equal(routes.servable(await routes.route("claude-sonnet-5")), undefined);
 });
+
+test("provider-specific credential resolution preserves its failure without affecting another provider", async () => {
+  const unavailable = new Error("credential store unavailable");
+  const models = createModelRoutes({
+    resolveProviderKeys: async (provider) => {
+      if (provider === "anthropic") throw unavailable;
+      return { openai: "openai-test" };
+    },
+  });
+  assert.ok(models.servable(await models.route(gpt)));
+  await assert.rejects(models.route(claude), (error: unknown) => error === unavailable);
+});

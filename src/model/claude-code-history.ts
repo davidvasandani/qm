@@ -1,4 +1,5 @@
 import type { LRUCache } from "lru-cache";
+import { withAbort } from "../util/async.ts";
 import { hashId } from "../util/crypto.ts";
 import { isAgentReply, isUserItem } from "../sessions/items.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
@@ -38,28 +39,38 @@ export async function screenClaudeCodeHistory(
   messages: readonly string[],
   policyKey: string,
   cache: LRUCache<string, boolean>,
-  classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
+  classify: (messages: readonly string[], signal?: AbortSignal) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
 ): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
+  let splitsRemaining = 6;
+  let splitDeadline: AbortSignal | undefined;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = hashId([policyKey, JSON.stringify(batch)], 64);
     const known = cache.get(key);
     if (known !== undefined) return known ? "clean" : "flagged";
-    const verdict = await classify(batch);
+    let verdict: HistoryVerdict;
+    try {
+      verdict = await withAbort(() => classify(batch, splitDeadline), splitDeadline);
+    } catch (error) {
+      if (!splitDeadline?.aborted) throw error;
+      return "oversize";
+    }
     if (verdict === "unavailable") unavailable = true;
     if (verdict === "clean" || verdict === "flagged") cache.set(key, verdict === "clean");
     return verdict;
   }
 
   async function review(batch: readonly string[]): Promise<readonly string[]> {
-    if (!batch.length || unavailable) return [];
+    if (!batch.length || unavailable || splitDeadline?.aborted) return [];
     const verdict = await check(batch);
     if (verdict === "clean") return batch;
-    if (unavailable || batch.length === 1) return [];
+    if (unavailable || batch.length === 1 || splitsRemaining === 0) return [];
+    splitsRemaining--;
+    splitDeadline ??= AbortSignal.timeout(2_000);
     const midpoint = Math.ceil(batch.length / 2);
-    const left = await review(batch.slice(0, midpoint));
     const right = await review(batch.slice(midpoint));
+    const left = await review(batch.slice(0, midpoint));
     if (!left.length) return right;
     if (!right.length) return left;
 

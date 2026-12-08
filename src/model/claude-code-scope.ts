@@ -71,8 +71,13 @@ export function isPersonalClaudeCodeSession(session: Session, scope: string): bo
   );
 }
 
-export async function usesClaudeCodeRoute(sessions: SessionStore, stored: Session | null, scope: string) {
-  if (!stored) return true;
+export async function usesClaudeCodeRoute(
+  sessions: SessionStore,
+  stored: Session | null,
+  scope: string,
+  includeEmpty = true,
+) {
+  if (!stored) return includeEmpty;
   if (!isPersonalClaudeCodeSession(stored, scope)) return false;
   const [first] = await sessions.getItems(stored.id, {
     messagesOnly: true,
@@ -80,7 +85,7 @@ export async function usesClaudeCodeRoute(sessions: SessionStore, stored: Sessio
     oldestFirst: true,
     limit: 1,
   });
-  return !first || first.body.model === CLAUDE_CODE_MODEL;
+  return first ? first.body.model === CLAUDE_CODE_MODEL : includeEmpty;
 }
 
 export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);
