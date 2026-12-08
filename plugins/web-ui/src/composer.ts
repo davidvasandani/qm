@@ -317,16 +317,19 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     return mentionsOn() ? mentionAdds.pending(composerState.draft) : [];
   }
 
+  let generatedDraft = false;
+
   function persistDraft(): void {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
     saveDraft(ctx.chat.state.threadRef, composerState.draft);
-    if (isUnsentNewChat()) saveDraft(newChatDraftKey(appState.me?.user), composerState.draft);
+    if (!generatedDraft && isUnsentNewChat()) saveDraft(newChatDraftKey(appState.me?.user), composerState.draft);
   }
 
   function clearActiveDraft(): void {
     if (ctx.chat.state.threadRef) clearDraft(ctx.chat.state.threadRef);
-    if (!options.prepareSubmit && ctx.chat.state.sessionId === null) clearDraft(newChatDraftKey(appState.me?.user));
+    if (!generatedDraft && !options.prepareSubmit && ctx.chat.state.sessionId === null)
+      clearDraft(newChatDraftKey(appState.me?.user));
   }
 
   const composerState = {
@@ -417,6 +420,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function resetComposer(): void {
+    generatedDraft = false;
     composerState.draft = "";
     composerState.attachments = [];
     composerState.pasteView = null;
@@ -2465,6 +2469,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
           existing === instruction.trim() ? existing : [existing, instruction].filter(Boolean).join("\n\n");
       }
       await sendPrompt(agent);
+    },
+    stageGeneratedDraft: (text) => {
+      generatedDraft = true;
+      composerState.draft = text;
+      persistDraft();
+      ctx.chat.drawActiveChat();
     },
     restageAttachments,
     composerForm,

@@ -116,7 +116,7 @@ export interface SharedChatDeps {
   files: Pick<FileArtifactStore, "resolveByIds">;
   acl: Pick<AclStore, "grant">;
   runs: Pick<RunStore, "rehomeInFlight">;
-  approvals: Pick<DurableMap<PendingApprovalRecord>, "selectEntries" | "mutateMany" | "deleteIf">;
+  approvals: Pick<DurableMap<PendingApprovalRecord>, "selectEntries" | "mutateMany" | "deleteManyIf">;
   advisoryLock: AdvisoryLock;
   member(principalId: string): Principal | null;
 }
@@ -209,9 +209,10 @@ export function createSharedChats(deps: SharedChatDeps) {
         });
         const isPrivateClaudeCodeInput = (record: PendingApprovalRecord) =>
           sessionIds.has(record.sessionId) && record.kind === "input" && isClaudeCodeModel(record.request?.model);
-        for (const [id, record] of pending) {
-          if (isPrivateClaudeCodeInput(record)) await deps.approvals.deleteIf(id, isPrivateClaudeCodeInput);
-        }
+        await deps.approvals.deleteManyIf(
+          pending.filter(([, record]) => isPrivateClaudeCodeInput(record)).map(([id]) => id),
+          isPrivateClaudeCodeInput,
+        );
         if (!moving) return;
         await deps.runs.rehomeInFlight(
           tenant,

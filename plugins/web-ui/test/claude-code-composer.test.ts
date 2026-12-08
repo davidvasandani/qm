@@ -127,12 +127,21 @@ test("a generated regular prompt stays in the draft behind the model connection 
   try {
     h.releaseSessions();
     await h.boot();
-    await h.promptNewRegularChat("Compare the results for this search");
+    const initial = h.visibleConversation();
+    await settle(() => !!initial.state.host?.querySelector("textarea"));
+    const draft = initial.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Unrelated unsent draft";
+    draft.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const longPrompt = "Compare the results for this search ".repeat(800);
+    await h.promptNewRegularChat(longPrompt);
     const conversation = h.visibleConversation();
     assert.equal(conversation.state.claudeCodeRoute, "standard");
-    assert.equal(conversation.composer.state.draft, "Compare the results for this search");
+    assert.equal(conversation.composer.state.draft, longPrompt);
     assert.ok(conversation.state.host?.querySelector("qm-model-connect[gate]"));
     assert.equal(h.requests.includes("/api/turn"), false);
+    const other = h.visibleConversation();
+    other.newChat();
+    assert.equal(other.composer.state.draft, "Unrelated unsent draft");
   } finally {
     await h.close();
   }

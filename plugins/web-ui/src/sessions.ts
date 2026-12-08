@@ -714,11 +714,11 @@ export function startNewChat(
 }
 
 export async function promptNewRegularChat(text: string): Promise<void> {
-  saveDraft(newChatDraftKey(appState.me?.user), text);
   const conversation = startNewChat();
   const agent = conversation?.state.agent;
   if (!conversation || !agent) return;
   conversation.useRegularChat();
+  conversation.composer.stageGeneratedDraft(text);
   await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
   if (conversation.state.agent === agent && conversation.composer.currentModelOption())
     await conversation.composer.submit();

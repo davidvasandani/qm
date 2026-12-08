@@ -161,6 +161,7 @@ export interface ComposerSurface {
     docked?: boolean,
   ): TemplateResult;
   submit(instruction?: string): Promise<void>;
+  stageGeneratedDraft(text: string): void;
   restageAttachments(attachments: Attachment[], note: string): void;
   state: ComposerState;
   composerForm(agent: Agent, header?: TemplateResult | typeof nothing): TemplateResult;
