@@ -232,7 +232,14 @@ import {
 } from "./goal-strip";
 import { ackKey, subagentRows, subagentSummary, visibleSubagents, type SubagentRow } from "./subagent-activity";
 import { createSwarmStrip } from "./swarm-strip.ts";
-import { isRegularDraft, markRegularDraft, newChatDraftKey, saveDraft, storedDraft } from "./drafts";
+import {
+  forgetRegularDraftRoute,
+  isRegularDraft,
+  markRegularDraft,
+  newChatDraftKey,
+  saveDraft,
+  storedDraft,
+} from "./drafts";
 import { ephemeralEmptyTpl, ephemeralTopbarTpl } from "./ephemeral-chat";
 import { fireAndForgetHint } from "./fire-and-forget";
 import { createForkOriginController, forkOriginView } from "./fork-origin";
@@ -716,14 +723,17 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
-    regularChat = !ephemeral && !session?.claudeCodeRoute && isRegularDraft(threadRef);
+    if (session?.claudeCodeChat !== undefined) forgetRegularDraftRoute(threadRef);
+    regularChat = !ephemeral && session?.claudeCodeChat === undefined && isRegularDraft(threadRef);
     const claudeOwner = appState.me;
     const checkClaudeRoute =
       !regularChat &&
       !session?.claudeCodeRoute &&
       claudeOwner?.claudeCodeChat &&
       (!scopeId || scopeId === claudeOwner.personalScope);
-    chatState.claudeCodeRoute = session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard");
+    chatState.claudeCodeRoute = regularChat
+      ? "standard"
+      : (session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard"));
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
     chatState.inheritedLoaded = !session?.forkedFrom;
@@ -827,7 +837,8 @@ export function createChatSurface(
   function useRegularChat(): void {
     if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
     regularChat = true;
-    if (chatState.threadRef && !chatState.ephemeral) markRegularDraft(chatState.threadRef);
+    if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral)
+      markRegularDraft(chatState.threadRef);
     claudeCodeLookup = undefined;
     chatState.claudeCodeRoute = "standard";
     const selected = ctx.composer.currentModelOption();
@@ -1157,7 +1168,11 @@ export function createChatSurface(
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
     if (page.session && page.session.id === chatState.sessionId) {
-      const route = page.session.claudeCodeRoute ?? "standard";
+      if (page.session.claudeCodeChat !== undefined && chatState.threadRef) {
+        forgetRegularDraftRoute(chatState.threadRef);
+        regularChat = false;
+      }
+      const route = regularChat ? "standard" : (page.session.claudeCodeRoute ?? "standard");
       if (route !== chatState.claudeCodeRoute) {
         claudeCodeLookup = undefined;
         chatState.claudeCodeRoute = route;

@@ -143,10 +143,21 @@ test("a generated regular prompt stays in the draft behind the model connection 
     const other = h.visibleConversation();
     other.newChat();
     assert.equal(other.composer.state.draft, "Unrelated unsent draft");
-    other.mountContinuable(thread, null, null, [], null);
+    const unstarted = {
+      ...SESSION,
+      createdAt: Date.now(),
+      threadRef: thread,
+      type: "dm" as const,
+      claudeCodeRoute: "claude-code" as const,
+    };
+    other.mountContinuable(thread, unstarted.id, null, [], null, unstarted);
     assert.equal(other.state.claudeCodeRoute, "standard");
     assert.ok(other.composer.state.draft.startsWith("Compare the results"));
     assert.ok(other.state.host?.querySelector("qm-model-connect[gate]"));
+    other.mountContinuable(thread, unstarted.id, null, [], null, { ...unstarted, claudeCodeChat: true });
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
+    other.mountContinuable(thread, unstarted.id, null, [], null, unstarted);
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
   } finally {
     await h.close();
   }

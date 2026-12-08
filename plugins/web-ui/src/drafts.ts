@@ -97,6 +97,10 @@ export function markRegularDraft(key: string): void {
   writeDraft(key, { text: storedDraft(key), regular: true });
 }
 
+export function forgetRegularDraftRoute(key: string): void {
+  if (isRegularDraft(key)) writeDraft(key, { text: storedDraft(key) });
+}
+
 export function saveDraft(key: string, text: string): void {
   writeDraft(key, { text: text.slice(0, DRAFT_MAX_CHARS), ...(isRegularDraft(key) ? { regular: true } : {}) });
 }
