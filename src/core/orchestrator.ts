@@ -825,7 +825,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         deps.auditLog.record(tenant, { at: Date.now(), principalId: actor.id, scopeLabel: scopeId, ...event });
       const { spendLimit, refusal: spendRefusal } = await checkSpendLimit(
         tenant,
-        claudeCode ? undefined : spendLimits,
+        claudeCode || claudeCodeDeclined ? undefined : spendLimits,
         deps,
         scopeId,
         audit,

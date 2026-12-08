@@ -49,14 +49,12 @@ export async function modelAuthStatus(deps: ApiCtx["deps"], principal: string) {
 async function getStatus(ctx: ApiCtx): Promise<void> {
   const principal = caller(ctx);
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
-  return sendModelAuthStatus(ctx, principal, await modelAuthStatus(ctx.deps, principal));
+  return sendJson(ctx.res, 200, await modelAuthStatus(ctx.deps, principal));
 }
 
-async function sendModelAuthStatus(
-  ctx: ApiCtx,
-  principal: string,
-  status: Awaited<ReturnType<typeof modelAuthStatus>>,
-) {
+async function getClaudeCodeStatus(ctx: ApiCtx): Promise<void> {
+  const principal = caller(ctx);
+  if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const cli = claudeCodeForTenant(tenantOf(ctx).id);
   const claudeCode =
     !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
@@ -65,7 +63,7 @@ async function sendModelAuthStatus(
           (error: unknown) => (error instanceof ClaudeCodeSignInError ? "sign_in_required" : "unavailable"),
         )
       : undefined;
-  return sendJson(ctx.res, 200, { ...status, ...(claudeCode ? { claudeCode } : {}) });
+  return sendJson(ctx.res, 200, claudeCode ? { claudeCode } : {});
 }
 
 async function setAccount(ctx: ApiCtx): Promise<void> {
@@ -116,8 +114,7 @@ async function disconnect(ctx: ApiCtx): Promise<void> {
   const remaining = status.connections
     .map((c) => c.provider)
     .find((p): p is "anthropic" | "openai" => p === "anthropic" || p === "openai");
-  if (status.account === "company" || usable || (status.required && !remaining))
-    return sendModelAuthStatus(ctx, principal, status);
+  if (status.account === "company" || usable || (status.required && !remaining)) return sendJson(ctx.res, 200, status);
   await ctx.deps.config.setPersonalModelAuth(principal, status.required, remaining);
   audit(ctx, {
     principalId: principal,
@@ -223,6 +220,14 @@ export const userModelAuthRoutes: ReadonlyArray<Route<ApiCtx>> = [
     actor: "query.principalId",
     auth: "source",
     handle: getStatus,
+  },
+  {
+    method: "GET",
+    path: "/v1/user-model-auth/claude-code",
+    browser: true,
+    actor: "query.principalId",
+    auth: "source",
+    handle: getClaudeCodeStatus,
   },
   ...withActor("body.principalId", [
     { method: "POST", path: "/v1/user-model-auth/account", browser: "self", auth: "source", handle: setAccount },

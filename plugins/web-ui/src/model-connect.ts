@@ -12,12 +12,12 @@ import { sheenLabel } from "./ui";
 
 type Provider = "anthropic" | "openai";
 type Source = "company" | Provider;
+type ClaudeCodeStatus = "ready" | "sign_in_required" | "unavailable";
 
 interface Status {
   account: Source | "personal";
   individualModelAuth: boolean;
   required: boolean;
-  claudeCode?: "ready" | "sign_in_required" | "unavailable";
   legacyClaudeOAuth?: boolean;
   connections: { provider: Provider; kind: "apikey" | "oauth" }[];
 }
@@ -95,6 +95,7 @@ class ModelConnect extends LitElement {
   static properties = {
     gate: { type: Boolean },
     status: { state: true },
+    claudeCode: { state: true },
     loadError: { state: true },
     error: { state: true },
     errorAt: { state: true },
@@ -110,6 +111,7 @@ class ModelConnect extends LitElement {
   };
   gate = false;
   private status: Status | null = null;
+  private claudeCode: ClaudeCodeStatus | undefined;
   private loadError = "";
   private error = "";
   private errorAt: Source | null = null;
@@ -138,6 +140,8 @@ class ModelConnect extends LitElement {
     this.target = null;
     document.addEventListener("visibilitychange", this.pollOnReturn);
     void this.load();
+    this.claudeCode = undefined;
+    if (!this.gate && appState.me?.claudeCodeChat) void this.loadClaudeCode();
   }
 
   disconnectedCallback(): void {
@@ -201,6 +205,16 @@ class ModelConnect extends LitElement {
       if (!live()) return;
       this.status = null;
       this.loadError = friendly(e);
+    }
+  }
+
+  private async loadClaudeCode(): Promise<void> {
+    const { signal } = this.controller;
+    try {
+      const result = await this.call<{ claudeCode?: ClaudeCodeStatus }>("claude-code");
+      if (!signal.aborted) this.claudeCode = result.claudeCode;
+    } catch {
+      if (!signal.aborted) this.claudeCode = "unavailable";
     }
   }
 
@@ -636,7 +650,7 @@ class ModelConnect extends LitElement {
     return html`<div class="mc-head">
       <div class="settings-row-title" id="mc-title">AI access</div>
       <div class="settings-row-note">
-        ${status?.claudeCode ? html`<div>Claude Code on this server · ${{ ready: "Ready", sign_in_required: "Sign-in required", unavailable: "Unavailable" }[status.claudeCode]}. Personal browser chats support text only.</div>` : nothing}
+        ${this.claudeCode ? html`<div>Claude Code on this server · ${{ ready: "Ready", sign_in_required: "Sign-in required", unavailable: "Unavailable" }[this.claudeCode]}. Personal browser chats support text only.</div>` : nothing}
         ${note} ${status?.required ? "Your organization requires a personal account." : nothing}
       </div>
     </div>`;

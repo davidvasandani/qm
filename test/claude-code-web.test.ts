@@ -163,7 +163,7 @@ try {
   };
   const send = (text = "hello") => post("alice", { text }).then(waitFor);
   const status = async (user: string) => {
-    const response = await fetch(`${url}/api/user-model-auth/status`, {
+    const response = await fetch(`${url}/api/user-model-auth/claude-code`, {
       headers: { cookie: browserSessionCookie(user) },
     });
     assert.equal(response.status, 200, await response.clone().text());
@@ -201,7 +201,13 @@ try {
   assert.equal(await readFile(authChecks, "utf8"), "check\n");
   const disconnected = await post("alice", { provider: "openai" }, "/api/user-model-auth/disconnect");
   assert.equal(disconnected.status, 200);
-  assert.equal(((await disconnected.json()) as { claudeCode: string }).claudeCode, "ready");
+  assert.equal(((await disconnected.json()) as { claudeCode?: string }).claudeCode, undefined);
+  const regularStatus = await fetch(`${url}/api/user-model-auth/status`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  });
+  assert.equal(regularStatus.status, 200);
+  assert.equal(((await regularStatus.json()) as { claudeCode?: string }).claudeCode, undefined);
+  assert.equal(await readFile(authChecks, "utf8"), "check\n");
   await writeFile(authMethod, "api_key");
   assert.equal(await status("alice"), "sign_in_required");
   await writeFile(authMethod, "oauth_token");
