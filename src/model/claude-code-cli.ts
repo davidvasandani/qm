@@ -231,9 +231,25 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
         ? `QM's reply check requested that you continue. ${verdict.message} Return the complete reply, including the draft above.`
         : `QM's reply check requested a revision. ${verdict.message} Write the full reply again.`,
   });
-  const earlierDraft = JSON.stringify({ role: "assistant", text: draft });
-  const prompt = `${prepared.slice(0, -1)},${earlierDraft},${revision}]`;
-  return Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countTokens(prompt) <= maxTokens ? prompt : null;
+  const messages = JSON.parse(prepared) as Array<{ role: string; text: string | null }>;
+  const guidance = messages[0]?.role === "system" ? messages.shift() : undefined;
+  const current = messages.pop();
+  const required = [JSON.stringify(current), JSON.stringify({ role: "assistant", text: draft }), revision];
+  const instructions = guidance ? [JSON.stringify(guidance)] : [];
+  const history = messages.map((message) => JSON.stringify(message));
+  const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
+  const fits = (prompt: string) => Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countTokens(prompt) <= maxTokens;
+  const full = envelope(0);
+  if (fits(full)) return full;
+  if (!fits(envelope(history.length))) return null;
+  let start = 1;
+  let end = history.length;
+  while (start < end) {
+    const next = Math.floor((start + end) / 2);
+    if (fits(envelope(next))) end = next;
+    else start = next + 1;
+  }
+  return envelope(start);
 }
 
 export async function runClaudeCode(

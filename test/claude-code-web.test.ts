@@ -23,6 +23,7 @@ import {
   AUTOMATIC_CLAUDE_CODE_MODEL,
   isClaudeCodeModel,
   claudeCodePrompt,
+  claudeCodeRevisionPrompt,
   runClaudeCode,
 } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
@@ -336,7 +337,7 @@ try {
   claimRuns = true;
   const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
   assert.equal(firstRegular.result?.status, "ok");
-  assert.equal(secondRegular.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(secondRegular.request.model, "claude-sonnet-5");
   assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
   assert.equal(secondRegular.result?.status, "ok");
   assert.notEqual(secondRegular.result?.reply, "reply from CLI");
@@ -722,6 +723,32 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
   assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
+});
+
+test("Claude Code reply revisions drop older history before dropping the required context", async () => {
+  const messages = [
+    { role: "assistant" as const, text: "recent" },
+    { role: "user" as const, text: "older ".repeat(100) },
+  ];
+  const prepared = await claudeCodePrompt(messages, "current", Infinity, undefined, "guidance");
+  assert.ok(prepared);
+  const revised = claudeCodeRevisionPrompt(
+    prepared,
+    "draft",
+    { action: "retry", reason: "test", message: "Revise the wording." },
+    100,
+  );
+  assert.ok(revised);
+  assert.deepEqual(
+    (JSON.parse(revised) as Array<{ text: string }>).map(({ text }) => text),
+    [
+      "guidance",
+      "recent",
+      "current",
+      "draft",
+      "QM's reply check requested a revision. Revise the wording. Write the full reply again.",
+    ],
+  );
 });
 
 test("Claude Code budgets UTF-8 bytes including the JSON envelope", async () => {

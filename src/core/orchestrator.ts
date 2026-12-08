@@ -739,8 +739,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         );
         if (refusal) return { status: "refused", reason: refusal };
       }
-      if (modelAccount !== (input.modelAccount ?? "company") && input.runId && input.runLeaseToken)
-        await deps.runs?.rehome(tenant, input.runId, input.runLeaseToken, { modelAccount });
+      if (
+        (usesRegularFallback || modelAccount !== (input.modelAccount ?? "company")) &&
+        input.runId &&
+        input.runLeaseToken
+      )
+        await deps.runs?.rehome(tenant, input.runId, input.runLeaseToken, {
+          modelAccount,
+          ...(usesRegularFallback ? { model: input.model ?? null } : {}),
+        });
       const ownScopeBotWork = isOwnScopeBotWork({ actorId: actor.id, scopeId, botActor: input.botActor });
       const resolution = await deps.resolution.resolve(tenant, conversation, actor, external, ownScopeBotWork);
       const automationDestination = input.origin.kind === "automation" ? input.origin.destination : undefined;
