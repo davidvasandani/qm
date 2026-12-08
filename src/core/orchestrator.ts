@@ -678,6 +678,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
       const wantsClaudeCode = isClaudeCodeModel(input.model);
+      if (!wantsClaudeCode && input.approval) {
+        const records = await pending.getMany([input.approval.requestId, ...(input.approval.also ?? [])]);
+        if (records.some((record) => record.kind === "input" && isClaudeCodeModel(record.request?.model)))
+          return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
+      }
       if (
         !wantsClaudeCode &&
         !input.approval &&

@@ -259,6 +259,17 @@ try {
     /out of range/,
   );
   assert.ok(await built.app.getApproval(approvalId, "alice"));
+  const wrongApprovalRoute = await built.app.turn({
+    actor: { externalId: "alice" },
+    conversation: { kind: "dm", threadRef: "web:alice:default" },
+    origin: { kind: "human" },
+    surface: "web",
+    text: "!security-risk",
+    approval: { requestId: approvalId, approved: true },
+  });
+  assert.equal(wrongApprovalRoute.status, "refused");
+  assert.match(wrongApprovalRoute.reason ?? "", /original Claude Code chat/);
+  assert.ok(await built.app.getApproval(approvalId, "alice"));
   assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
   await writeFile(join(home, "signed-out"), "");
   try {

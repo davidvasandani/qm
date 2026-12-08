@@ -41,7 +41,7 @@ export function createPostgresRunStore(
     const { rows } = await q("SELECT * FROM runs WHERE id = $1", [id]);
     return rows[0] ? rowToRun(rows[0]) : null;
   }
-  const { close: closeWatch, ...watch } = createRunWatch(connectionString, pg, getRun);
+  const { close: closeWatch, ...watch } = createRunWatch(connectionString, pg, getRun, claudeCodeTenant);
   function loaded(claim: () => Promise<ClaimedRow[]>): Promise<Run[]> {
     return claimThenLoad(claim, async (ids) =>
       (await q("SELECT * FROM runs WHERE id = ANY($1)", [ids])).rows.map(rowToRun),

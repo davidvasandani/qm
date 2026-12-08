@@ -91,6 +91,9 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         );
       }
     }
+    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1)", [Date.now()]), []);
+    const [available] = await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]);
+    assert.equal(available?.tenant_id, A);
     const [first, second] = await withTenant(A, (tenant) =>
       db.owner.forTenant(tenant).transaction(async (client) => {
         const now = Date.now();
@@ -111,6 +114,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       }),
     );
     assert.equal(await store.runs.personWaiting(Date.now()), false);
+    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]), []);
     const decline = await withTenant(A, async () =>
       store.runs.enqueue({
         sessionId: "cli-decline",

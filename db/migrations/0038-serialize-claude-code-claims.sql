@@ -176,3 +176,29 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
       )
       SELECT settled.tenant_id, settled.id FROM settled
     $$;
+
+
+CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      WITH eligible AS NOT MATERIALIZED (
+        SELECT candidate.* FROM runs candidate
+        WHERE candidate.status='pending' AND candidate.retry_after <= $1
+          AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
+      )
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
+      UNION ALL
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE candidate.tenant_id=$2 AND qm_run_uses_claude_code(candidate.request)
+          AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
+      LIMIT 1
+    $$;
+
+CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint)
+    RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$ SELECT * FROM claim_available_runs($1, NULL) $$;
