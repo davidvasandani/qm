@@ -272,12 +272,19 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     allowsClaudeCode(cli.owner, user, personalScope(user), { ...turn, attachments: undefined });
   const stored = ownerCandidate ? await ctx.deps.sessions.getByThread(threadRef) : null;
   const eligibleSession = !stored || isPersonalClaudeCodeSession(stored, personalScope(user));
-  const lastMessage =
+  const firstMessage =
     stored && eligibleSession && p.model !== CLAUDE_CODE_MODEL && threadRef !== `web:${user}:default`
-      ? (await ctx.deps.sessions.getItems(stored.id, { messagesOnly: true, transcript: true, limit: 1 }))[0]
+      ? (
+          await ctx.deps.sessions.getItems(stored.id, {
+            messagesOnly: true,
+            transcript: true,
+            oldestFirst: true,
+            limit: 1,
+          })
+        )[0]
       : undefined;
   const ownerClaudeCode =
-    ownerCandidate && eligibleSession && (!lastMessage || lastMessage.body.model === CLAUDE_CODE_MODEL);
+    ownerCandidate && eligibleSession && (!firstMessage || firstMessage.body.model === CLAUDE_CODE_MODEL);
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   return submitTurn(

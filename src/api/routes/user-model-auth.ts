@@ -1,3 +1,4 @@
+import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { checkClaudeCodeAuth } from "../../model/claude-code-cli.ts";
 import { claudeCodeConfig } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
@@ -50,7 +51,7 @@ async function getStatus(ctx: ApiCtx): Promise<void> {
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const cli = claudeCodeConfig();
   const claudeCode =
-    !ctx.actor?.imp && cli && samePerson(cli.owner, principal)
+    !ctx.actor?.imp && cli && clientSurfaceOf(ctx.req.headers) === "browser" && samePerson(cli.owner, principal)
       ? await checkClaudeCodeAuth(cli).then(
           () => "ready" as const,
           () => "unavailable" as const,

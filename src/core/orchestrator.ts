@@ -240,7 +240,8 @@ import {
   renderProjectHomeChannel,
   type SystemContextBlocks,
 } from "./orchestrator/prompt-blocks.ts";
-import { createCompaction } from "./orchestrator/compaction.ts";
+import { recentItemCountWithinBudget } from "../agent/context-compaction.ts";
+import { createCompaction, MAX_CONTEXT_TOKENS } from "./orchestrator/compaction.ts";
 import { mintTurnCapabilities } from "./orchestrator/capability-tokens.ts";
 import {
   admitAudienceAndBudget,
@@ -1387,8 +1388,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           const outcome = await applyTurnApprovals(approvalTurn, createApprovalDecisions(approvalTurn));
           if (outcome) return outcome;
         }
-        const history = (await deps.sessions.getContextWindow(session.id)).items;
-        const turnItems = history.filter((item) => input.runId && item.turnId === input.runId);
+        const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
         const priorReply = turnItems.find(isAgentReply);
         if (priorReply?.text) {
           const priorUser = turnItems.find(isUserItem);
@@ -1400,6 +1400,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             sourceAssistantEntrySeq: priorReply.seq,
           };
         }
+        const message = { role: "user", text: input.text };
+        const remainingTokens = MAX_CONTEXT_TOKENS - countTokens(JSON.stringify(message));
+        if (remainingTokens < 0)
+          return {
+            status: "refused",
+            sessionId: session.id,
+            reason: "This message exceeds the Claude Code chat context limit.",
+          };
         const user =
           turnItems.find(isUserItem) ??
           (await deps.sessions.append(writer, {
@@ -1409,16 +1417,22 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             body: { speakerId: actor.id, model: CLAUDE_CODE_MODEL },
           }));
         if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
+        if (!session.title && !session.ephemeral)
+          await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
+        const history = (
+          await deps.sessions.getItems(session.id, { messagesOnly: true, transcript: true, limit: 256 })
+        ).filter(
+          (item) =>
+            item.body.model === CLAUDE_CODE_MODEL &&
+            !item.hidden &&
+            item.turnId !== input.runId &&
+            (isUserItem(item) || isAgentReply(item)),
+        );
+        const keep = recentItemCountWithinBudget(history, remainingTokens);
         const messages = history
-          .filter(
-            (item) =>
-              item.body.model === CLAUDE_CODE_MODEL &&
-              !item.hidden &&
-              item.turnId !== input.runId &&
-              (isUserItem(item) || isAgentReply(item)),
-          )
+          .slice(history.length - keep)
           .map((item) => ({ role: isUserItem(item) ? "user" : "assistant", text: item.text }));
-        messages.push({ role: "user", text: input.text });
+        messages.push(message);
         const signals = [input.cancel, input.shutdown].filter((signal): signal is AbortSignal => !!signal);
         let reply: string;
         try {

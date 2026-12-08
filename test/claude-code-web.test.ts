@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
+import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
 import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
 import { buildApp } from "./support/build-app.ts";
@@ -41,7 +42,9 @@ assert.ok(args.includes("--disable-slash-commands"));
 assert.ok(args.includes("--no-session-persistence"));
 let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
-assert.ok(["hello", "!security-risk"].includes(JSON.parse(stdin).at(-1).text));
+const messages = JSON.parse(stdin);
+assert.ok(["hello", "!security-risk"].includes(messages.at(-1).text));
+assert.ok(messages.length <= 257);
 const lock = process.env.HOME + "/chat-active";
 mkdirSync(lock);
 try {
@@ -69,17 +72,22 @@ try {
     canClaimRuns: () => claimRuns,
   });
   built.runtime.start();
-  const server = createServer(built.app, { ...built, ...browserSessionDeps });
+  const server = createServer(built.app, {
+    ...built,
+    ...browserSessionDeps,
+    web: { events: {} as never, me: webMeConfig({}), shell: { release: async () => undefined } as never },
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (user: string, body = {}, path = "/api/turn") =>
+  const post = (user: string, body = {}, path = "/api/turn", client?: "desktop") =>
     fetch(`${url}${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         origin: browserSessionDeps.portalUrl,
         cookie: browserSessionCookie(user),
+        ...(client ? { "x-qm-client": client } : {}),
       },
       body: JSON.stringify({ text: "hello", ...body }),
     });
@@ -98,6 +106,9 @@ try {
     return ((await response.json()) as { claudeCode?: string }).claudeCode;
   };
   const authChecks = join(home, "auth-checks");
+  await built.config.setIndividualModelAuth(true);
+  const owner = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
+  assert.equal(((await owner.json()) as { modelAuthConnected: boolean }).modelAuthConnected, true);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
   await assert.rejects(readFile(authChecks), { code: "ENOENT" });
@@ -112,6 +123,9 @@ try {
     "reply from CLI",
     JSON.stringify(finished.result),
   );
+  assert.ok(finished.result?.sessionId);
+  assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  await built.config.setIndividualModelAuth(false);
   const held = await send("!security-risk");
   assert.equal(held.result?.status, "pending_approval");
   const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
@@ -141,8 +155,22 @@ try {
   const newThread = `web:alice:${randomUUID()}`;
   const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
   assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply === "reply from CLI"));
+  assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
+  const desktop = await post("alice", { threadRef: newThread }, "/api/turn", "desktop").then(waitFor);
+  assert.notEqual(desktop.request.model, "claude-code");
+  const newSession = await built.sessions.getByThread(newThread);
+  assert.ok(newSession);
+  await built.sessions.appendMany(
+    { sessionId: newSession.id },
+    Array.from({ length: 260 }, () => ({
+      kind: "AgentMessage" as const,
+      text: "existing reply",
+      body: { model: "claude-code" },
+    })),
+  );
   const continued = await post("alice", { threadRef: newThread }).then(waitFor);
   assert.equal(continued.request.model, "claude-code");
+  assert.equal(continued.result?.status, "ok");
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
@@ -156,8 +184,6 @@ try {
     refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
     /Sign in to Claude Code/,
   );
-  assert.ok(built.modelCalls.length > 0);
-  assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
   const threadRef = `web:alice:${randomUUID()}`;
   const side = await built.sessions.getOrCreateByThread(threadRef, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.updateForkProvenance(side.id, {

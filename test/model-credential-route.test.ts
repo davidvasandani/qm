@@ -615,3 +615,27 @@ test("company runtime reads exclude personal-only models without changing the re
     await srv.close();
   }
 });
+
+test("a missing historical Anthropic secret leaves OpenAI available with legacy OAuth disabled", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const backing = testMap<StoredModelCredential>();
+  await backing.put("anthropic", {
+    provider: "anthropic",
+    secretEnc: "vault:unavailable",
+    updatedAt: 1,
+    updatedBy: "admin",
+  });
+  const credentials = createModelCredentialStore({
+    backing,
+    keyMaterial: "shared-model-key",
+    fallback: { openai: "openai-test" },
+  });
+  assert.equal(await credentials.resolve("anthropic"), null);
+  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
+  assert.equal(await credentials.resolve("openai"), "openai-test");
+});

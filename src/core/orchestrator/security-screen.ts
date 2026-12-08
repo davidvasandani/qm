@@ -425,11 +425,13 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       let verdict = screenPayloads ? undefined : oversizeVerdict();
       const classify = classifyAs({ hook: "user_input", surface: input.surface }, recordScreenRequest);
       let classified = 0;
+      let unavailableChunk = false;
       if (canScreenText && screenPayloads)
         verdict = await screenChunks(
           screenPayloads,
           async (chunk) => {
             const chunkVerdict = await classify(chunk);
+            if (!chunkVerdict || chunkVerdict.unscreened) unavailableChunk = true;
             if (cleanVerdict(chunkVerdict) || chunkVerdict?.decision === "strict") classified += 1;
             return chunkVerdict;
           },
@@ -439,7 +441,8 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;
       if (hasUnscreenableAttachment) unscreenableCause = "unscreenable-attachment";
       else if (!deps.securityScreener && !deps.agent.screenSecurity) unscreenableCause = "no-screener";
-      if (verdict?.decision === "strict" && !(turn.failClosed && verdict.unscreened)) {
+      const failedClosed = turn.failClosed && (unavailableChunk || verdict?.unscreened || !!unscreenableCause);
+      if (verdict?.decision === "strict" && !failedClosed) {
         const sources = externalPromptData.map((item) => item.source);
         flaggedScreenedInput = {
           reason: verdict.reason ?? "strict security screen verdict",
@@ -450,7 +453,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
             : {}),
         };
         audit(flaggedAudit(input.surface ?? "unknown", "pending_approval", flaggedScreenedInput.reason, sources));
-      } else if (unscreenableCause || verdict?.unscreened) {
+      } else if (failedClosed || unscreenableCause || verdict?.unscreened) {
         inputUnscreened = true;
         audit({
           action: turn.failClosed ? "security_posture.input_failed_closed" : "security_posture.input_failed_open",

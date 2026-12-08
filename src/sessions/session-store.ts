@@ -69,6 +69,7 @@ export interface GetItemsOptions {
   targetSeqs?: readonly number[];
   messagesOnly?: boolean;
   transcript?: boolean;
+  oldestFirst?: boolean;
   turnId?: string;
   sinceSeq?: number;
   beforeSeq?: number;

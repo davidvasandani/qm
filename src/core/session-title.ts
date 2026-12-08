@@ -67,6 +67,7 @@ export function createSessionTitles(deps: {
     session: { id: string; threadRef: string },
     scopeId: ScopeId,
     text: string,
+    { generate = true }: { generate?: boolean } = {},
   ): { written: Promise<void>; generated: Promise<string | undefined> } | undefined {
     const fallback = fallbackSessionTitle(text);
     if (!fallback) return undefined;
@@ -74,7 +75,7 @@ export function createSessionTitles(deps: {
     const generated = written
       .then(() => announce(session).catch(swallowAs("session title: sidebar refresh", undefined)))
       .then(async () => {
-        if (!deps.agent.generateTitle) return undefined;
+        if (!generate || !deps.agent.generateTitle) return undefined;
         const title = await generateAndStore(session.id, scopeId, `User:\n${stripTurnBoilerplate(text)}`);
         if (title) await announce(session);
         return title;

@@ -25,13 +25,14 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
           maxBuffer: 4 * 1024 * 1024,
           signal,
         },
-        (error, stdout) => {
+        (error, stdout, stderr) => {
           if (error && !(args[0] === "auth" && error.code === 1 && stdout)) {
             console.warn("[claude-code] process failed", {
               operation: args[0] === "auth" ? "auth-status" : "chat",
               code: error.code ?? null,
               signal: error.signal ?? null,
               killed: error.killed ?? false,
+              diagnostic: cliDiagnostic(stderr),
             });
             reject(new Error("Claude Code on this server did not complete the request."));
           } else resolve(stdout);
@@ -43,6 +44,14 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+function cliDiagnostic(stderr: string): string | undefined {
+  const message = stderr.slice(0, 1024).toLowerCase();
+  if (message.includes("unknown option") || message.includes("unrecognized option")) return "unsupported CLI option";
+  if (message.includes("not logged in") || message.includes("authentication") || message.includes("unauthorized"))
+    return "CLI authentication failed";
+  return undefined;
 }
 
 const authChecks = new Map<string, Promise<void>>();

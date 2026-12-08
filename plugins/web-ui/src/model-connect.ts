@@ -82,7 +82,10 @@ function friendly(e: unknown): string {
 }
 
 function connected(status: Status): boolean {
-  return status.connections.some((c) => status.account === "personal" || status.account === c.provider);
+  return (
+    !!status.claudeCode ||
+    status.connections.some((c) => status.account === "personal" || status.account === c.provider)
+  );
 }
 
 function accountBody(id: Source): { account: "company" } | { account: "personal"; provider: Provider } {

@@ -1,5 +1,5 @@
 import { legacyClaudeOAuthEnabled } from "../config.ts";
-import { usableAnthropicKey } from "./claude-subscription.ts";
+import { isClaudeSubscriptionToken, usableAnthropicKey } from "./claude-subscription.ts";
 import { validateHeaderValue } from "node:http";
 import { deriveConnectorKey } from "../connectors/connector-client-store.ts";
 import {
@@ -15,6 +15,7 @@ import { validateCustomProviderSpec, type CustomProviderSpec } from "./custom-pr
 export interface StoredModelCredential {
   provider: ModelProvider;
   secretEnc?: string;
+  legacyClaudeSubscription?: boolean;
   disabled?: boolean;
   updatedAt: number;
   updatedBy: string;
@@ -52,8 +53,16 @@ export function createModelCredentialStore(input: {
 
   async function resolve(provider: ModelProvider, saved: StoredModelCredential | null): Promise<string | null> {
     if (saved?.disabled) return null;
-    const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
-    return (provider === "anthropic" ? usableAnthropicKey(key ?? undefined) : key) || null;
+    const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
+    if (filterLegacy && saved?.legacyClaudeSubscription) return null;
+    try {
+      const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
+      return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
+    } catch (error) {
+      if (!filterLegacy) throw error;
+      console.warn("[model] Anthropic credential unavailable while legacy OAuth is disabled");
+      return null;
+    }
   }
 
   return {
@@ -71,6 +80,7 @@ export function createModelCredentialStore(input: {
       await input.backing.put(provider, {
         provider,
         secretEnc,
+        ...(provider === "anthropic" ? { legacyClaudeSubscription: isClaudeSubscriptionToken(secret) } : {}),
         disabled: false,
         updatedAt: Date.now(),
         updatedBy: actor,
@@ -94,7 +104,11 @@ export function createModelCredentialStore(input: {
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
           const saved = await record(provider);
           const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
-          const configured = filterLegacy ? !!(await resolve(provider, saved)) : undefined;
+          const configured = filterLegacy
+            ? saved?.legacyClaudeSubscription === undefined
+              ? !!(await resolve(provider, saved))
+              : !saved.disabled && !saved.legacyClaudeSubscription
+            : undefined;
           if (saved)
             return {
               provider,
