@@ -7,7 +7,7 @@ import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
 import { isWebThread } from "../../sessions/session-store.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
-import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
 import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
@@ -375,7 +375,7 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
     {
       ...replay,
       approval: approvalOf({ ...p, requestId }),
-      ...(isClaudeCodeModel(replay.model) ? { clientSurface: clientSurfaceOf(ctx.req.headers) } : {}),
+      clientSurface: clientSurfaceOf(ctx.req.headers),
       ...(idempotencyKey ? { idempotencyKey } : {}),
     },
     declinesHeldInput || (!!cli && samePerson(cli.owner, user)),

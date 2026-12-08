@@ -89,17 +89,27 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
              AND qm_run_uses_claude_code(waiting.request)
            ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
          ) head
-       ), candidates AS MATERIALIZED (
-         SELECT candidate.tenant_id, candidate.id, qm_run_uses_claude_code(candidate.request) AS uses_claude_code
+       ), regular_candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
+           false AS uses_claude_code
          FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
+           AND NOT qm_run_uses_claude_code(candidate.request)
            AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
            AND candidate.tenant_id IN (SELECT id FROM serving)
-           AND CASE WHEN NOT EXISTS (SELECT 1 FROM queued_claude_tenants) THEN true
-             ELSE NOT qm_run_uses_claude_code(candidate.request)
-               OR (candidate.tenant_id,candidate.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
-           END
          ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
          FOR UPDATE SKIP LOCKED LIMIT $4
+       ), claude_candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
+           true AS uses_claude_code
+         FROM waiting_claude waiting JOIN runs candidate USING (tenant_id, id)
+         WHERE candidate.status='pending'
+         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+         FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
+       ), candidates AS (
+         SELECT * FROM regular_candidates
+         UNION ALL
+         SELECT * FROM claude_candidates
+         ORDER BY claim_priority, created_at, seq LIMIT $4
        ), picked AS (
          SELECT c.tenant_id, c.id FROM candidates c
          WHERE CASE WHEN c.uses_claude_code
@@ -112,8 +122,16 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
 CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT candidate.tenant_id, candidate.id FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-  AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false)) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+    AS $_$ WITH eligible AS NOT MATERIALIZED (
+      SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
+         AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false))
+         AND candidate.tenant_id IN (SELECT qm_serving_tenants())
          AND candidate.claim_priority=0 AND candidate.created_at <= $1
-         AND qm_claude_code_slot_available(candidate.tenant_id, qm_run_uses_claude_code(candidate.request))
-         LIMIT 1 $_$;
+    )
+    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+      WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
+    UNION ALL
+    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+      WHERE qm_run_uses_claude_code(candidate.request)
+        AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
+    LIMIT 1 $_$;

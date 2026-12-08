@@ -963,17 +963,27 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
              AND qm_run_uses_claude_code(waiting.request)
            ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
          ) head
-       ), candidates AS MATERIALIZED (
-         SELECT candidate.tenant_id, candidate.id, qm_run_uses_claude_code(candidate.request) AS uses_claude_code
+       ), regular_candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
+           false AS uses_claude_code
          FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
+           AND NOT qm_run_uses_claude_code(candidate.request)
            AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
            AND candidate.tenant_id IN (SELECT id FROM serving)
-           AND CASE WHEN NOT EXISTS (SELECT 1 FROM queued_claude_tenants) THEN true
-             ELSE NOT qm_run_uses_claude_code(candidate.request)
-               OR (candidate.tenant_id,candidate.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
-           END
          ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
          FOR UPDATE SKIP LOCKED LIMIT $4
+       ), claude_candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, candidate.claim_priority, candidate.created_at, candidate.seq,
+           true AS uses_claude_code
+         FROM waiting_claude waiting JOIN runs candidate USING (tenant_id, id)
+         WHERE candidate.status='pending'
+         ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+         FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
+       ), candidates AS (
+         SELECT * FROM regular_candidates
+         UNION ALL
+         SELECT * FROM claude_candidates
+         ORDER BY claim_priority, created_at, seq LIMIT $4
        ), picked AS (
          SELECT c.tenant_id, c.id FROM candidates c
          WHERE CASE WHEN c.uses_claude_code
@@ -1314,11 +1324,19 @@ CREATE FUNCTION public.claim_todo_profiles_tenants() RETURNS TABLE(tenant_id uui
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT candidate.tenant_id, candidate.id FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-  AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false)) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+    AS $_$ WITH eligible AS NOT MATERIALIZED (
+      SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
+         AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false))
+         AND candidate.tenant_id IN (SELECT qm_serving_tenants())
          AND candidate.claim_priority=0 AND candidate.created_at <= $1
-         AND qm_claude_code_slot_available(candidate.tenant_id, qm_run_uses_claude_code(candidate.request))
-         LIMIT 1 $_$;
+    )
+    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+      WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
+    UNION ALL
+    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+      WHERE qm_run_uses_claude_code(candidate.request)
+        AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
+    LIMIT 1 $_$;
 
 CREATE FUNCTION public.claim_web_activity() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -4437,6 +4455,8 @@ CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree 
 
 CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND public.qm_run_uses_claude_code(request));
 
+CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
+
 CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND public.qm_run_uses_claude_code(request));
 
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
@@ -5794,5 +5814,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-c
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '36a38efd4db8959fa73c62cf07e813049436bf81b57462071526002940591df9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '477453153aa882befa36fa0b57b4c3644d103bf2ee768e56436b1278db2bb65c');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '932ef07fdbfaee1a2d36a06da42d2ed237cdb2e884fc980ff1adf2d45b45ca8e');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', 'd9187076559f29d2d439020a2ac3111649ef8ca0554e25ea11cdade72d5698e8');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');
