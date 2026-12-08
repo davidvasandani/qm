@@ -4546,6 +4546,8 @@ CREATE INDEX sessions_other_background_by_scope_activity ON public.sessions USIN
 
 CREATE INDEX sessions_own_chats_by_user_activity ON public.sessions USING btree (tenant_id, COALESCE(last_user_activity, created_at) DESC, id DESC) WHERE ((parent_session_id IS NULL) AND (NOT ephemeral));
 
+CREATE INDEX sessions_pinned_claude_code ON public.sessions USING btree (tenant_id, scope_id) WHERE ((type = 'dm'::text) AND (claude_code_chat IS TRUE));
+
 CREATE INDEX sessions_side_chat_origin ON public.sessions USING btree (forked_from_session_id) WHERE (side_chat IS NOT NULL);
 
 CREATE INDEX skills_resource_name_idx ON public.skills USING btree ((((json -> 'manifest'::text) ->> 'name'::text)));
@@ -5870,3 +5872,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-backfill-standard-web-chat-route', 'e8783f69964008b05f22251059556dc7fcd3e11f0d510569a33ffed5ec75dfd7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');

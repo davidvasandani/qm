@@ -50,6 +50,10 @@ const CLAUDE_CODE_SUPERVISOR = `
   }
 `;
 
+function validatedErrorCode(code: unknown): string | undefined {
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : undefined;
+}
+
 async function invoke(
   config: Config,
   args: string[],
@@ -118,7 +122,7 @@ async function invoke(
         let cliSpawnError: string | undefined;
         child.on("message", (message) => {
           const code = (message as { spawnError?: unknown } | null)?.spawnError;
-          if (typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code)) cliSpawnError = code;
+          cliSpawnError = validatedErrorCode(code);
         });
         function recordLine(part: string, end: boolean) {
           lineBytes += Buffer.byteLength(part);
@@ -187,7 +191,11 @@ async function invoke(
     const [output] = await Promise.all([response, pendingDispatch]);
     return output;
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    await rm(cwd, { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
+      console.warn("[claude-code] could not remove the temporary working directory", {
+        code: validatedErrorCode(error.code) ?? "UNKNOWN",
+      });
+    });
   }
 }
 
@@ -268,7 +276,7 @@ export function checkClaudeCodeAuth(config: Config): Promise<void> {
       if (!(error instanceof ClaudeCodeError)) {
         const code = (error as NodeJS.ErrnoException | null)?.code;
         console.warn("[claude-code] could not run sign-in check", {
-          code: typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : "UNKNOWN",
+          code: validatedErrorCode(code) ?? "UNKNOWN",
         });
       }
       throw error;

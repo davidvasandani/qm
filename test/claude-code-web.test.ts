@@ -1097,6 +1097,49 @@ test("screening can continue through all chunks after a strict verdict", async (
 });
 
 test(
+  "a CLI working-directory cleanup failure preserves its reply",
+  { skip: process.platform === "win32" || process.geteuid?.() === 0 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), "qm-claude-cleanup-test-"));
+    const cwdFile = join(home, "cwd");
+    const bin = join(home, "claude");
+    t.after(async () => {
+      const cwd = await readFile(cwdFile, "utf8").catch(() => null);
+      if (cwd) {
+        await chmod(join(cwd, "locked"), 0o700);
+        await rm(cwd, { recursive: true, force: true });
+      }
+      await rm(home, { recursive: true, force: true });
+    });
+    await writeFile(
+      bin,
+      `#!${process.execPath}
+    import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+    writeFileSync(${JSON.stringify(cwdFile)}, process.cwd());
+    mkdirSync("locked");
+    writeFileSync("locked/file", "fixture");
+    chmodSync("locked", 0);
+    console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply survives cleanup"}));
+  `,
+      { mode: 0o700 },
+    );
+    const warning = t.mock.method(console, "warn");
+    const reply = await runClaudeCode(
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+      "test",
+      { authChecked: true, signal: new AbortController().signal, dispatch: async (launch) => launch() },
+    );
+    assert.equal(reply, "reply survives cleanup");
+    assert.ok(
+      warning.mock.calls.some(
+        ({ arguments: [message] }) =>
+          typeof message === "string" && message.includes("could not remove the temporary working directory"),
+      ),
+    );
+  },
+);
+
+test(
   "Claude Code exits when its worker dies without running cleanup",
   { skip: process.platform !== "linux" },
   async (t) => {
