@@ -94,11 +94,11 @@ export async function claudeCodeRoute(
   sessions: SessionStore,
   tenantId: string,
   user: string,
-  turn: Parameters<typeof allowsClaudeCode>[3],
+  turn: Parameters<typeof allowsClaudeCode>[3] & { regularChat?: boolean },
   stored: Session | null,
 ) {
   const scope = personalScope(user);
-  if (!allowsClaudeCode(user, user, scope, turn)) {
+  if (turn.regularChat || !allowsClaudeCode(user, user, scope, turn)) {
     if (
       stored?.claudeCodeChat &&
       isPersonalClaudeCodeSession(stored, scope) &&

@@ -142,6 +142,42 @@ test("a started Claude Code chat sends while regular runtime configuration is lo
   }
 });
 
+test("a direct agent prompt waits for the owner route", async () => {
+  const ownerRoute = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/turn?")) return ownerRoute.promise;
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    conversation.newChat();
+    const send = conversation.state.agent?.prompt("hello");
+    assert.ok(send);
+    await settle(() => h.requests.some((path) => path.startsWith("/api/turn?")));
+    assert.ok(!h.requests.includes("/api/turn"));
+    ownerRoute.resolve(Response.json({ model: "claude-code" }));
+    await send;
+    assert.ok(h.requests.includes("/api/turn"));
+  } finally {
+    ownerRoute.resolve(Response.json({ model: "claude-code" }));
+    await h.close();
+  }
+});
+
 test("a saved Claude Code chat remains pinned when its profile is disabled", async () => {
   const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "unavailable" as const };
   const h = await harness({

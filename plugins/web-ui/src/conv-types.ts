@@ -88,6 +88,7 @@ export interface ChatSurface {
   newChat(context?: { scopeId: string; name: string | null }, threadRef?: string): string;
   newTemporaryChat(): string;
   armFireAndForget(): void;
+  useRegularChat(): void;
   teardown(): void;
   resetChatState(): void;
   mountContinuable(

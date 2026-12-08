@@ -327,6 +327,7 @@ export function createChatSurface(
 
   const goalCancels = new Set<string>();
   const goalResumes = new Set<string>();
+  let regularChat = false;
   let claudeCodeLookup: { agent: Agent; promise: Promise<void> } | undefined;
   const chatState = {
     agent: null as Agent | null,
@@ -715,6 +716,7 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
+    regularChat = false;
     const claudeOwner = appState.me;
     const checkClaudeRoute =
       !session?.claudeCodeRoute && claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope);
@@ -750,6 +752,16 @@ export function createChatSurface(
       convertToLlm: () => [],
     });
     chatState.agent = agent;
+    const prompt = agent.prompt.bind(agent) as Agent["prompt"];
+    agent.prompt = async (input, images) => {
+      if (chatState.claudeCodeRoute === "checking") await refreshClaudeCodeRoute();
+      if (agent !== chatState.agent) return;
+      if (!ctx.composer.currentModelOption() && chatState.claudeCodeRoute === "standard")
+        await ctx.composer.refreshRuntimeSelection(scopeId, agent);
+      if (agent !== chatState.agent) return;
+      if (typeof input === "string") await prompt(input, images);
+      else await prompt(input);
+    };
     if (checkClaudeRoute) void refreshClaudeCodeRoute();
     clearLiveWork();
     resetBackgroundPanel();
@@ -809,9 +821,20 @@ export function createChatSurface(
     consumeBackgroundPanelRequest();
   }
 
+  function useRegularChat(): void {
+    if (chatState.sessionId || !chatState.agent) return;
+    regularChat = true;
+    claudeCodeLookup = undefined;
+    chatState.claudeCodeRoute = "standard";
+    const selected = ctx.composer.currentModelOption();
+    if (selected) chatState.agent.state.model = selected.model;
+    drawActiveChat(chatState.agent);
+  }
+
   function refreshClaudeCodeRoute(force = false): Promise<void> {
     const { agent, threadRef, scopeId } = chatState;
-    if (!agent || !threadRef || (!force && chatState.claudeCodeRoute !== "checking")) return Promise.resolve();
+    if (regularChat || !agent || !threadRef || (!force && chatState.claudeCodeRoute !== "checking"))
+      return Promise.resolve();
     if (claudeCodeLookup?.agent === agent) return claudeCodeLookup.promise;
     if (ctx.composer.state.error && chatState.claudeCodeRoute === "checking") {
       ctx.composer.state.error = "";
@@ -850,6 +873,7 @@ export function createChatSurface(
     const target = {
       scopeId: chatState.scopeId,
       channelName: chatState.contextName,
+      ...(regularChat ? { regularChat: true } : {}),
       ...(chatState.ephemeral ? { ephemeral: true } : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };
@@ -4037,6 +4061,7 @@ export function createChatSurface(
     isStopping: () => runSlot.stopGeneration === runSlot.generation,
     currentTurnOptions,
     refreshClaudeCodeRoute,
+    useRegularChat,
     turnRuntime,
     newChat,
     newTemporaryChat,

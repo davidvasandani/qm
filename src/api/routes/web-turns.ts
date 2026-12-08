@@ -7,7 +7,7 @@ import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
 import { isWebThread } from "../../sessions/session-store.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
-import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
 import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
@@ -216,6 +216,21 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const attachments = attachmentsOf(p.attachments);
   const approval = approvalOf(p.approval);
   if (approval && ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  if (approval) {
+    const record = await ctx.app.getApproval(approval.requestId, user);
+    if (isClaudeCodeModel(record?.request?.model)) {
+      if (record?.request?.conversation.threadRef !== threadRef)
+        return sendJson(ctx.res, 403, { error: "forbidden_thread" });
+      return webApproval(
+        {
+          ...ctx,
+          params: { ...ctx.params, requestId: approval.requestId },
+          body: { ...approval, idempotencyKey: p.idempotencyKey },
+        },
+        record,
+      );
+    }
+  }
   const proactiveOpener = p.proactiveOpener === true;
   if (!text.trim() && attachments.length === 0 && !approval && !proactiveOpener)
     return sendJson(ctx.res, 400, { error: "empty message" });
@@ -269,7 +284,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
         ctx.deps.sessions,
         tenantOf(ctx).id,
         user,
-        { ...turn, attachments: undefined },
+        { ...turn, attachments: undefined, regularChat: p.regularChat === true },
         resolved.stored,
       );
   if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
@@ -340,7 +355,7 @@ async function visibleApprovalThread(ctx: ApiCtx, user: string, threadRef: strin
   return found.session.threadRef === threadRef;
 }
 
-async function webApproval(ctx: ApiCtx): Promise<void> {
+async function webApproval(ctx: ApiCtx, preloaded?: Awaited<ReturnType<ApiCtx["app"]["getApproval"]>>): Promise<void> {
   const { res } = ctx;
   const user = ctx.actor?.p;
   if (!user) return sendJson(res, 401, { error: "unauthorized" });
@@ -349,7 +364,7 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
   if (!requestId || requestId.includes("/")) return sendJson(res, 404, { error: "not_found" });
   const p = isObj(ctx.body) ? ctx.body : {};
   if (typeof p.approved !== "boolean") return sendJson(res, 400, { error: "bad_request" });
-  const record = await ctx.app.getApproval(requestId, user);
+  const record = preloaded ?? (await ctx.app.getApproval(requestId, user));
   if (!record) return sendJson(res, 404, { error: "not_found" });
   const request = record.request;
   const threadRef = typeof request?.conversation?.threadRef === "string" ? request.conversation.threadRef : "";

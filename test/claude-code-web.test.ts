@@ -719,8 +719,14 @@ try {
     { kind: "UserMessage", author: "alice", text: "hello from desktop" },
   );
   assert.equal(await routeFor("alice", heldFirstThread), "claude-code");
-  const approvedFirst = await post("alice", { approved: true }, `/api/approvals/${heldFirstId}`).then(waitFor);
+  const approvedFirst = await post("alice", {
+    threadRef: heldFirstThread,
+    text: "!security-risk",
+    approval: { approved: true, requestId: heldFirstId },
+  }).then(waitFor);
   assert.equal(approvedFirst.result?.reply, "reply from CLI");
+  const cron = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
+  assert.equal(isClaudeCodeModel(cron.request.model), false);
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");
