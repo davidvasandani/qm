@@ -135,3 +135,27 @@ test("a started Claude Code chat sends while regular runtime configuration is lo
     await h.close();
   }
 });
+
+test("a saved Claude Code chat remains pinned when its profile is disabled", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [session],
+    api(path) {
+      if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", available: false });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.openSession(session);
+    const host = h.visibleConversation().state.host;
+    await settle(() => host?.textContent?.includes("Claude Code is unavailable") === true);
+    assert.match(host?.textContent ?? "", /Claude Code is unavailable/);
+    assert.equal(host?.querySelector("textarea"), null);
+  } finally {
+    await h.close();
+  }
+});

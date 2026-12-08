@@ -4,8 +4,9 @@ import { LIVE_EDIT_PUBLISH_DELAY_MS } from "../../deploy/live-edits.ts";
 
 const FAILURE_HEADER_LINES = 5;
 import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
+import { isWebThread } from "../../sessions/session-store.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
-import { personalScope, type TurnRequest } from "../../types.ts";
+import { personalScope, type Session, type TurnRequest } from "../../types.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
 import { allowsClaudeCode, usesClaudeCodeRoute } from "../../model/claude-code-scope.ts";
@@ -50,13 +51,15 @@ async function resolveWebConversation(
   threadRef: string,
   scope?: string,
   channelName?: string,
-): Promise<{ conversation: WebConversation } | Refusal> {
+): Promise<{ conversation: WebConversation; stored: Session | null } | Refusal> {
   const inbox = `web:${user}:inbox`;
   if (/^web:.+:inbox$/.test(threadRef) && threadRef !== inbox)
     return { error: "forbidden_thread", message: "this conversation can only be continued from its own context" };
-  const conversation: WebConversation | null = (await ctx.app.entersSharedChat(threadRef))
-    ? { kind: "group", channelRef: threadRef, threadRef }
-    : conversationForScope(threadRef, scope, channelName);
+  const stored = isWebThread(threadRef) ? await ctx.deps.sessions.getByThread(threadRef) : null;
+  const conversation: WebConversation | null =
+    stored && isSharedChat(stored)
+      ? { kind: "group", channelRef: threadRef, threadRef }
+      : conversationForScope(threadRef, scope, channelName);
   if (!conversation || (threadRef === inbox && conversation.kind !== "dm"))
     return {
       error: "forbidden_scope",
@@ -64,7 +67,7 @@ async function resolveWebConversation(
     };
   if (threadRef === inbox && !(await inboxPreviewEnabled(ctx.deps, user)))
     return { error: "feature_disabled", message: "inbox access is not enabled for this user" };
-  return { conversation };
+  return { conversation, stored };
 }
 
 interface InboxPreview {
@@ -224,8 +227,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   if (ephemeral && (!privateConversation || ctx.actor?.imp))
     return sendJson(ctx.res, 403, { error: "forbidden", message: "ephemeral chats are only available in your own DM" });
   if (ephemeral) {
-    const existing = await ctx.deps.sessions.getByThread(threadRef);
-    if (existing && !existing.ephemeral) return sendJson(ctx.res, 409, { error: "not_ephemeral" });
+    if (resolved.stored && !resolved.stored.ephemeral) return sendJson(ctx.res, 409, { error: "not_ephemeral" });
   }
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
   const fireAndForget = p.fireAndForget === true;
@@ -235,9 +237,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       ephemeral ||
       !freshWebThread(threadRef, user) ||
       ctx.actor?.imp ||
-      (await ctx.deps.sessions
-        .getByThread(threadRef)
-        .then((s) => s?.ephemeral || s?.sideChat || (s && isSharedChat(s)))))
+      (resolved.stored && (resolved.stored.ephemeral || resolved.stored.sideChat || isSharedChat(resolved.stored))))
   )
     return sendJson(ctx.res, 403, { error: "forbidden", message: "fire and forget is not available for this chat" });
   const desktopClientId =
@@ -263,7 +263,9 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
-  const claudeRoute = approval ? "regular" : await claudeCodeRoute(ctx, user, { ...turn, attachments: undefined });
+  const claudeRoute = approval
+    ? "regular"
+    : await claudeCodeRoute(ctx, user, { ...turn, attachments: undefined }, resolved.stored);
   if (claudeRoute === "unavailable")
     return sendJson(ctx.res, 503, {
       error: "claude_code_unavailable",
@@ -286,12 +288,16 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   );
 }
 
-async function claudeCodeRoute(ctx: ApiCtx, user: string, turn: Parameters<typeof allowsClaudeCode>[3]) {
+async function claudeCodeRoute(
+  ctx: ApiCtx,
+  user: string,
+  turn: Parameters<typeof allowsClaudeCode>[3],
+  stored: Session | null,
+) {
   const scope = personalScope(user);
   if (!allowsClaudeCode(user, user, scope, turn)) return "regular";
   const cli = claudeCodeForTenant(tenantOf(ctx).id);
   const configured = samePerson(cli?.owner, user);
-  const stored = await ctx.deps.sessions.getByThread(turn.conversation.threadRef);
   if (!(await usesClaudeCodeRoute(ctx.deps.sessions, stored, scope, configured))) return "regular";
   return configured ? "configured" : "unavailable";
 }
@@ -301,18 +307,27 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
   const scope = ctx.url.searchParams.get("scopeId");
-  const cli =
-    threadRef &&
-    !ctx.actor?.imp &&
-    (!scope || scope === personalScope(user)) &&
-    !(await ctx.app.entersSharedChat(threadRef)) &&
-    (await claudeCodeRoute(ctx, user, {
-      surface: "web",
-      clientSurface: clientSurfaceOf(ctx.req.headers),
-      origin: { kind: "human" },
-      conversation: { kind: "dm", threadRef },
-    })) !== "regular";
-  return sendJson(ctx.res, 200, { model: cli ? CLAUDE_CODE_MODEL : null });
+  if (!threadRef || !isWebThread(threadRef) || ctx.actor?.imp || (scope && scope !== personalScope(user)))
+    return sendJson(ctx.res, 200, { model: null });
+  const stored = await ctx.deps.sessions.getByThread(threadRef);
+  const route =
+    stored && isSharedChat(stored)
+      ? "regular"
+      : await claudeCodeRoute(
+          ctx,
+          user,
+          {
+            surface: "web",
+            clientSurface: clientSurfaceOf(ctx.req.headers),
+            origin: { kind: "human" },
+            conversation: { kind: "dm", threadRef },
+          },
+          stored,
+        );
+  return sendJson(ctx.res, 200, {
+    model: route === "regular" ? null : CLAUDE_CODE_MODEL,
+    ...(route === "unavailable" ? { available: false } : {}),
+  });
 }
 
 async function visibleApprovalThread(ctx: ApiCtx, user: string, threadRef: string, sessionId: unknown) {

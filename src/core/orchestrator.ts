@@ -1,3 +1,4 @@
+import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { handleClaudeCodeTurn } from "./orchestrator/claude-code-turn.ts";
 import { claudeCodeForTenant } from "../config.ts";
@@ -943,6 +944,23 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reportFailure("orchestrator: persist security screen request snapshot", err);
         }
       };
+      const claudeStop = claudeCode && input.runId ? new AbortController() : undefined;
+      const stopPolling =
+        claudeStop && input.runId
+          ? startSignalPoll(
+              deps.signals,
+              input.runId,
+              {
+                onSteer: async () => false,
+                onAbort: async () => claudeStop.abort(),
+              },
+              { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
+            )
+          : undefined;
+      await using _claudeSignalsCleanup = stopPolling ? { [Symbol.asyncDispose]: stopPolling } : undefined;
+      const claudeCancel = claudeStop
+        ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
+        : input.cancel;
       const wallClockMs =
         input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
       const deadline =
@@ -950,11 +968,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ? AbortSignal.timeout(Math.min(2_147_483_647, Math.ceil(wallClockMs)))
           : undefined;
       const claudeSignal = claudeCode
-        ? AbortSignal.any([input.cancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
+        ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
         : undefined;
       const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
         if (input.shutdown?.aborted) return { status: "queued", sessionId };
-        if (input.cancel?.aborted) return { status: "silent", sessionId, stopped: true };
+        if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
         return {
           status: "refused",
           sessionId,
@@ -1111,9 +1129,9 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         );
       }
       if (claudeCode && claudeSignal) {
-        return handleClaudeCodeTurn({
+        return await handleClaudeCodeTurn({
           deps,
-          input,
+          input: { ...input, cancel: claudeCancel },
           claudeCode,
           signal: claudeSignal,
           deadline,

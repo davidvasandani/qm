@@ -94,45 +94,45 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       },
       signal,
     );
-  if (!(await remainsPrivate())) {
-    return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
-  }
-  const writer: SessionWriter = {
-    sessionId: session.id,
-    ...(input.runId ? { turnId: input.runId } : {}),
-    ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
-  };
-  await deps.sessions.addParticipant(session.id, actorId);
-  await bindScreenSession(session.id);
-  if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
-    const outcome = await applyApprovals(session, writer);
-    if (outcome) return outcome;
-  }
-  const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
-  const priorReply = turnItems.find(isAgentReply);
-  if (priorReply?.text && (await whilePrivate(async () => true))) {
-    const priorUser = turnItems.find(isUserItem);
-    return {
-      status: "ok",
-      sessionId: session.id,
-      reply: priorReply.text,
-      sourceUserSeq: priorUser?.seq,
-      sourceAssistantEntrySeq: priorReply.seq,
-    };
-  }
-  const priorUser = turnItems.find(isUserItem);
-  const policyKey = hashId(
-    [
-      canonicalJson([
-        tenant.id,
-        scopeId,
-        deps.securityScreener?.policyIdentity ?? deps.securityScreener?.provider,
-        securityPolicy,
-      ]),
-    ],
-    64,
-  );
   try {
+    if (!(await remainsPrivate())) {
+      return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
+    }
+    const writer: SessionWriter = {
+      sessionId: session.id,
+      ...(input.runId ? { turnId: input.runId } : {}),
+      ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+    };
+    await deps.sessions.addParticipant(session.id, actorId);
+    await bindScreenSession(session.id);
+    if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
+      const outcome = await applyApprovals(session, writer);
+      if (outcome) return outcome;
+    }
+    const turnItems = input.runId ? await deps.sessions.getItems(session.id, { turnId: input.runId }) : [];
+    const priorReply = turnItems.find(isAgentReply);
+    if (priorReply?.text && (await whilePrivate(async () => true))) {
+      const priorUser = turnItems.find(isUserItem);
+      return {
+        status: "ok",
+        sessionId: session.id,
+        reply: priorReply.text,
+        sourceUserSeq: priorUser?.seq,
+        sourceAssistantEntrySeq: priorReply.seq,
+      };
+    }
+    const priorUser = turnItems.find(isUserItem);
+    const policyKey = hashId(
+      [
+        canonicalJson([
+          tenant.id,
+          scopeId,
+          deps.securityScreener?.policyIdentity ?? deps.securityScreener?.provider,
+          securityPolicy,
+        ]),
+      ],
+      64,
+    );
     let historyUnavailable = false;
     const prepared = await withAbort(
       () =>

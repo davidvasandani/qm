@@ -332,7 +332,7 @@ export function createChatSurface(
     agent: null as Agent | null,
     host: null as HTMLElement | null,
     threadRef: null as string | null,
-    claudeCodeRoute: "standard" as "checking" | "claude-code" | "standard",
+    claudeCodeRoute: "standard" as "checking" | "claude-code" | "unavailable" | "standard",
     ephemeral: false,
     fireAndForget: false,
     sessionId: null as string | null,
@@ -716,7 +716,10 @@ export function createChatSurface(
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
     const claudeOwner = appState.me;
-    const checkClaudeRoute = claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope);
+    const checkClaudeRoute =
+      claudeOwner &&
+      (!scopeId || scopeId === claudeOwner.personalScope) &&
+      (claudeOwner.claudeCodeChat || (!!sessionId && threadRef.startsWith("web:")));
     chatState.claudeCodeRoute = checkClaudeRoute ? "checking" : "standard";
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
@@ -816,10 +819,11 @@ export function createChatSurface(
       drawActiveChat(agent);
     }
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-    const promise = api<{ model: "claude-code" | null }>(`/api/turn?${query}`)
-      .then(({ model }) => {
+    const promise = api<{ model: "claude-code" | null; available?: false }>(`/api/turn?${query}`)
+      .then(({ model, available }) => {
         if (agent !== chatState.agent) return;
         chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
+        if (model === "claude-code" && available === false) chatState.claudeCodeRoute = "unavailable";
         const selected = ctx.composer.currentModelOption();
         if (selected) agent.state.model = selected.model;
         drawActiveChat(agent);

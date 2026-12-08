@@ -473,7 +473,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function currentModelOption(): ModelOption | undefined {
     if (!options.prepareSubmit && !options.slack) {
-      if (ctx.chat.state.claudeCodeRoute === "checking" || needsPersonalModelAccount()) return undefined;
+      if (
+        ctx.chat.state.claudeCodeRoute === "checking" ||
+        ctx.chat.state.claudeCodeRoute === "unavailable" ||
+        needsPersonalModelAccount()
+      )
+        return undefined;
       if (ctx.chat.state.claudeCodeRoute === "claude-code") return claudeCodeOption;
     }
     return regularModelOption();
@@ -700,6 +705,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ${header}
         <p role="status">${composerState.error || "Loading chat model…"}</p>
         ${composerState.error ? html`<button type="button" @click=${ctx.chat.refreshClaudeCodeRoute}>Retry</button>` : nothing}
+      </div>`;
+    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "unavailable")
+      return html`<div class="composer-wrap">
+        ${header}
+        <p role="status">Claude Code is unavailable for this chat.</p>
       </div>`;
     if (needsPersonalModelAccount())
       return html`<div class="composer-wrap">
