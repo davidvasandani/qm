@@ -542,6 +542,12 @@ try {
   });
   const revision = await post("alice", { threadRef: pairedThread, text: "!revision-check" }).then(waitFor);
   assert.equal(revision.result?.status, "ok");
+  const longFollowUp = await post("alice", {
+    threadRef: pairedThread,
+    text: "long follow-up ".repeat(1400),
+  }).then(waitFor);
+  assert.equal(longFollowUp.result?.status, "refused");
+  assert.match(longFollowUp.result.reason ?? "", /too long to screen together/);
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
   assert.equal(initial.result?.status, "ok");

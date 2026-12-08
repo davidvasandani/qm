@@ -168,6 +168,8 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
 });
 
 test("Fire and Forget shows and sends the regular model in an owner chat", async () => {
+  let stallRegular = false;
+  const waiting = Promise.withResolvers<Response>();
   let sent: { model?: string; fireAndForget?: boolean } | undefined;
   const h = await harness({
     path: "/",
@@ -180,7 +182,7 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
           org: "test",
           claudeCodeChat: true,
         });
-      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/runtime-config")) return stallRegular ? waiting.promise : Response.json(runtimeConfig);
       if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
       if (path === "/api/turn") {
         sent = JSON.parse(String(init?.body));
@@ -193,13 +195,17 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
     h.releaseSessions();
     await h.boot();
     const conversation = h.visibleConversation();
+    stallRegular = true;
+    window.dispatchEvent(new Event("model-account-changed"));
     const threadRef = conversation.newChat();
+    conversation.armFireAndForget();
+    assert.equal(conversation.state.fireAndForget, true);
+    waiting.resolve(Response.json(runtimeConfig));
     await settle(
       () => conversation.state.threadRef === threadRef && conversation.state.claudeCodeRoute === "claude-code",
     );
     assert.equal(conversation.state.sessionId, null);
     assert.equal(conversation.state.claudeCodeRoute, "claude-code");
-    conversation.armFireAndForget();
     assert.equal(conversation.state.fireAndForget, true);
     assert.notEqual(conversation.composer.currentModelOption()?.model.id, "claude-code");
     await settle(
@@ -216,6 +222,7 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
     assert.ok(sent?.model);
     assert.notEqual(sent?.model, "claude-code");
   } finally {
+    waiting.resolve(Response.json(runtimeConfig));
     await h.close();
   }
 });

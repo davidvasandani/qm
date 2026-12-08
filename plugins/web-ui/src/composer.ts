@@ -267,13 +267,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function canFireAndForget(): boolean {
-    return (
-      canFire() &&
-      isUnsentNewChat() &&
-      !ctx.chat.state.forkSession &&
-      isPlainPersonalChat() &&
-      (ctx.chat.state.claudeCodeRoute === "standard" || !!regularModelOption())
-    );
+    return canFire() && isUnsentNewChat() && !ctx.chat.state.forkSession && isPlainPersonalChat();
   }
 
   function willFire(): boolean {
@@ -474,7 +468,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   function currentModelOption(): ModelOption | undefined {
     if (!options.prepareSubmit && !options.slack) {
       if (
-        ctx.chat.state.claudeCodeRoute === "checking" ||
+        (ctx.chat.state.claudeCodeRoute === "checking" && !fireArmed()) ||
         ctx.chat.state.claudeCodeRoute === "unavailable" ||
         needsPersonalModelAccount()
       )
@@ -700,7 +694,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (options.slack) return slackForm(agent, options.slack);
     const activeRuntimeConfig = getRuntimeConfig(scopeKey());
     const selectedModel = currentModelOption();
-    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "checking")
+    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "checking" && !fireArmed())
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">${composerState.error || "Loading chat model…"}</p>

@@ -130,6 +130,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       64,
     );
     let historyUnavailable = false;
+    let historyCannotFit = false;
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
@@ -140,6 +141,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             if (securityPolicy.screening === "off") return messages;
             const current = JSON.stringify({ role: "user", text: input.text });
             const maxHistoryChars = MAX_DOCUMENT_TEXT_CHARS - current.length - 1;
+            if (enforceScreen && maxHistoryChars <= 0) {
+              historyCannotFit = true;
+              return [];
+            }
             const reviewHistory = () =>
               screenClaudeCodeHistory(
                 messages,
@@ -152,7 +157,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                     current,
                     deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS,
                   );
-                  if (!payloads) return "oversize";
+                  if (!payloads) {
+                    historyCannotFit = true;
+                    return "oversize";
+                  }
                   let unavailableChunk = false;
                   const verdict = await screenChunks(
                     payloads,
@@ -180,6 +188,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
+            historyCannotFit = !screened.allowed.length && historyCannotFit;
             return screened.allowed;
           },
         ),
@@ -196,6 +205,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         status: "refused",
         sessionId: session.id,
         reason: "QM could not screen earlier messages for Claude Code.",
+      };
+    if (historyCannotFit && !input.approval?.approved)
+      return {
+        status: "refused",
+        sessionId: session.id,
+        reason: "This message is too long to screen together with earlier messages. Shorten it and try again.",
       };
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);

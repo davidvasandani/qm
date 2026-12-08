@@ -48,12 +48,18 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
        ), occupied_claude AS MATERIALIZED (
          SELECT active.tenant_id FROM runs active WHERE active.status='running'
            AND active.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+       ), available_tenants AS MATERIALIZED (
+         SELECT serving.tenant_id FROM qm_serving_tenants() serving(tenant_id)
+         WHERE serving.tenant_id NOT IN (SELECT occupied.tenant_id FROM occupied_claude occupied)
        ), waiting_claude AS MATERIALIZED (
-         SELECT DISTINCT ON (waiting.tenant_id) waiting.tenant_id, waiting.id FROM eligible waiting
-         WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
-           AND waiting.tenant_id NOT IN (SELECT occupied.tenant_id FROM occupied_claude occupied)
-         ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
-       ), candidates AS MATERIALIZED (
+         SELECT head.tenant_id, head.id
+         FROM available_tenants tenants
+         CROSS JOIN LATERAL (
+           SELECT waiting.tenant_id, waiting.id FROM eligible waiting
+           WHERE waiting.tenant_id=tenants.tenant_id
+             AND waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
+           ORDER BY waiting.claim_priority, waiting.created_at, waiting.seq LIMIT 1
+         ) head       ), candidates AS MATERIALIZED (
          SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
          WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
