@@ -50,17 +50,18 @@ CREATE OR REPLACE FUNCTION public.claim_runs(lease_until bigint, worker text, no
          WHERE waiting.request::jsonb->>'model' IN ('claude-code','claude-code:auto')
            AND qm_claude_code_slot_available(waiting.tenant_id, waiting.request::jsonb->>'model')
          ORDER BY waiting.tenant_id, waiting.claim_priority, waiting.created_at, waiting.seq
-       ), ready_claude AS MATERIALIZED (
-         SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting
-         WHERE qm_try_claude_code_slot(waiting.tenant_id)
-       ), picked AS (
-         SELECT candidate.tenant_id, candidate.id
+       ), candidates AS MATERIALIZED (
+         SELECT candidate.tenant_id, candidate.id, candidate.request::jsonb->>'model' AS model
          FROM eligible e JOIN runs candidate USING (tenant_id,id)
          WHERE candidate.status='pending' AND candidate.retry_after <= $3 AND (
            COALESCE(e.request::jsonb->>'model','') NOT IN ('claude-code','claude-code:auto')
-           OR (e.tenant_id,e.id) IN (SELECT ready.tenant_id, ready.id FROM ready_claude ready)
+           OR (e.tenant_id,e.id) IN (SELECT waiting.tenant_id, waiting.id FROM waiting_claude waiting)
          )
          ORDER BY e.claim_priority, e.created_at, e.seq FOR UPDATE OF candidate SKIP LOCKED LIMIT $4
+       ), picked AS (
+         SELECT c.tenant_id, c.id FROM candidates c
+         WHERE CASE WHEN c.model IN ('claude-code','claude-code:auto')
+           THEN qm_try_claude_code_slot(c.tenant_id) ELSE true END
        )
        UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
          attempts=attempts+1, started_at=COALESCE(started_at,$3)

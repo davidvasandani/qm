@@ -91,13 +91,38 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         );
       }
     }
-    for (let i = 0; i < 2; i++) {
-      const claims = await store.runs.claim("cli-slots", 60_000, 4);
-      assert.deepEqual(claims.map((run) => run.tenantId).sort(), [A, B].sort());
-      assert.equal(await store.runs.personWaiting(Date.now()), false);
-      for (const run of claims)
-        await withTenant(run.tenantId!, () => store.runs.complete(run.id, run.leaseToken!, { status: "silent" }));
+    const [first, second] = await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const { rows } = await client.query<{ tenant_id: string; id: string }>("SELECT * FROM claim_runs($1,$2,$3,1)", [
+          now + 60_000,
+          "cli-first-worker",
+          now,
+        ]);
+        assert.equal(rows.length, 1);
+        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [
+          now + 60_000,
+          "cli-second-worker",
+          now,
+        ]);
+        assert.ok(other);
+        assert.notEqual(other.tenant_id, rows[0]!.tenant_id);
+        return [rows[0]!, { tenant_id: String(other.tenant_id), id: String(other.id) }] as const;
+      }),
+    );
+    assert.equal(await store.runs.personWaiting(Date.now()), false);
+    for (const claim of [first, second]) {
+      await withTenant(claim.tenant_id, async () => {
+        const run = await store.runs.get(claim.id);
+        assert.ok(run?.leaseToken);
+        await store.runs.complete(run.id, run.leaseToken, { status: "silent" });
+      });
     }
+
+    const remaining = await store.runs.claim("cli-slots", 60_000, 4);
+    assert.deepEqual(remaining.map((run) => run.tenantId).sort(), [A, B].sort());
+    for (const run of remaining)
+      await withTenant(run.tenantId!, () => store.runs.complete(run.id, run.leaseToken!, { status: "silent" }));
   });
 
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {

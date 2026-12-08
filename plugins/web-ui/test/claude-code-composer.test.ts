@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { harness, runtimeConfig, settle } from "./deep-link-boot-fixture.ts";
+import { harness, runtimeConfig, SESSION, settle } from "./deep-link-boot-fixture.ts";
 
 for (const regularModels of [false, true]) {
   test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
@@ -96,6 +96,42 @@ test("Claude Code does not satisfy personal model authentication for a standard 
     assert.ok(host?.querySelector("qm-model-connect[gate]"));
     assert.equal(host?.querySelector("textarea"), null);
   } finally {
+    await h.close();
+  }
+});
+
+test("a started Claude Code chat sends while regular runtime configuration is loading", async () => {
+  let runtimeStalled = false;
+  const stalled = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/runtime-config"))
+        return runtimeStalled ? stalled.promise : Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return Response.json({ status: "queued" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    runtimeStalled = true;
+    window.dispatchEvent(new Event("model-account-changed"));
+    const sending = h.sendInStartedChat({ ...SESSION, type: "dm", createdAt: Date.now() }, "hello");
+    await settle(() => h.requests.includes("/api/turn"));
+    assert.ok(h.requests.includes("/api/turn"));
+    await sending;
+  } finally {
+    stalled.resolve(Response.json(runtimeConfig));
     await h.close();
   }
 });

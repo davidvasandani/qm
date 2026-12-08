@@ -9,6 +9,7 @@ export interface Harness {
   requests: string[];
   setTranscriptStatus: (status: number) => void;
   openSession: (session: CoreSession, prefetch?: Promise<TranscriptPage | null>) => Promise<void>;
+  sendInStartedChat: (session: CoreSession, draft: string) => Promise<void>;
   setConnections: (items: unknown[], status?: number) => void;
   releaseSessions: () => void;
   releaseTranscript: () => void;
@@ -276,6 +277,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
   const split = await vite.ssrLoadModule("/src/split.ts");
   const search = await vite.ssrLoadModule("/src/search.ts");
   const pins = await vite.ssrLoadModule("/src/app-pins.ts");
+  const newChat = await vite.ssrLoadModule("/src/new-chat.ts");
   return {
     requests,
     setTranscriptStatus: (status) => {
@@ -283,6 +285,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
       failuresLeft = status === 200 ? 0 : Number.POSITIVE_INFINITY;
     },
     openSession: sessions.openSession as Harness["openSession"],
+    sendInStartedChat: newChat.sendInStartedChat as Harness["sendInStartedChat"],
     setConnections: (items, status = 200) => {
       connectedItems = items;
       connectedStatus = status;

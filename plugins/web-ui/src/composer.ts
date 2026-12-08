@@ -2428,7 +2428,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     state: composerState,
     keyboardApproval,
     submit: async (instruction = "") => {
-      if (submitting || !getRuntimeConfig(scopeKey())) return;
+      if (submitting || (currentModelOption() !== claudeCodeOption && !getRuntimeConfig(scopeKey()))) return;
       const agent = ctx.chat.state.agent;
       if (!agent) return;
       if (instruction) {
