@@ -125,7 +125,6 @@ import {
   syncDocumentTitle,
   syncUrlFromState,
 } from "./shell";
-import { newChatDraftKey, saveDraft } from "./drafts";
 import { beginNavigation, endNavigation } from "./url-history";
 import { allConversations, isLiveConversation, mainConversation } from "./conversations";
 import type { Conversation } from "./conv-types";
@@ -694,9 +693,8 @@ export function startTemporaryChat(): Conversation {
 }
 
 export function startChatWithDraft(draft: string, scopeId: string | null = null, name: string | null = null): void {
-  saveDraft(newChatDraftKey(appState.me?.user), draft);
   switchView("chats");
-  startNewChat(scopeId, name)?.useRegularChat();
+  stageRegularDraft(draft, scopeId, name);
 }
 
 export function startNewChat(
@@ -713,12 +711,22 @@ export function startNewChat(
   }
 }
 
-export async function promptNewRegularChat(text: string): Promise<void> {
-  const conversation = startNewChat();
-  const agent = conversation?.state.agent;
-  if (!conversation || !agent) return;
+function stageRegularDraft(
+  text: string,
+  scopeId: string | null = null,
+  name: string | null = null,
+): Conversation | null {
+  const conversation = startNewChat(scopeId, name);
+  if (!conversation) return null;
   conversation.useRegularChat();
   conversation.composer.stageGeneratedDraft(text);
+  return conversation;
+}
+
+export async function promptNewRegularChat(text: string): Promise<void> {
+  const conversation = stageRegularDraft(text);
+  const agent = conversation?.state.agent;
+  if (!conversation || !agent) return;
   await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
   if (
     conversation.state.agent === agent &&

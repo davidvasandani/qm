@@ -22,6 +22,7 @@ export interface Harness {
   boot: () => Promise<void>;
   openChatSearch: () => void;
   promptNewRegularChat: (text: string) => Promise<void>;
+  startChatWithDraft: (text: string) => void;
   switchView: (view: "chats" | "settings") => void;
   renderList: () => void;
   drawChatsPage: () => void;
@@ -287,6 +288,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
     },
     openSession: sessions.openSession as Harness["openSession"],
     promptNewRegularChat: sessions.promptNewRegularChat as Harness["promptNewRegularChat"],
+    startChatWithDraft: sessions.startChatWithDraft as Harness["startChatWithDraft"],
     sendInStartedChat: newChat.sendInStartedChat as Harness["sendInStartedChat"],
     setConnections: (items, status = 200) => {
       connectedItems = items;

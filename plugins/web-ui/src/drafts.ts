@@ -55,26 +55,37 @@ function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
   const entries = [...cache];
-  const save = (omitGenerated: boolean) => {
+  const omitted = new Set<string>();
+  const save = () => {
     const raw = JSON.stringify(
-      entries.map(([key, draft]) => [
-        key,
-        omitGenerated && draft.generated ? "" : draft.text,
-        draft.regular,
-        draft.generated,
-      ]),
+      entries.map(([key, draft]) => [key, omitted.has(key) ? "" : draft.text, draft.regular, draft.generated]),
     );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
   };
   try {
-    save(false);
+    save();
+    return;
   } catch (error) {
     if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
+  }
+  let savedText = new Map<string, string>();
+  try {
+    savedText = new Map(JSON.parse(cachedRaw ?? "[]") as Array<[string, string]>);
+  } catch {
+    void 0;
+  }
+  const candidates = entries
+    .filter(([, draft]) => draft.generated && draft.text)
+    .map(([key, draft]) => ({ key, size: draft.text.length, saved: savedText.get(key) === draft.text }))
+    .sort((a, b) => Number(a.saved) - Number(b.saved) || b.size - a.size);
+  for (const { key } of candidates) {
+    omitted.add(key);
     try {
-      save(true);
-    } catch {
-      void 0;
+      save();
+      return;
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
     }
   }
 }

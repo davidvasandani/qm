@@ -98,13 +98,17 @@ test("another writer's storage update wins over a stale cache once flushed", () 
 
 test("a generated prompt exceeding browser quota does not prevent ordinary draft persistence", () => {
   quota = 30_000;
-  const generated = "Long action instructions. ".repeat(2000);
+  const prior = "Earlier generated prompt. ".repeat(750);
+  saveDraft("prior", prior, true);
+  flushDrafts();
+  const generated = "Long action instructions. ".repeat(600);
   saveDraft("generated", generated, true);
   saveDraft("ordinary", "ordinary text remains saved");
   flushDrafts();
   assert.equal(storedDraft("generated"), generated);
   const snapshot = store.get("web-ui:drafts")!;
   assert.match(snapshot, /ordinary text remains saved/);
+  assert.match(snapshot, /Earlier generated prompt/);
   assert.doesNotMatch(snapshot, /Long action instructions/);
   store.set("web-ui:drafts", snapshot + " ");
   assert.equal(storedDraft("generated"), "");

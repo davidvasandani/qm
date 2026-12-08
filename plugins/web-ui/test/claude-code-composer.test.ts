@@ -160,6 +160,12 @@ test("a generated regular prompt stays in the draft behind the model connection 
     assert.equal(other.state.claudeCodeRoute, "claude-code");
     other.newChat();
     assert.equal(other.composer.state.draft, "Unrelated unsent draft");
+    h.startChatWithDraft("Fork the integration bot for me.");
+    const action = h.visibleConversation();
+    assert.equal(action.state.claudeCodeRoute, "standard");
+    assert.equal(action.composer.state.draft, "Fork the integration bot for me.");
+    action.newChat();
+    assert.equal(action.composer.state.draft, "Unrelated unsent draft");
   } finally {
     await h.close();
   }
