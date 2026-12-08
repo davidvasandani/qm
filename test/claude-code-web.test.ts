@@ -366,6 +366,7 @@ try {
   const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
   let sharedId: string | undefined;
   let sharedFollowUpRunId: string | undefined;
+  let queuedBeforeShare: Response | undefined;
   try {
     for (let i = 0; i < 200; i++) {
       if (
@@ -378,6 +379,8 @@ try {
       await delay(10);
     }
     await access(join(home, "chat-active"));
+    queuedBeforeShare = await post("alice", { threadRef: sharedThread });
+    assert.equal(queuedBeforeShare.status, 202);
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
@@ -415,6 +418,9 @@ try {
     ),
   );
   assert.ok(sharedFollowUpRunId);
+  assert.ok(queuedBeforeShare);
+  const rerouted = await waitFor(queuedBeforeShare);
+  assert.equal(isClaudeCodeModel(rerouted.request.model), false);
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   const fork = await built.app.forkSession(sharedId!, "bob");

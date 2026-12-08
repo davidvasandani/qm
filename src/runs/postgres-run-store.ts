@@ -243,7 +243,18 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
     async rehomeInFlight(tenant, requests): Promise<void> {
       if (!requests.size) return;
       await pg.forTenant(tenant).q(
-        `UPDATE runs r SET request = (r.request::jsonb || m.request::jsonb)::text
+        `UPDATE runs r SET request = (
+           CASE WHEN r.status = 'pending'
+              AND r.request::jsonb->>'model' = 'claude-code:auto'
+              AND r.request::jsonb->'approval' IS NULL
+              AND r.turn_user_seq IS NULL
+              AND m.request::jsonb#>>'{conversation,kind}' = 'group'
+             THEN ((r.request::jsonb - 'model' - 'claudeCodeFallbackModel') || m.request::jsonb)
+               || CASE WHEN r.request::jsonb->>'claudeCodeFallbackModel' IS NULL THEN '{}'::jsonb
+                       ELSE jsonb_build_object('model', r.request::jsonb->>'claudeCodeFallbackModel') END
+             ELSE r.request::jsonb || m.request::jsonb
+           END
+         )::text
            FROM unnest($2::text[], $3::text[]) AS m(thread_ref, request)
           WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')`,
         [tenant.id, [...requests.keys()], [...requests.values()].map((request) => pgTextSafe(JSON.stringify(request)))],
