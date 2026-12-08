@@ -1398,7 +1398,7 @@ function turnRequestBody(
     ...(desktopName ? { desktopName } : {}),
     text,
     threadRef,
-    ...(model === "claude-code" ? { model } : {}),
+    ...(model === "claude-code" ? { model: "claude-code:auto" } : {}),
     ...(thinkingLevel && model && model !== "claude-code" ? { model, thinkingLevel } : {}),
     ...(typeof turnOptions.fastMode === "boolean" ? { fastMode: turnOptions.fastMode } : {}),
     ...(timezone ? { timezone } : {}),

@@ -697,7 +697,7 @@ export function startTemporaryChat(): Conversation {
 export function startChatWithDraft(draft: string, scopeId: string | null = null, name: string | null = null): void {
   saveDraft(newChatDraftKey(appState.me?.user), draft);
   switchView("chats");
-  startNewChat(scopeId, name);
+  startNewChat(scopeId, name)?.useRegularChat();
 }
 
 export function startNewChat(

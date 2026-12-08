@@ -466,7 +466,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function openRegularChat(): void {
-    if (ctx.chat.state.sessionId) ctx.chat.newChat();
+    if (ctx.chat.state.sessionId || ctx.chat.state.agent?.state.messages.length) ctx.chat.newChat();
     ctx.chat.useRegularChat();
   }
 

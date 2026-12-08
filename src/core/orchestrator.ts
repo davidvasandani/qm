@@ -673,8 +673,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const surface = input.surface ? deps.surfaces.get(input.surface) : undefined;
       const capabilities = turnCapabilities(surface, input);
       const liveReplies = capabilities?.liveReplies === true;
-      const admissionRefusal = await admitAudienceAndBudget(tenant, deps, conversation, actor, surface, external);
-      if (admissionRefusal) return admissionRefusal;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
       const wantsClaudeCode = isClaudeCodeModel(input.model);
@@ -731,6 +729,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           throw error;
         }
       }
+      const admissionRefusal = await admitAudienceAndBudget(tenant, deps, conversation, actor, surface, external);
+      if (admissionRefusal) return admissionRefusal;
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         wantsClaudeCode &&
