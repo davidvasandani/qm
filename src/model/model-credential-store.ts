@@ -104,11 +104,12 @@ export function createModelCredentialStore(input: {
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
           const saved = await record(provider);
           const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
-          const configured = filterLegacy
-            ? saved?.legacyClaudeSubscription === undefined
-              ? !!(await resolve(provider, saved))
-              : !saved.disabled && !saved.legacyClaudeSubscription
-            : undefined;
+          let configured: boolean | undefined;
+          if (filterLegacy)
+            configured =
+              saved?.legacyClaudeSubscription === undefined
+                ? !!(await resolve(provider, saved))
+                : !saved.disabled && !saved.legacyClaudeSubscription;
           if (saved)
             return {
               provider,
