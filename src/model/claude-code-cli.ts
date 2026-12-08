@@ -39,8 +39,19 @@ async function invoke(config: Config, args: string[], timeout: number, signal?: 
   }
 }
 
-export async function checkClaudeCodeAuth(config: Config, signal?: AbortSignal) {
-  const stdout = await invoke(config, ["auth", "status"], 10_000, signal);
+const authChecks = new Map<string, Promise<void>>();
+
+export function checkClaudeCodeAuth(config: Config): Promise<void> {
+  const key = JSON.stringify([config.bin, config.home, config.path]);
+  const existing = authChecks.get(key);
+  if (existing) return existing;
+  const check = probeClaudeCodeAuth(config).finally(() => authChecks.delete(key));
+  authChecks.set(key, check);
+  return check;
+}
+
+async function probeClaudeCodeAuth(config: Config) {
+  const stdout = await invoke(config, ["auth", "status"], 10_000);
   const status = parseCliJson(stdout);
   if (
     status?.loggedIn !== true ||
@@ -64,7 +75,9 @@ export async function runClaudeCode(config: Config, prompt: string, signal?: Abo
   if (active) throw new Error("Claude Code is busy. Try again after the current reply.");
   active = true;
   try {
-    await checkClaudeCodeAuth(config, signal);
+    signal?.throwIfAborted();
+    await checkClaudeCodeAuth(config);
+    signal?.throwIfAborted();
     const stdout = await invoke(
       config,
       [

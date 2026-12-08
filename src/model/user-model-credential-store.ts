@@ -1,3 +1,4 @@
+import { usableAnthropicKey } from "./claude-subscription.ts";
 import { legacyClaudeOAuthEnabled } from "../config.ts";
 import type { DerivedOAuthAuth, Keychain } from "../credentials/keychain.ts";
 import { MODEL_PROVIDERS, type ModelProvider } from "./provider-endpoints.ts";
@@ -78,7 +79,7 @@ export function createUserModelCredentialStore(input: { keychain: Keychain }): U
     const meta = await findApiKey(userId, provider);
     if (!meta) return null;
     const apiKey = await keychain.readOwnSecret(userId, meta.id);
-    if (!apiKey) return null;
+    if (!apiKey || (provider === "anthropic" && !usableAnthropicKey(apiKey))) return null;
     return { provider, kind: "apikey", apiKey, updatedAt: meta.updatedAt };
   }
 

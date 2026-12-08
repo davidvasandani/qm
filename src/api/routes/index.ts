@@ -1,4 +1,3 @@
-import { claudeCodeConfig } from "../../config.ts";
 import { bootTenant, inBootTenant } from "../../tenants/boot.ts";
 import { browserModelRoutes } from "./browser-model.ts";
 import { sandboxModelRoutes } from "./sandbox-model.ts";
@@ -84,13 +83,10 @@ export const rawRoutes: ReadonlyArray<Route<BaseCtx>> = [
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => {
-            controller.abort();
-            reject(new Error("Readiness deadline exceeded"));
-          },
-          claudeCodeConfig() ? 11_000 : 1000,
-        );
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("Readiness deadline exceeded"));
+        }, 1000);
       });
       try {
         await Promise.race([

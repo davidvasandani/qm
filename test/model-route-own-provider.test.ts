@@ -54,3 +54,17 @@ test("saving a key for another provider moves the defaults that ran on the gatew
   ]);
   assert.equal(store.get("cron")?.modelId, gpt);
 });
+
+test("disabled legacy Claude credentials leave unrelated company routes available", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const routes = createModelRoutes({ apiKey: "sk-ant-oat-test", openaiApiKey: "openai-test" });
+  const openai = await routes.route("gpt-6-astra");
+  assert.ok(routes.servable(openai));
+  assert.deepEqual(openai.keys, { openai: "openai-test" });
+  assert.equal(routes.servable(await routes.route("claude-sonnet-5")), undefined);
+});

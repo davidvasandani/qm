@@ -8,7 +8,7 @@ import { isSharedChat } from "../../sessions/shared-chat.ts";
 import { personalScope, type TurnRequest } from "../../types.ts";
 import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeConfig } from "../../config.ts";
-import { allowsClaudeCode } from "../../model/claude-code-scope.ts";
+import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -264,12 +264,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
   const cli = claudeCodeConfig();
-  const ownerClaudeCode =
+  const ownerCandidate =
     !approval &&
     !!cli &&
     !scope?.startsWith("channel:") &&
     !scope?.startsWith("group:") &&
     allowsClaudeCode(cli.owner, user, personalScope(user), { ...turn, attachments: undefined });
+  const stored = ownerCandidate ? await ctx.deps.sessions.getByThread(threadRef) : null;
+  const ownerClaudeCode = ownerCandidate && (!stored || isPersonalClaudeCodeSession(stored, personalScope(user)));
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   return submitTurn(

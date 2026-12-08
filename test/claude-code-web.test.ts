@@ -1,9 +1,11 @@
 import "./support/auto-fake-sprites.ts";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { createServer } from "../src/api/server.ts";
 import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
@@ -18,13 +20,15 @@ test("the authenticated owner’s browser DM uses Claude Code and refuses withou
     bin,
     `#!${process.execPath}
 import assert from "node:assert/strict";
-import { readdirSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, existsSync, readFileSync } from "node:fs";
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
 assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
 assert.deepEqual(readdirSync(process.cwd()), []);
 const args = process.argv.slice(2);
 if (args[0] === "auth") {
+  appendFileSync(process.env.HOME + "/auth-checks", "check\\n");
+  await new Promise(resolve => setTimeout(resolve, 250));
   const loggedIn = !existsSync(process.env.HOME + "/signed-out");
   const authMethod = readFileSync(process.env.HOME + "/auth-method", "utf8");
   console.log(JSON.stringify({ loggedIn, authMethod, apiProvider: "firstParty" }));
@@ -76,11 +80,22 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
     return built.runs.waitFor(((await response.json()) as { runId: string }).runId, 20_000);
   };
   const send = (text = "hello") => post("alice", { text }).then(waitFor);
+  const status = async (user: string) => {
+    const response = await fetch(`${url}/api/user-model-auth/status`, {
+      headers: { cookie: browserSessionCookie(user) },
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return ((await response.json()) as { claudeCode?: string }).claudeCode;
+  };
+  const authChecks = join(home, "auth-checks");
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
+  assert.equal(await status("bob"), undefined);
+  await assert.rejects(readFile(authChecks), { code: "ENOENT" });
+  assert.deepEqual(await Promise.all([status("alice"), status("alice")]), ["ready", "ready"]);
+  assert.equal(await readFile(authChecks, "utf8"), "check\n");
   await writeFile(authMethod, "api_key");
-  assert.equal((await fetch(`${url}/readyz`)).status, 503);
+  assert.equal(await status("alice"), "unavailable");
   await writeFile(authMethod, "oauth_token");
-  assert.equal((await fetch(`${url}/readyz`)).status, 200);
   const finished = await send();
   assert.equal(
     finished.result?.status === "ok" ? finished.result.reply : undefined,
@@ -97,7 +112,10 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
   await writeFile(join(home, "signed-out"), "");
-  assert.equal((await fetch(`${url}/readyz`)).status, 503);
+  const beforeReadiness = await readFile(authChecks, "utf8");
+  assert.equal((await fetch(`${url}/readyz`)).status, 200);
+  assert.equal(await readFile(authChecks, "utf8"), beforeReadiness);
+  assert.equal(await status("alice"), "unavailable");
   const refused = await send();
   assert.match(
     refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
@@ -105,4 +123,14 @@ console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,resul
   );
   assert.ok(built.modelCalls.length > 0);
   assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
+  const threadRef = `web:alice:${randomUUID()}`;
+  const side = await built.sessions.getOrCreateByThread(threadRef, "dm", personalScope("alice"), undefined, "web");
+  await built.sessions.updateForkProvenance(side.id, {
+    forkedFrom: { sessionId: finished.result!.sessionId! },
+    forkBoundarySeq: 1,
+    sideChat: { entrySeq: 1, quote: "hello", occurrence: 0, expanded: false },
+  });
+  assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
+  const standard = await post("alice", { threadRef }).then(waitFor);
+  assert.notEqual(standard.request.model, "claude-code");
 });

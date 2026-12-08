@@ -1,5 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { modelGatewayRequest, type ModelGatewayTransportConfig } from "./provider-endpoints.ts";
+import { usableAnthropicKey } from "./claude-subscription.ts";
 import { isGatewayModelId } from "./gateway-models.ts";
 import type { ProviderKeys } from "./model-runtime.ts";
 import {
@@ -102,10 +103,11 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
         ...(opts.openaiApiKey ? { openai: opts.openaiApiKey } : {}),
         ...(opts.openrouterApiKey ? { openrouter: opts.openrouterApiKey } : {}),
       };
-  const companyKeys = async (): Promise<ProviderKeys> => ({
-    ...staticKeys,
-    ...(await opts.resolveProviderKeys?.()),
-  });
+  const companyKeys = async (): Promise<ProviderKeys> => {
+    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.()) };
+    if (!usableAnthropicKey(keys.anthropic)) delete keys.anthropic;
+    return keys;
+  };
   const companyServedId = (id: string) => (opts.companyModelId ? opts.companyModelId(id) : id);
   const servedId = (id: string, personalKeys?: ProviderKeys) =>
     personalKeys ? personalModelId(id, personalKeys) : companyServedId(id);

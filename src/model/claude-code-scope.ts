@@ -1,7 +1,7 @@
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, samePerson } from "../directory/person.ts";
-import { personalScope, type TurnRequest } from "../types.ts";
+import { personalScope, type Session, type TurnRequest } from "../types.ts";
 
 export function allowsClaudeCode(
   owner: string,
@@ -44,5 +44,18 @@ export function allowsClaudeCode(
     !input.fireAndForget &&
     !input.conversationHeader &&
     !input.surfaceOrigin
+  );
+}
+
+export function isPersonalClaudeCodeSession(session: Session, scope: string): boolean {
+  return (
+    session.scopeId === scope &&
+    session.type === "dm" &&
+    session.surface === "web" &&
+    !session.parentSessionId &&
+    !session.sideChat &&
+    !session.personaId &&
+    !session.meetingId &&
+    !session.botWork
   );
 }

@@ -1,5 +1,3 @@
-import { checkClaudeCodeAuth } from "./model/claude-code-cli.ts";
-import { claudeCodeConfig } from "./config.ts";
 import type { ReviewRecord } from "./auto-pilot/review.ts";
 import { assertReviewFits } from "./auto-pilot/service.ts";
 import type { LoadSample } from "./sandbox/load-probe.ts";
@@ -96,6 +94,7 @@ import { join, resolve } from "node:path";
 import {
   baseModelProviders,
   companySubscriptionAuth,
+  legacyClaudeOAuthEnabled,
   configuredModel,
   providerKeysPresent,
   type Config,
@@ -697,7 +696,7 @@ export function buildApp(
       return {
         ...direct,
         ...(directProviderAvailability.codexOAuth ? { codexOAuth: true } : {}),
-        ...(config.claudeAuthCredential ? { anthropic: true } : {}),
+        ...(config.claudeAuthCredential && legacyClaudeOAuthEnabled() ? { anthropic: true } : {}),
         modelIds: new Set(Object.keys(gatewayTransport?.models ?? {})),
       };
     },
@@ -1491,7 +1490,7 @@ export function buildApp(
     }
   };
   const companyClaudeAuthEnv =
-    config.claudeAuthCredential && keychain
+    legacyClaudeOAuthEnabled() && config.claudeAuthCredential && keychain
       ? keychainEnvCredential(keychain, config.claudeAuthCredential, [
           "CLAUDE_CODE_OAUTH_TOKEN",
           "ANTHROPIC_AUTH_TOKEN",
@@ -3354,8 +3353,6 @@ export function buildApp(
     checkReadiness: async (signal) => {
       await pgArtifactMap.pool.q("SELECT 1", [], { signal });
       if (boundTenant()) await configStore.hydrate?.();
-      const cli = claudeCodeConfig();
-      if (cli) await checkClaudeCodeAuth(cli, signal);
     },
     deploymentLayerStore,
     brokeredTools,

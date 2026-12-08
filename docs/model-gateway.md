@@ -129,12 +129,12 @@ A single-process deployment can use the official Claude Code executable for its 
 | `CLAUDE_CODE_OWNER`       | The owner's authenticated QM principal ID                               |
 | `CLAUDE_CODE_CONCURRENCY` | `1`, the default                                                        |
 
-The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The application runs `claude auth status` for readiness and returns HTTP 503 from `/readyz` when the profile is unavailable. The CLI reads its own profile. QM stores chat messages in the normal session transcript.
+The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The authenticated owner’s AI access settings and chat report profile failures. Service readiness remains independent of the CLI profile. The CLI reads its own profile. QM stores chat messages in the normal session transcript.
 
 New personal browser conversations and the owner's default DM use this connection automatically. They support text only. Channels, shared threads, desktop and mobile clients, and background runs keep their regular routing. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
 
 The legacy Claude subscription login is disabled by default when Claude Code is configured. Deployments without Claude Code retain their previous default. The `ENABLE_LEGACY_CLAUDE_OAUTH` variable can override either default.
 
-To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from systemd credentials and passes it to the official CLI. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
+To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from a configured absolute systemd credential path and passes it to the official CLI. The wrapper receives a scrubbed environment, including no `CREDENTIALS_DIRECTORY`. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
 
 Claude Code turns follow QM's configured inbound screening policy. If enforcement is on and the screener is unavailable, the turn is refused.

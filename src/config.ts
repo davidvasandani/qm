@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
-import { isClaudeSubscriptionToken } from "./model/claude-subscription.ts";
+import { isClaudeSubscriptionToken, usableAnthropicKey } from "./model/claude-subscription.ts";
 import { isDnsLabel } from "../plugins/chassis/src/dns-label.ts";
 import {
   deploymentBrokerCredentialsFromEnv,
@@ -197,7 +197,9 @@ export function configuredModel(config: Config): string | undefined {
 
 export function providerKeysPresent(config: Config): ModelProviderAvailability {
   return {
-    anthropic: Boolean(config.anthropicApiKey || config.claudeAuthCredential),
+    anthropic: Boolean(
+      usableAnthropicKey(config.anthropicApiKey) || (legacyClaudeOAuthEnabled() && config.claudeAuthCredential),
+    ),
     openai: Boolean(config.openaiApiKey),
     openrouter: Boolean(config.openrouterApiKey),
     ...(config.codexAuthCredential ? { codexOAuth: true } : {}),
@@ -209,7 +211,10 @@ export function baseModelProviders(config: Config): ModelProviderAvailability | 
 }
 
 export function companySubscriptionAuth(config: Config): ModelProvider | undefined {
-  if (config.anthropicApiKey ? isClaudeSubscriptionToken(config.anthropicApiKey) : config.claudeAuthCredential)
+  if (
+    legacyClaudeOAuthEnabled() &&
+    (config.anthropicApiKey ? isClaudeSubscriptionToken(config.anthropicApiKey) : config.claudeAuthCredential)
+  )
     return "anthropic";
   if (config.codexAuthCredential) return "openai";
   return undefined;
@@ -511,6 +516,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env.SWARM_DEFAULTS === undefined ? undefined : JSON.parse(env.SWARM_DEFAULTS),
   );
   const codexAuthCredential = env.CODEX_AUTH_CREDENTIAL?.trim() || undefined;
+  const anthropicApiKey = usableAnthropicKey(env.ANTHROPIC_API_KEY, legacyClaudeOAuthEnabled(env));
   const claudeAuthCredential = legacyClaudeOAuthEnabled(env)
     ? env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined
     : undefined;
@@ -653,7 +659,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(claudeAuthCredential ? { claudeAuthCredential } : {}),
     ...(env.PI_TITLE_MODEL ? { titleModelId: env.PI_TITLE_MODEL } : {}),
     ...(env.PI_JUDGE_MODEL ? { judgeModelId: env.PI_JUDGE_MODEL } : {}),
-    ...(env.ANTHROPIC_API_KEY ? { anthropicApiKey: env.ANTHROPIC_API_KEY } : {}),
+    ...(anthropicApiKey ? { anthropicApiKey } : {}),
     ...(env.OPENAI_API_KEY ? { openaiApiKey: env.OPENAI_API_KEY } : {}),
     ...(env.OPENROUTER_API_KEY ? { openrouterApiKey: env.OPENROUTER_API_KEY } : {}),
     ...(modelProvider ? { modelProvider } : {}),

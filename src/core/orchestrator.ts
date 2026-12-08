@@ -1,6 +1,6 @@
 import { CLAUDE_CODE_MODEL, runClaudeCode } from "../model/claude-code-cli.ts";
 import { claudeCodeConfig } from "../config.ts";
-import { allowsClaudeCode } from "../model/claude-code-scope.ts";
+import { allowsClaudeCode, isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
@@ -1333,11 +1333,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (claudeCode) {
         const participants = await deps.sessions.participantsOf(session.id);
         if (
-          session.scopeId !== scopeId ||
-          session.type !== "dm" ||
-          session.surface !== "web" ||
-          session.parentSessionId ||
-          session.sideChat ||
+          !isPersonalClaudeCodeSession(session, scopeId) ||
           participants.some((participant) => !samePerson(participant, actor.id))
         ) {
           return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };

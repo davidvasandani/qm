@@ -36,16 +36,7 @@ export async function modelAuthStatus(deps: ApiCtx["deps"], principal: string) {
     deps.config.getIndividualModelAuthDurable(principal),
     deps.config.getModelAccountDurable(principal),
   ]);
-  const cli = claudeCodeConfig();
-  const claudeCode =
-    cli && samePerson(cli.owner, principal)
-      ? await checkClaudeCodeAuth(cli).then(
-          () => "ready" as const,
-          () => "unavailable" as const,
-        )
-      : undefined;
   return {
-    ...(claudeCode ? { claudeCode } : {}),
     legacyClaudeOAuth: legacyClaudeOAuthEnabled(),
     individualModelAuth: individualModelAuth ?? false,
     required: required ?? false,
@@ -57,7 +48,16 @@ export async function modelAuthStatus(deps: ApiCtx["deps"], principal: string) {
 async function getStatus(ctx: ApiCtx): Promise<void> {
   const principal = caller(ctx);
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
-  return sendJson(ctx.res, 200, await modelAuthStatus(ctx.deps, principal));
+  const cli = claudeCodeConfig();
+  const claudeCode =
+    !ctx.actor?.imp && cli && samePerson(cli.owner, principal)
+      ? await checkClaudeCodeAuth(cli).then(
+          () => "ready" as const,
+          () => "unavailable" as const,
+        )
+      : undefined;
+  const status = await modelAuthStatus(ctx.deps, principal);
+  return sendJson(ctx.res, 200, { ...status, ...(claudeCode ? { claudeCode } : {}) });
 }
 
 async function setAccount(ctx: ApiCtx): Promise<void> {

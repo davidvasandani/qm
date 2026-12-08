@@ -7,6 +7,13 @@ export function isClaudeSubscriptionToken(key: string | undefined): boolean {
   return Boolean(key?.includes("sk-ant-oat"));
 }
 
+export function usableAnthropicKey(
+  key: string | undefined,
+  legacyEnabled = legacyClaudeOAuthEnabled(),
+): string | undefined {
+  return !legacyEnabled && isClaudeSubscriptionToken(key) ? undefined : key;
+}
+
 export function claudeSubscriptionBetas(key: string | undefined): readonly string[] {
   return legacyClaudeOAuthEnabled() && isClaudeSubscriptionToken(key) ? CLAUDE_SUBSCRIPTION_BETAS : [];
 }

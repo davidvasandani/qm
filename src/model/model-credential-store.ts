@@ -1,3 +1,5 @@
+import { legacyClaudeOAuthEnabled } from "../config.ts";
+import { usableAnthropicKey } from "./claude-subscription.ts";
 import { validateHeaderValue } from "node:http";
 import { deriveConnectorKey } from "../connectors/connector-client-store.ts";
 import {
@@ -48,11 +50,15 @@ export function createModelCredentialStore(input: {
     return input.backing.get(provider);
   }
 
+  async function resolve(provider: ModelProvider, saved: StoredModelCredential | null): Promise<string | null> {
+    if (saved?.disabled) return null;
+    const key = saved?.secretEnc ? await secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim();
+    return (provider === "anthropic" ? usableAnthropicKey(key ?? undefined) : key) || null;
+  }
+
   return {
     async resolve(provider) {
-      const saved = await record(provider);
-      if (saved?.disabled) return null;
-      return saved?.secretEnc ? secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim() || null;
+      return resolve(provider, await record(provider));
     },
 
     async set(provider, apiKey, updatedBy) {
@@ -87,15 +93,17 @@ export function createModelCredentialStore(input: {
       return Promise.all(
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
           const saved = await record(provider);
+          const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
+          const configured = filterLegacy ? !!(await resolve(provider, saved)) : undefined;
           if (saved)
             return {
               provider,
-              configured: !saved.disabled,
+              configured: configured ?? !saved.disabled,
               source: "admin",
               updatedAt: saved.updatedAt,
               updatedBy: saved.updatedBy,
             };
-          return input.fallback?.[provider]?.trim()
+          return (configured ?? !!input.fallback?.[provider]?.trim())
             ? { provider, configured: true, source: "environment" }
             : { provider, configured: false, source: "absent" };
         }),
