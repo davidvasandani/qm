@@ -536,7 +536,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
     async suggestNextPrompt(tenant, sessionId, principalId) {
       const session = await deps.sessions.get(sessionId);
-      if (!session || session.claudeCodeChat) return { suggestion: null };
+      if (!session || (session.claudeCodeChat && session.type === "dm")) return { suggestion: null };
       Object.assign(currentModelRequestContext(), {
         sessionId,
         actorId: principalId,
@@ -1115,6 +1115,26 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         ...(input.ephemeral ? { ephemeral: true as const } : {}),
         ...(input.fireAndForget ? { fireAndForget: true as const } : {}),
       };
+      const applyClaudeCodeApprovals = (session: Session, writer: SessionWriter) => {
+        const turn: ApprovalDecisionTurn = {
+          deps,
+          input,
+          actor,
+          conversation,
+          session,
+          scopeId,
+          resolution,
+          writer,
+          audit,
+          withManagedRosterVersion,
+          mirrorRunActivity,
+          commandUses: new Map(),
+          approvedCalls: [],
+          turnEvents: [],
+          setReleasedToolOutput: () => undefined,
+        };
+        return applyTurnApprovals(turn, createApprovalDecisions(turn));
+      };
       if (flaggedScreenedInput) {
         let type: SessionType = "channel";
         if (conversation.kind === "dm") type = "dm";
@@ -1171,6 +1191,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
                 claudeSignal,
                 async () => {
                   await deps.sessions.pinChatRoute(routeWriter, true);
+                  if (input.declinePendingApprovals && !input.approval)
+                    await applyClaudeCodeApprovals(session, routeWriter);
                   return holdInput();
                 },
               );
@@ -1193,26 +1215,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           throw err;
         }
       }
-      const applyClaudeCodeApprovals = (session: Session, writer: SessionWriter) => {
-        const turn: ApprovalDecisionTurn = {
-          deps,
-          input,
-          actor,
-          conversation,
-          session,
-          scopeId,
-          resolution,
-          writer,
-          audit,
-          withManagedRosterVersion,
-          mirrorRunActivity,
-          commandUses: new Map(),
-          approvedCalls: [],
-          turnEvents: [],
-          setReleasedToolOutput: () => undefined,
-        };
-        return applyTurnApprovals(turn, createApprovalDecisions(turn));
-      };
       if (claudeCodeDeclined) {
         if (!storedSession || approvalRecord?.kind !== "input")
           return { status: "refused", reason: "This Claude Code screening approval is no longer available." };

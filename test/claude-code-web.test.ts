@@ -799,6 +799,19 @@ try {
   } finally {
     Object.assign(process.env, env);
   }
+  const replacementThread = claimThread();
+  const originalHold = await post("alice", { threadRef: replacementThread, text: "!security-risk" }).then(waitFor);
+  const originalId = originalHold.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(originalId);
+  const replacementHold = await post("alice", {
+    threadRef: replacementThread,
+    text: "!security-risk replacement",
+    declinePendingApprovals: true,
+  }).then(waitFor);
+  const replacementId = replacementHold.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(replacementId && replacementId !== originalId);
+  assert.equal(await built.app.getApproval(originalId, "alice"), null);
+  assert.ok(await built.app.getApproval(replacementId, "alice"));
   const heldFirstThread = claimThread();
   const heldFirst = await post("alice", { threadRef: heldFirstThread, text: "!security-risk" }).then(waitFor);
   const heldFirstId = heldFirst.result?.pendingApprovals?.[0]?.requestId;

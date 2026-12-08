@@ -1,3 +1,4 @@
+import { isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import type { Agent } from "../../agent/agent.ts";
 import { CHAT_VOICE_PROFILE_PROMPT, NEXT_PROMPT_PROMPT } from "../../agent/next-prompt-prompt.ts";
 import { recordErrorInBinding, type ErrorLog } from "../../admin/error-log.ts";
@@ -92,7 +93,11 @@ export function createNextPromptSuggester(deps: {
         messagesOnly: true,
         limit: READ_ITEMS,
       });
-      const transcript = renderNextPromptTranscript(recent.items);
+      const transcript = renderNextPromptTranscript(
+        recent.items.filter(
+          (item) => !isClaudeCodeModel(typeof item.body.model === "string" ? item.body.model : undefined),
+        ),
+      );
       if (!transcript) return null;
       try {
         const profile = await loadProfile(complete, tenant, session, principalId);

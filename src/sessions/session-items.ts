@@ -1,3 +1,4 @@
+import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import { rosterIds } from "../directory/person.ts";
 import { type PgPool, type PoolClient, withPgTransaction } from "../persistence/pg-pool.ts";
@@ -577,19 +578,21 @@ export function createSessionItems(deps: {
              SELECT i.tenant_id, i.session_id, i.created_at, COALESCE(i.body->>'display', i.text) AS text
                FROM items i
                JOIN sessions s ON s.tenant_id = i.tenant_id AND s.id = i.session_id
-                 AND s.origin = 'conversation' AND s.claude_code_chat IS DISTINCT FROM true
+                 AND s.origin = 'conversation' AND (s.type <> 'dm' OR s.claude_code_chat IS DISTINCT FROM true)
               WHERE i.tenant_id = $1 AND i.author = ANY($2::text[]) AND ${authoredUserTurn("i")}
                 AND i.body->>'speakerId' = i.author AND i.hidden IS DISTINCT FROM true
+                AND i.body->>'model' IS DISTINCT FROM $4
               ORDER BY i.created_at DESC LIMIT $3
            ) p
            LEFT JOIN LATERAL (
              SELECT a.text FROM items a
               WHERE a.tenant_id = p.tenant_id AND a.session_id = p.session_id AND a.kind = 'AgentMessage'
                 AND a.variant IS NULL AND a.hidden IS DISTINCT FROM true AND a.created_at < p.created_at
+                AND a.body->>'model' IS DISTINCT FROM $4
               ORDER BY a.created_at DESC LIMIT 1
            ) reply ON true
           ORDER BY p.created_at DESC`,
-        [tenant.id, principalIds, limit],
+        [tenant.id, principalIds, limit, CLAUDE_CODE_MODEL],
       );
       return rows.map((r) => ({ text: String(r.text ?? ""), repliedTo: (r.replied_to as string | null) ?? null }));
     },

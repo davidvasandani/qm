@@ -1,4 +1,5 @@
 import "./support/auto-fake-sprites.ts";
+import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -39,9 +40,17 @@ test("next-prompt suggestions run only for people with the flag, on the session'
   await built.sessions.addParticipant(cli.id, "U1");
   await built.sessions.append(
     { sessionId: cli.id, claudeCodeChat: true },
-    { kind: "UserMessage", author: "U1", text: "Private Claude Code input", body: { speakerId: "U1" } },
+    {
+      kind: "UserMessage",
+      author: "U1",
+      text: "Private Claude Code input",
+      body: { speakerId: "U1", model: "claude-code" },
+    },
   );
-  await built.sessions.append({ sessionId: cli.id }, { kind: "AgentMessage", text: "Private Claude Code reply" });
+  await built.sessions.append(
+    { sessionId: cli.id },
+    { kind: "AgentMessage", text: "Private Claude Code reply", body: { model: "claude-code" } },
+  );
   assert.deepEqual(await built.app.suggestNextPrompt(testTenant, cli.id, "U1"), { suggestion: null });
   const turn = await built.app.turn({
     surface: "test",
@@ -73,6 +82,19 @@ test("next-prompt suggestions run only for people with the flag, on the session'
     null,
     "no suggestions on a session they cannot read",
   );
+  await built.sessions.shareChat(testTenant, cli.id, [cli.id], ["U1"], sharedChatScope(cli.threadRef), new Map());
+  await built.sessions.append(
+    { sessionId: cli.id },
+    { kind: "UserMessage", author: "U1", text: "Shared next step", body: { speakerId: "U1" } },
+  );
+  await built.sessions.append({ sessionId: cli.id }, { kind: "AgentMessage", text: "Shared reply" });
+  assert.deepEqual(await built.app.suggestNextPrompt(testTenant, cli.id, "U1"), { suggestion: "merge it" });
+  assert.match(transcripts.at(-1)!, /Shared next step/);
+  assert.doesNotMatch(transcripts.at(-1)!, /Private Claude Code/);
+  const sample = (await built.sessions.recentPrompts(testTenant, ["U1"], 10)).find(
+    ({ text }) => text === "Shared next step",
+  );
+  assert.deepEqual(sample, { text: "Shared next step", repliedTo: null });
 });
 
 test("a hidden wake that ends without a reply leaves the suggestion on the latest visible reply", async () => {
