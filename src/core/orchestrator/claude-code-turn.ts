@@ -37,7 +37,6 @@ interface ClaudeCodeTurn {
   storedSession: Session | null;
   sessionMode: Pick<Session, "ephemeral" | "fireAndForget">;
   securityPolicy: ResolvedSecurityPolicy;
-  screenedClean: boolean;
   recoveredApproval: boolean;
   historyVerdicts: LRUCache<string, boolean>;
   guidance: ReturnType<typeof turnGuidance>;
@@ -62,7 +61,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     storedSession,
     sessionMode,
     securityPolicy,
-    screenedClean,
     recoveredApproval,
     historyVerdicts,
     guidance,
@@ -128,11 +126,11 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, session.id, policyKey, priorUser?.seq, signal),
+          claudeCodeHistory(deps.sessions, session.id, priorUser?.seq, signal),
           input.text,
           MAX_CONTEXT_TOKENS,
           async (messages) => {
-            if (securityPolicy.screening === "off") return new Set(messages);
+            if (securityPolicy.screening === "off") return messages;
             const reviewHistory = () =>
               screenClaudeCodeHistory(messages, policyKey, historyVerdicts, async (batch) => {
                 signal.throwIfAborted();
@@ -141,17 +139,25 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                   externalPromptData: [{ source: "claude-code-chat-history", content: batch.join("\n") }],
                 });
                 if (!payloads) return enforceScreen ? "oversize" : "clean";
-                const verdict = await screenChunks(payloads, (payload) => classifyHistory(payload, session.id), {
-                  batch: 4,
-                  stopOnStrict: false,
-                  signal,
-                });
+                const verdict = await screenChunks(
+                  payloads,
+                  async (payload) => {
+                    const key = hashId([policyKey, "chunk", payload], 64);
+                    const cached = historyVerdicts.get(key);
+                    if (cached !== undefined) return { decision: cached ? "auto" : "strict" };
+                    const result = await classifyHistory(payload, session.id);
+                    if (enforceScreen && result && !result.unscreened)
+                      historyVerdicts.set(key, result.decision === "auto");
+                    return result;
+                  },
+                  { batch: 4, stopOnStrict: false, signal },
+                );
                 if (verdict.unscreened) return enforceScreen ? "unavailable" : "clean";
                 return verdict.decision === "auto" ? "clean" : "flagged";
               });
             if (!enforceScreen) {
               void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
-              return new Set(messages);
+              return messages;
             }
             const screened = await reviewHistory();
             historyUnavailable = screened.unavailable;
@@ -182,7 +188,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           body: {
             speakerId: actorId,
             model: CLAUDE_CODE_MODEL,
-            ...(screenedClean ? { claudeCodeScreenedPolicy: policyKey } : {}),
           },
         }),
       ));

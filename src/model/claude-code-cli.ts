@@ -124,7 +124,7 @@ function parseCliJson(text: string) {
   }
 }
 
-type ChatMessage = { role: "user" | "assistant"; text: string | null; needsScreening?: boolean };
+type ChatMessage = { role: "user" | "assistant"; text: string | null };
 
 const MAX_PROMPT_BYTES = 512 * 1024;
 
@@ -132,31 +132,26 @@ export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
   maxTokens: number,
-  admitHistory: (messages: readonly string[]) => Promise<ReadonlySet<string>> = async (messages) => new Set(messages),
+  admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   let bytes = Buffer.byteLength(current) + 2;
   let tokens = countTokens(`[${current}]`);
   if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) return null;
-  const candidates = [{ message: current, needsScreening: false }];
+  const candidates: string[] = [];
   for await (const item of history) {
     const message = JSON.stringify({ role: item.role, text: item.text });
     bytes += Buffer.byteLength(message) + 1;
     tokens += countTokens(`${message},`);
     if (bytes > MAX_PROMPT_BYTES || tokens > maxTokens) break;
-    candidates.push({ message, needsScreening: item.needsScreening === true });
+    candidates.push(message);
   }
-  const pending = [...new Set(candidates.filter((item) => item.needsScreening).map((item) => item.message))];
-  const admitted = pending.length ? await admitHistory(pending) : new Set<string>();
-  const newestFirst = candidates
-    .filter((item) => !item.needsScreening || admitted.has(item.message))
-    .map((item) => item.message);
-  while (newestFirst.length > 1) {
-    const prompt = `[${newestFirst.toReversed().join(",")}]`;
-    if (countTokens(prompt) <= maxTokens) return prompt;
-    newestFirst.pop();
-  }
-  return `[${current}]`;
+  const chronological = candidates.reverse();
+  let start = 0;
+  const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
+  while (start < chronological.length && countTokens(envelope(chronological.slice(start))) > maxTokens) start++;
+  const prior = chronological.slice(start);
+  return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
 export async function runClaudeCode(config: Config, prompt: string, signal?: AbortSignal) {

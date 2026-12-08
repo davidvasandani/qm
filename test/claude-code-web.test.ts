@@ -9,7 +9,7 @@ import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import { LRUCache } from "lru-cache";
-import { claudeCodeHistory, screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
+import { screenClaudeCodeHistory } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -283,6 +283,9 @@ try {
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
+  const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
+  assert.equal(oversize.result?.status, "refused");
+  assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
   claimRuns = false;
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
@@ -348,15 +351,6 @@ try {
   assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
   const standard = await post("alice", { threadRef }).then(waitFor);
   assert.equal(isClaudeCodeModel(standard.request.model), false);
-  const screenedHistory = await built.sessions.getOrCreateByThread(claimThread(), "dm", personalScope("alice"));
-  await built.sessions.append(
-    { sessionId: screenedHistory.id },
-    { kind: "UserMessage", author: "alice", text: "reviewed", body: { claudeCodeScreenedPolicy: "previous" } },
-  );
-  const priorPolicy = await Array.fromAsync(claudeCodeHistory(built.sessions, screenedHistory.id, "previous"));
-  const changedPolicy = await Array.fromAsync(claudeCodeHistory(built.sessions, screenedHistory.id, "changed"));
-  assert.equal(priorPolicy[0]?.needsScreening, false);
-  assert.equal(changedPolicy[0]?.needsScreening, true);
   const legacyThread = `web:alice:${randomUUID()}`;
   const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.append(
@@ -475,7 +469,7 @@ test("history screening isolates flagged text and reuses verdicts under the same
     return batch.includes("blocked") ? ("flagged" as const) : ("clean" as const);
   };
   const first = await screenClaudeCodeHistory(messages, "policy", cache, classify);
-  assert.deepEqual([...first.allowed], ["first", "last"]);
+  assert.deepEqual(first.allowed, ["first", "last"]);
   assert.ok(calls > 1);
   calls = 0;
   const reused = await screenClaudeCodeHistory(messages, "policy", cache, classify);
@@ -491,7 +485,7 @@ test("history screening never reconstructs a flagged combination from individual
   const classify = async (batch: readonly string[]) => (batch.length > 1 ? ("flagged" as const) : ("clean" as const));
   for (let i = 0; i < 2; i++) {
     const result = await screenClaudeCodeHistory(messages, "policy", cache, classify);
-    assert.equal(result.allowed.size, 1);
+    assert.equal(result.allowed.length, 1);
   }
 });
 
@@ -503,6 +497,22 @@ test("history screening evaluates combinations across the former batch boundary"
     new LRUCache<string, boolean>({ max: 16 }),
     async (batch) => (batch.includes("first") && batch.includes("last") ? "flagged" : "clean"),
   );
-  assert.ok(result.allowed.size > 0);
-  assert.ok(!(result.allowed.has("first") && result.allowed.has("last")));
+  assert.ok(result.allowed.length > 0);
+  assert.ok(!(result.allowed.includes("first") && result.allowed.includes("last")));
+});
+
+test("history screening sees chronological order and repeated messages", async () => {
+  const message = (text: string) => ({ role: "assistant" as const, text });
+  const history = [message("new"), message("old"), message("old")];
+  const result = await claudeCodePrompt(history, "current", 1000, async (batch) => {
+    assert.deepEqual(
+      batch.map((text) => JSON.parse(text).text),
+      ["old", "old", "new"],
+    );
+    return batch;
+  });
+  assert.deepEqual(
+    JSON.parse(result!).map((item: { text: string }) => item.text),
+    ["old", "old", "new", "current"],
+  );
 });

@@ -1,6 +1,3 @@
-CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs (tenant_id)
-WHERE status = 'running' AND request::jsonb->>'model' IN ('claude-code','claude-code:auto');
-
 CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, request_model text) RETURNS boolean
     LANGUAGE sql STABLE
     SET search_path TO 'public', 'pg_temp'

@@ -1005,11 +1005,13 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         if (!claudeSignal?.aborted) throw error;
         return cancelledClaudeTurn(storedSession?.id);
       }
-      const { flaggedScreenedInput, inputUnscreened, screenedClean } = inbound;
+      const { flaggedScreenedInput, inputUnscreened, inputTooLarge, screenedClean } = inbound;
       if (claudeCode && enforceScreen && inputUnscreened)
         return {
           status: "refused",
-          reason: "QM could not screen this chat message. Try again when screening is available.",
+          reason: inputTooLarge
+            ? "This message is too long for QM to screen. Shorten it and try again."
+            : "QM could not screen this chat message. Try again when screening is available.",
         };
       const retainedSpeakers = [
         ...screeningState.speakers,
@@ -1123,7 +1125,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           storedSession,
           sessionMode,
           securityPolicy,
-          screenedClean,
           recoveredApproval: recoveredClaudeApproval,
           historyVerdicts: claudeHistoryVerdicts,
           guidance: turnGuidance(resolution.guidance, undefined),

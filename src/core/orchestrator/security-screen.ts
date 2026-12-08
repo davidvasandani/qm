@@ -426,10 +426,12 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
   let flaggedScreenedInput:
     { reason: string; sources: string[]; onceOnly: boolean; classifiedAttachments?: string[] } | undefined;
   let inputUnscreened = false;
+  let inputTooLarge = false;
   let screenedClean = false;
   if (replaysHeldInput && enforceScreen) {
     const { screenPayloads, hasUnscreenableAttachment } = await buildInboundScreen({ ...turn, screenInbound: true });
-    inputUnscreened = !screenPayloads || hasUnscreenableAttachment;
+    inputTooLarge = !screenPayloads;
+    inputUnscreened = inputTooLarge || hasUnscreenableAttachment;
   } else if (screenInbound && !enforceScreen) {
     void buildInboundScreen(turn)
       .then(({ screenPayloads }) =>
@@ -441,6 +443,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
   } else if (screenInbound) {
     const { hasUnscreenableAttachment, screenedAttachments, externalPromptData, screenPayloads } =
       await buildInboundScreen(turn);
+    inputTooLarge = !screenPayloads;
     if (!screenPayloads || screenPayloads.length || hasUnscreenableAttachment) {
       const canScreenText = !!screenPayloads?.length && (!!deps.securityScreener || !!deps.agent.screenSecurity);
       let verdict = screenPayloads ? undefined : oversizeVerdict();
@@ -502,7 +505,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       break;
     }
   }
-  return { flaggedScreenedInput, inputUnscreened, screenedClean };
+  return { flaggedScreenedInput, inputUnscreened, inputTooLarge, screenedClean };
 }
 
 export const countSkills = (listed: { skills: readonly unknown[] }) => ({ "qm.skills": listed.skills.length });

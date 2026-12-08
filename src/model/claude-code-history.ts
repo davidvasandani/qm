@@ -8,7 +8,6 @@ const PAGE_SIZE = 128;
 export async function* claudeCodeHistory(
   sessions: SessionStore,
   sessionId: string,
-  policyKey: string,
   beforeSeq?: number,
   signal?: AbortSignal,
 ) {
@@ -25,7 +24,6 @@ export async function* claudeCodeHistory(
         yield {
           role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
           text: item.text,
-          needsScreening: item.body.claudeCodeScreenedPolicy !== policyKey,
         };
       }
     }
@@ -41,7 +39,7 @@ export async function screenClaudeCodeHistory(
   policyKey: string,
   cache: LRUCache<string, boolean>,
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
-): Promise<{ allowed: ReadonlySet<string>; unavailable: boolean }> {
+): Promise<{ allowed: readonly string[]; unavailable: boolean }> {
   let unavailable = false;
   async function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = hashId([policyKey, JSON.stringify(batch)], 64);
@@ -69,6 +67,6 @@ export async function screenClaudeCodeHistory(
     return left.length >= right.length ? left : right;
   }
 
-  const allowed = new Set(await review(messages));
+  const allowed = await review(messages);
   return { allowed, unavailable };
 }
