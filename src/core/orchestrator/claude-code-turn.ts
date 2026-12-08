@@ -2,7 +2,7 @@ import type { LRUCache } from "lru-cache";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import type { claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
-import { CLAUDE_CODE_MODEL, claudeCodePrompt, runClaudeCode } from "../../model/claude-code-cli.ts";
+import { CLAUDE_CODE_MODEL, ClaudeCodeError, claudeCodePrompt, runClaudeCode } from "../../model/claude-code-cli.ts";
 import { claudeCodeHistory, screenClaudeCodeHistory } from "../../model/claude-code-history.ts";
 import { isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import {
@@ -83,7 +83,15 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     );
   };
   const whilePrivate = <T>(fn: () => Promise<T>) =>
-    deps.advisoryLock.withLock("session-tree-admission", async () => ((await remainsPrivate()) ? fn() : null));
+    deps.advisoryLock.withLock(
+      "session-tree-admission",
+      async () => {
+        const privateChat = await remainsPrivate();
+        signal.throwIfAborted();
+        return privateChat ? fn() : null;
+      },
+      signal,
+    );
   if (!(await remainsPrivate())) {
     return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
   }
@@ -220,7 +228,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             spawn();
             return true;
           });
-          if (!dispatched) throw new Error("Claude Code requires a private personal chat.");
+          if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
         }),
       signal,
     );
@@ -269,6 +277,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       sourceAssistantEntrySeq: answer.seq,
     };
   } catch (error) {
+    if (!signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
     audit({ action: "model.claude-code", resource: session.id, status: "refused" });
     if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
     return {

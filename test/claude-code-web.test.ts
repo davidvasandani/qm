@@ -414,6 +414,33 @@ try {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
+  const retryThread = claimThread();
+  const retrySession = await built.sessions.getOrCreateByThread(
+    retryThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const append = built.sessions.append.bind(built.sessions);
+  let failReplyOnce = true;
+  built.sessions.append = async (writer, entry) => {
+    if (writer.sessionId === retrySession.id && entry.kind === "AgentMessage" && failReplyOnce) {
+      failReplyOnce = false;
+      throw Object.assign(new Error("temporary database failure"), { code: "40001" });
+    }
+    return append(writer, entry);
+  };
+  try {
+    const retriedReply = await post("alice", { threadRef: retryThread }).then(waitFor);
+    assert.equal(retriedReply.result?.status, "ok");
+    assert.ok(retriedReply.attempts >= 2);
+    const transcript = await built.sessions.getItems(retrySession.id, { messagesOnly: true });
+    assert.equal(transcript.filter((item) => item.kind === "UserMessage").length, 1);
+  } finally {
+    built.sessions.append = append;
+  }
+
   const pairedThread = claimThread();
   const pairedStart = await post("alice", { threadRef: pairedThread }).then(waitFor);
   assert.equal(pairedStart.result?.status, "ok");

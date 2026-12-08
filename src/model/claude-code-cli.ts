@@ -17,6 +17,8 @@ export const isClaudeCodeModel = (model: string | undefined): boolean =>
   model === CLAUDE_CODE_MODEL || model === AUTOMATIC_CLAUDE_CODE_MODEL;
 const CLAUDE_CODE_SIGN_IN = "Sign in to Claude Code on this server to continue.";
 
+export class ClaudeCodeError extends Error {}
+
 type Dispatch = (spawn: () => void) => Promise<void>;
 
 async function invoke(
@@ -56,7 +58,7 @@ async function invoke(
                   ? { stderrBytes: Buffer.byteLength(stderr), diagnosticId: hashId([stderr.slice(0, 1024)], 16) }
                   : {}),
               });
-              reject(new Error("Claude Code on this server did not complete the request."));
+              reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
             } else resolve(stdout);
           },
         );
@@ -128,14 +130,14 @@ async function probeClaudeCodeAuth(config: Config) {
     status.apiProvider !== "firstParty" ||
     (status.authMethod !== "claude.ai" && status.authMethod !== "oauth_token")
   )
-    throw new Error(CLAUDE_CODE_SIGN_IN);
+    throw new ClaudeCodeError(CLAUDE_CODE_SIGN_IN);
 }
 
 function parseCliJson(text: string) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("Claude Code on this server returned an invalid response.");
+    throw new ClaudeCodeError("Claude Code on this server returned an invalid response.");
   }
 }
 
@@ -208,5 +210,5 @@ export async function runClaudeCode(config: Config, prompt: string, signal: Abor
   console.warn("[claude-code] chat returned no reply", {
     diagnostic: resultDiagnostic(result) ?? "missing terminal result",
   });
-  throw new Error("Claude Code on this server did not return a reply.");
+  throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
 }
