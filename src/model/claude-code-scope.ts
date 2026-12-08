@@ -80,6 +80,7 @@ export async function usesClaudeCodeRoute(
   if (!stored) return includeEmpty;
   if (!isPersonalClaudeCodeSession(stored, scope)) return false;
   if (stored.claudeCodeChat) return true;
+  if (!includeEmpty) return false;
   const [first] = await sessions.getItems(stored.id, {
     messagesOnly: true,
     transcript: true,

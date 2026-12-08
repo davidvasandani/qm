@@ -35,8 +35,8 @@ export interface ModelCredentialStore {
   resolve(provider: ModelProvider): Promise<string | null>;
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
-  statuses(): Promise<ModelCredentialStatus[]>;
-  availability(): Promise<ModelProviderAvailability>;
+  statuses(verifyAnthropic?: boolean): Promise<ModelCredentialStatus[]>;
+  availability(verifyAnthropic?: boolean): Promise<ModelProviderAvailability>;
 }
 
 function credentialReadFailure(error: unknown): string {
@@ -124,7 +124,7 @@ export function createModelCredentialStore(input: {
       if (saved?.secretEnc) await secrets.delete(saved.secretEnc);
     },
 
-    async statuses() {
+    async statuses(verifyAnthropic = false) {
       return Promise.all(
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
           const saved = await record(provider);
@@ -133,7 +133,7 @@ export function createModelCredentialStore(input: {
           if (filterLegacy) {
             if (saved?.disabled) configured = false;
             else if (saved?.legacyClaudeSubscription !== undefined) configured = !saved.legacyClaudeSubscription;
-            else if (saved?.secretEnc) configured = false;
+            else if (saved?.secretEnc && !verifyAnthropic) configured = false;
             else configured = Boolean(await resolve(provider, saved));
           }
           if (saved)
@@ -151,8 +151,10 @@ export function createModelCredentialStore(input: {
       );
     },
 
-    async availability() {
-      const configured = new Map((await this.statuses()).map((status) => [status.provider, status.configured]));
+    async availability(verifyAnthropic = false) {
+      const configured = new Map(
+        (await this.statuses(verifyAnthropic)).map((status) => [status.provider, status.configured]),
+      );
       return {
         anthropic: configured.get("anthropic") === true,
         openai: configured.get("openai") === true,

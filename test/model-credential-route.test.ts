@@ -673,3 +673,34 @@ test("legacy credential classification backfills the marker after one secret rea
   assert.equal((await credentials.availability()).anthropic, false);
   assert.equal(reads, 1);
 });
+
+test("a metered Anthropic route can verify a historic key while the backfill is pending", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const backing = testMap<StoredModelCredential>();
+  await backing.put("anthropic", { provider: "anthropic", secretEnc: "existing", updatedAt: 1, updatedBy: "admin" });
+  let reads = 0;
+  const credentials = createModelCredentialStore({
+    backing,
+    keyMaterial: "shared-model-key",
+    fallback: { openai: "openai-test" },
+    secrets: () => ({
+      async get() {
+        reads++;
+        return "sk-ant-api-test";
+      },
+      async put() {
+        return "unused";
+      },
+      async delete() {},
+    }),
+  });
+  assert.equal((await credentials.availability()).openai, true);
+  assert.equal(reads, 0);
+  assert.equal((await credentials.availability(true)).anthropic, true);
+  assert.equal(reads, 1);
+});

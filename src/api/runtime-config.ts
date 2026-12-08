@@ -129,7 +129,6 @@ export async function runtimeConfigBody(
     ctx = { deps: { ...ctx.deps, providerKeys: ALL_PROVIDERS_AVAILABLE, modelCredentials: undefined } };
   const config = ctx.deps.config!;
   const configuredKeys = ctx.deps.providerKeys ?? ALL_PROVIDERS_AVAILABLE;
-  const managedKeys = ctx.deps.modelCredentials ? await ctx.deps.modelCredentials.availability() : configuredKeys;
   const fallback = runtimeFallback(ctx);
   const org = orgScope();
   const orgStored = await config.getRuntimeSelectionDurable(org);
@@ -145,6 +144,8 @@ export async function runtimeConfigBody(
   const effective = purpose
     ? await resolveRuntimeChoice(config, org, scope, fallback, requested, undefined, purpose)
     : (scopeOverride ?? orgDefault);
+  const verifyAnthropic = resolveModel(requested?.modelId ?? effective.modelId)?.provider === "anthropic";
+  const managedKeys = (await ctx.deps.modelCredentials?.availability(verifyAnthropic)) ?? configuredKeys;
   const purposeDefault = purpose ? await config.getPurposeRuntimeDurable(purpose) : undefined;
   const selected = [orgDefault, scopeOverride, effective, purposeDefault].filter((choice) => choice != null);
   const allowlist = await config.getWebuiModelsDurable(org);
@@ -316,17 +317,28 @@ export async function turnModelRefusal(
     return validateWebTurnModelOptions(req, available.models);
   }
   const fallback = deps.runtimeFallback ?? { modelId: defaultModel() };
-  const providers = deps.modelCredentials ? await deps.modelCredentials.availability() : deps.providerKeys;
+  const wantsAnthropic = !!req.model && resolveModel(req.model)?.provider === "anthropic";
+  let providers = (await deps.modelCredentials?.availability(wantsAnthropic)) ?? deps.providerKeys;
   const hydrate = async () =>
     deps.modelCredentials && providers?.openrouter ? selectableModelCatalog(deps.modelCredentialFetch) : undefined;
   const modelCredentials = deps.modelCredentials && { ...deps.modelCredentials, availability: async () => providers! };
   let runtime: RuntimeChoice;
   let pickerModels: string[];
   try {
+    const picker = () => runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope);
     [runtime, { models: pickerModels }] = await Promise.all([
       resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose),
-      runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope),
+      picker(),
     ]);
+    if (
+      !wantsAnthropic &&
+      !providers?.anthropic &&
+      resolveModel(runtime.modelId)?.provider === "anthropic" &&
+      deps.modelCredentials
+    ) {
+      providers = await deps.modelCredentials.availability(true);
+      if (providers.anthropic) ({ models: pickerModels } = await picker());
+    }
   } catch (error) {
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;

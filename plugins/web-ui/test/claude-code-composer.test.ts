@@ -5,6 +5,7 @@ import { harness, runtimeConfig, SESSION, settle } from "./deep-link-boot-fixtur
 for (const regularModels of [false, true]) {
   test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
     let routeUnavailable = true;
+    let submitted: { model?: string } | undefined;
     const h = await harness({
       path: "/",
       listSessions: [],
@@ -29,7 +30,7 @@ for (const regularModels of [false, true]) {
           return Response.json({ model: "claude-code" });
         }
         if (path === "/api/turn") {
-          assert.equal(JSON.parse(String(init?.body)).model, undefined);
+          submitted = JSON.parse(String(init?.body));
           return Response.json({ status: "queued" });
         }
         return undefined;
@@ -66,6 +67,8 @@ for (const regularModels of [false, true]) {
       input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await settle(() => h.requests.includes("/api/turn"));
       assert.ok(h.requests.includes("/api/turn"));
+      assert.ok(submitted);
+      assert.equal(submitted.model, undefined);
       await settle(() => composer.state.agent?.state.isStreaming === false);
     } finally {
       await h.close();

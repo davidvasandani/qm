@@ -691,9 +691,9 @@ export function buildApp(
   });
   const modelCredentials: ModelCredentialStore = {
     ...directModelCredentials,
-    async availability() {
+    async availability(verifyAnthropic) {
       await gatewayCatalog?.refresh();
-      const direct = await directModelCredentials.availability();
+      const direct = await directModelCredentials.availability(verifyAnthropic);
       return {
         ...direct,
         ...(directProviderAvailability.codexOAuth ? { codexOAuth: true } : {}),
