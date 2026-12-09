@@ -367,7 +367,18 @@ export function createSideChatController(ctx: ConvCtx) {
   const selectionChanged = (event: Event) =>
     select(event, ctx.chat.state.host?.querySelector<HTMLElement>(".chat-scroll") ?? null);
 
+  function canCreateSideChat(): boolean {
+    const { ephemeral, claudeCodeRoute, forkSession } = ctx.chat.state;
+    return (
+      !ephemeral &&
+      !forkSession?.claudeCodeChat &&
+      claudeCodeRoute !== "claude-code" &&
+      claudeCodeRoute !== "unavailable"
+    );
+  }
+
   function select(event: Event, selectionHost?: HTMLElement | null) {
+    if (!canCreateSideChat()) return;
     if (event.target instanceof Element && event.target.closest("button, textarea, input, [contenteditable]")) return;
     const selection = window.getSelection();
     const host = selectionHost === undefined ? (event.currentTarget as HTMLElement) : selectionHost;
@@ -496,7 +507,7 @@ export function createSideChatController(ctx: ConvCtx) {
 
   async function discuss(retry = false, initialDraft = "") {
     const anchor = retry ? pendingAnchor : selected;
-    if (!anchor || !sourceId || busy) return;
+    if (!canCreateSideChat() || !anchor || !sourceId || busy) return;
     const draft = retry ? pendingDraft : initialDraft;
     const created = retry ? active : null;
     const id = sourceId;
@@ -729,7 +740,7 @@ export function createSideChatController(ctx: ConvCtx) {
       </div>`;
     },
     view() {
-      return html`${selected ? html`<button class="side-chat-discuss" type="button" style=${`left:${selected.left}px;top:${selected.top}px`} @mousedown=${(event: MouseEvent) => event.preventDefault()} @click=${() => void discuss()} ?disabled=${busy} aria-busy=${busy}>${icon(MessageSquare, 15)} <span>Ask about</span></button>` : nothing}
+      return html`${selected && canCreateSideChat() ? html`<button class="side-chat-discuss" type="button" style=${`left:${selected.left}px;top:${selected.top}px`} @mousedown=${(event: MouseEvent) => event.preventDefault()} @click=${() => void discuss()} ?disabled=${busy} aria-busy=${busy}>${icon(MessageSquare, 15)} <span>Ask about</span></button>` : nothing}
       ${
         error
           ? html`<div class="side-chat-error" role="alert">
