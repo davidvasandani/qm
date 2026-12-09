@@ -232,6 +232,10 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const threadRef = webThreadRef(p.threadRef) ?? `web:${user}:default`;
   const attachments = attachmentsOf(p.attachments);
   const approval = approvalOf(p.approval);
+  const stopOnly = p.stopOnly === true;
+  const proactiveOpener = p.proactiveOpener === true;
+  if (stopOnly && (!isHalt(text) || attachments.length || approval || proactiveOpener))
+    return sendJson(ctx.res, 400, { error: "bad_request", message: "Stop requests contain only a stop command." });
   if (approval && ctx.actor?.imp) return refuseImpersonated(ctx.res);
   if (approval) {
     const record = await ctx.app.getApproval(approval.requestId, user);
@@ -248,7 +252,6 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       );
     }
   }
-  const proactiveOpener = p.proactiveOpener === true;
   if (!text.trim() && attachments.length === 0 && !approval && !proactiveOpener)
     return sendJson(ctx.res, 400, { error: "empty message" });
   const scope = typeof p.scopeId === "string" && p.scopeId ? p.scopeId : undefined;
@@ -275,7 +278,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     !approval &&
     !attachments.length &&
     !proactiveOpener &&
-    (p.stopOnly === true ||
+    (stopOnly ||
       clientSurfaceOf(ctx.req.headers) !== "browser" ||
       !samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user)) &&
     isHalt(text)
@@ -283,6 +286,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     const turn = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);
     return postTurn({ ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) }, false, false, true);
   }
+  if (stopOnly) return sendJson(ctx.res, 200, { status: "silent", steered: true, stopped: false });
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
   const fireAndForget = p.fireAndForget === true;
   if (

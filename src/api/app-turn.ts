@@ -671,23 +671,25 @@ export function createTurnMethods(
             (origin.kind === "human" ? (origin.messageTs ?? origin.entryTs) : undefined) ??
             (origin.kind === "ambient" ? origin.entryTs : undefined) ??
             freshSteerTs();
-          let signalId: string | undefined;
           const steerDedupeKey = redeliveryKey ?? dedupKey;
-          const routedRunId = await withCurrentProjectRoster(async () => {
-            if (route.kind === "steer") {
-              signalId = await withLiveHiddenRun(target, () =>
-                deps.signals!.send(target.id, {
-                  kind: "steer",
-                  ...(req.text ? { text: req.text } : {}),
-                  ts: steerTs,
-                  request: { ...req, origin },
-                  ...(steerDedupeKey ? { dedupeKey: steerDedupeKey } : {}),
-                }),
-              );
-            }
-            return target.id;
+          const routed = await withCurrentProjectRoster(async () => {
+            if (route.kind !== "steer") return { delivery: { runId: target.id, signalId: undefined } };
+            const delivery = await withLiveHiddenRun(target, async () => ({
+              runId: target.id,
+              signalId: await deps.signals!.send(target.id, {
+                kind: "steer",
+                ...(req.text ? { text: req.text } : {}),
+                ts: steerTs,
+                request: { ...req, origin },
+                ...(steerDedupeKey ? { dedupeKey: steerDedupeKey } : {}),
+              }),
+            }));
+            return { delivery };
           });
-          if (!routedRunId) return rosterChanged();
+          if (!routed) return rosterChanged();
+          if (!routed.delivery)
+            return { status: "refused", reason: "This Hidden Chat was discarded. Start a new chat." };
+          const { runId: routedRunId, signalId } = routed.delivery;
           if (route.kind === "steer") {
             if (!signalId && redeliveryKey) return { status: "silent" };
             let steerSignal: { id: string } | { dedupeKey: string } | undefined;

@@ -759,6 +759,30 @@ try {
   assert.deepEqual(await built.app.steerRun(hiddenRun, { kind: "steer", text: "stale steer after discard" }), {
     sent: false,
   });
+  const activeForThread = built.runs.activeForThread.bind(built.runs);
+  const staleLiveRun = t.mock.method(built.runs, "activeForThread", (threadRef: string) =>
+    threadRef === queuedHidden
+      ? Promise.resolve({ ...hiddenRun, request: { ...hiddenRun.request, model: undefined, modelAccount: "company" } })
+      : activeForThread(threadRef),
+  );
+  try {
+    const rejected = await built.app.turn(
+      {
+        actor: { externalId: "alice" },
+        conversation: { kind: "dm", threadRef: queuedHidden },
+        origin: { kind: "human" },
+        surface: "web",
+        modelAccount: "company",
+        text: "stale regular steer",
+        async: true,
+      },
+      { tenant: testTenant },
+    );
+    assert.equal(rejected.status, "refused", JSON.stringify(rejected));
+    assert.match(rejected.reason ?? "", /Hidden Chat was discarded/);
+  } finally {
+    staleLiveRun.mock.restore();
+  }
   await built.app.replayOrphanedRunSignals(hiddenRunId, testTenant);
   assert.deepEqual(await built.signals.pending(hiddenRunId), []);
   assert.equal(await built.runs.activeForThread(queuedHidden), null);
@@ -1534,6 +1558,12 @@ try {
   assert.equal(inboundTimeout.result?.status, "refused");
   assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
   assert.equal((await readFile(authChecks, "utf8")).slice(beforeScreenTimeout.length), "check\ncheck\n");
+  const removedStopThread = claimThread();
+  const staleStop = await post("alice", { threadRef: removedStopThread, text: "stop", stopOnly: true });
+  assert.equal(staleStop.status, 200);
+  assert.deepEqual(await staleStop.json(), { status: "silent", steered: true, stopped: false });
+  assert.equal(await built.sessions.getByThread(removedStopThread), null);
+  assert.equal(await built.runs.activeForThread(removedStopThread), null);
   const literalStopThread = claimThread();
   const beforeLiteralStop = await post("alice", { threadRef: literalStopThread }).then(waitFor);
   assert.equal(beforeLiteralStop.result?.status, "ok");
