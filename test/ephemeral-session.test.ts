@@ -99,6 +99,7 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       sessions,
       runs,
       runActivity,
+      advisoryLock: { withLock: async (_key: string, work: () => Promise<unknown>) => work() },
       orchestrator: { handleTurn: async () => ({ status: "ok", sessionId: session.id, reply: "ok" }) } as never,
       surfaces: new Map(),
       directory: {
@@ -113,7 +114,12 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       blobTransfer: createMemoryBlobTransferStore(),
     } as never);
 
+    const followUp = await runs.enqueue({
+      sessionId: threadRef,
+      request: { ...enqueued.run.request, text: "temporary follow-up", ephemeral: undefined },
+    });
     assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), threadRef, user), { deleted: true });
+    assert.equal(await runs.get(followUp.run.id), null);
     const leftSessions = await pool.query("SELECT count(*)::int AS c FROM sessions WHERE id = $1", [session.id]);
     const leftItems = await pool.query("SELECT count(*)::int AS c FROM items WHERE session_id = $1", [session.id]);
     const leftRuns = await pool.query("SELECT count(*)::int AS c FROM runs WHERE session_id = $1", [threadRef]);

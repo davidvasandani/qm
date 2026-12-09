@@ -162,3 +162,14 @@ test("a file-only recovered draft persists its attachment reference", () => {
   store.set("web-ui:drafts", snapshot + " ");
   assert.deepEqual(storedDraftAttachments("file"), [attachment]);
 });
+
+test("a full storage quota never erases an earlier persisted generated draft", () => {
+  const earlier = "saved generated instructions".repeat(1500);
+  saveDraft("earlier", earlier, true);
+  flushDrafts();
+  const original = store.get("web-ui:drafts")!;
+  quota = original.length + 100;
+  saveDraft("recover", "x".repeat(1500), false, true);
+  assert.equal(draftFullyPersisted("recover", "x".repeat(1500)), false);
+  assert.equal(store.get("web-ui:drafts"), original);
+});

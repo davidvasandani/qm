@@ -134,9 +134,9 @@ function persistNow(): void {
     void 0;
   }
   const candidates = entries
-    .filter(([, draft]) => draft.generated && draft.text)
-    .map(([key, draft]) => ({ key, size: draft.text.length, saved: savedText.get(key) === draft.text }))
-    .sort((a, b) => Number(a.saved) - Number(b.saved) || b.size - a.size);
+    .filter(([key, draft]) => draft.generated && draft.text && !savedText.get(key))
+    .map(([key, draft]) => ({ key, size: draft.text.length }))
+    .sort((a, b) => b.size - a.size);
   for (const { key } of candidates) {
     omitted.add(key);
     try {

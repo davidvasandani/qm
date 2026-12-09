@@ -1624,7 +1624,7 @@ export function createSessionMethods(
         const session = await deps.sessions.getByThread(threadRef);
         if (session && (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))) return null;
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
-          (run) => run.request.ephemeral && samePerson(run.request.actor.id, principalId),
+          (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
         if (!session && !active.length) return null;
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);

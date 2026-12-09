@@ -122,7 +122,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     let historyScreenLimited = false;
     let historyFlagged = false;
     let historyDeferred = false;
-    const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
+    const screenChars = MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
