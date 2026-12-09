@@ -2501,11 +2501,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       persistDraft();
       ctx.chat.drawActiveChat();
     },
-    restoreQueuedRouteConflict: (texts: string[]) => {
+    restoreQueuedSend: (texts, reason, routeChanged) => {
       composerState.draft = [...new Set([...texts, composerState.draft].filter(Boolean))].join("\n");
-      composerState.error = "This chat’s model changed. Review the current model before sending again.";
+      composerState.error = reason;
       persistDraft();
-      void ctx.chat.refreshClaudeCodeRoute(true, true);
+      if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
       ctx.chat.drawActiveChat();
     },
     restageAttachments,

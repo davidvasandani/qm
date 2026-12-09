@@ -221,7 +221,9 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     );
     await store.runs.reapExpired({ maxAgeMs: 500 });
     await withTenant(A, async () => {
-      assert.match((await store.runs.get(cli.id))?.result?.reason ?? "", /queued turn expired/);
+      const expired = (await store.runs.get(cli.id))?.result;
+      assert.match(expired?.reason ?? "", /queued turn expired/);
+      assert.equal(expired?.refusalKind, "claude_code_expired");
       const next = await store.runs.claimById(regular.id, "regular-after-expiry", 60_000);
       assert.ok(next?.leaseToken);
       await store.runs.complete(next.id, next.leaseToken, { status: "silent" });

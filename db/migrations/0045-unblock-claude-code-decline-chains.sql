@@ -60,3 +60,24 @@ CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint, claude_tenant
           AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
       LIMIT 1
     $$;
+
+CREATE OR REPLACE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint)
+    RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      WITH expired AS (
+        SELECT pending.tenant_id, pending.id FROM runs pending
+        WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
+        ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
+        FOR UPDATE SKIP LOCKED LIMIT 100
+      ), settled AS (
+        UPDATE runs SET status='done', finished_at=$2,
+          result=jsonb_build_object('status','refused','refusalKind','claude_code_expired','reason','Claude Code was unavailable before this queued turn expired.')::text
+        FROM expired WHERE runs.tenant_id=expired.tenant_id AND runs.id=expired.id
+        RETURNING runs.tenant_id, runs.id,
+          pg_notify('qm_run_available', to_json(encode(sha256(convert_to(runs.session_id, 'UTF8')), 'hex'))::text)
+      )
+      SELECT settled.tenant_id, settled.id FROM settled
+    $$;

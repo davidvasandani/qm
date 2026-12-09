@@ -1334,7 +1334,10 @@ export function createChatSurface(
       disappeared.map(async (run) => {
         try {
           const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(run.runId)}`);
-          return terminal.result?.refusalKind === "claude_code_route_changed" ? run.text : undefined;
+          const kind = terminal.result?.refusalKind;
+          return kind === "claude_code_route_changed" || kind === "claude_code_expired"
+            ? { text: run.text, reason: terminal.result?.reason, routeChanged: kind === "claude_code_route_changed" }
+            : undefined;
         } catch (error) {
           reportHandledError("web:reconcile_queued_run", error);
           return undefined;
@@ -1342,8 +1345,13 @@ export function createChatSurface(
       }),
     );
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    const texts = refused.filter((text): text is string => !!text);
-    if (texts.length) ctx.composer.restoreQueuedRouteConflict(texts);
+    const restored = refused.filter((run) => run !== undefined);
+    if (restored.length)
+      ctx.composer.restoreQueuedSend(
+        restored.map((run) => run.text),
+        [...new Set(restored.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
+        restored.some((run) => run.routeChanged),
+      );
   }
 
   async function followNextQueuedRun(
@@ -1370,9 +1378,17 @@ export function createChatSurface(
     agent.streamFn = makeRunResumeStreamFn(active.runId, active.run, onWork, runSlot);
     try {
       await (!active.run.input && next && !recorded ? agent.prompt(next.text) : agent.continue());
-      const last = agent.state.messages.at(-1) as { sendBlocked?: string } | undefined;
-      if (agent === chatState.agent && next && last?.sendBlocked === "claude_code_route_changed")
-        ctx.composer.restoreQueuedRouteConflict([next.text]);
+      const last = agent.state.messages.at(-1) as { sendBlocked?: string; errorMessage?: string } | undefined;
+      if (
+        agent === chatState.agent &&
+        next &&
+        (last?.sendBlocked === "claude_code_route_changed" || last?.sendBlocked === "claude_code_expired")
+      )
+        ctx.composer.restoreQueuedSend(
+          [next.text],
+          last.errorMessage ?? "The queued message was not sent.",
+          last.sendBlocked === "claude_code_route_changed",
+        );
     } catch (err) {
       if (agent === chatState.agent) ctx.composer.state.error = errMessage(err, "Could not follow the queued message.");
     } finally {

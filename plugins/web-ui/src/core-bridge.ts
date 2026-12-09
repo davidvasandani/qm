@@ -589,7 +589,7 @@ export type AssistantWork = AssistantMessage & {
   deliveredFiles?: DeliveredFile[];
   retryableSend?: boolean;
   interruptedRunId?: string;
-  sendBlocked?: "pending_approval" | "resend" | "claude_code_route_changed";
+  sendBlocked?: "pending_approval" | "resend" | "claude_code_route_changed" | "claude_code_expired";
   sendFailed?: "attachments";
   droppedAttachmentIds?: string[];
   continuing?: string;
@@ -1765,8 +1765,8 @@ function applyRun(
   }
   if (!paused && !quiet && (run.status === "failed" || (res && res.status !== "ok"))) {
     if (res?.refusalKind === "project_version_changed") (partial as AssistantWork).sendBlocked = "resend";
-    if (res?.refusalKind === "claude_code_route_changed")
-      (partial as AssistantWork).sendBlocked = "claude_code_route_changed";
+    if (res?.refusalKind === "claude_code_route_changed" || res?.refusalKind === "claude_code_expired")
+      (partial as AssistantWork).sendBlocked = res.refusalKind;
     fail(stream, partial, userFacingFailureText(res ?? { status: "failed" }));
     return "terminal";
   }

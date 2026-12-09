@@ -613,7 +613,8 @@ export interface TurnResult {
     | "linked_bot"
     | "persona_access"
     | "project_version_changed"
-    | "claude_code_route_changed";
+    | "claude_code_route_changed"
+    | "claude_code_expired";
   errorCode?: string;
   adminUrl?: string;
   runId?: string;
