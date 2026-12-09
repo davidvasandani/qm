@@ -6256,6 +6256,9 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-d
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0081-roll-up-metered-check-spend-days', 'd095e9b283b5a3cc7f392e0ce0502c14942ff2c355fe2f27c458d6d205005b82');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-index-original-run-send-key', '10daa3fd94db8cdd2d25c4d8945c364f6970f3e79782386f6d67c6fb0c3872fc');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-replace-original-run-send-key-index', 'f6a40f1d099d986f1175f9b81d9f6b1a5ad0f3ddabee32a85783bbf27053494d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-1-prepare-scope-spend-backfill', 'ba03c802b817749b8caafd02f0cede1dee9c9d1f83eeee7b37a932f68181d1a5');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-2-backfill-scope-spend.standalone', 'ee98d0346d8c2ea6185725d7d44e93230e4a0ad12fbb9f8d86b87c25a17e8e8e');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-3-remove-scope-spend-backfill-procedure', '38ab0803aac7cf1f2e4332de1f51007c2d1805b9aafcdc97f08aad714f5405f1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-populate-scope-spend-rollup', '1fb381fc7cfdefedc580455f9b64dc784b9ea65422113481671faa8a508a2b5d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-reconcile-scope-spend-rollup-gap', 'caf576fd27932fc0108805ef492549825c6346c8342acf08622699943eab5b15');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-refresh-completed-scope-spend-after-trigger', '0c2d86140cd561c294bf68783b02020eceddfe6d57f2fea3fd428b6fc8add426');
