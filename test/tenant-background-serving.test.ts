@@ -151,7 +151,7 @@ test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alon
   assert.deepEqual(repaired.rows, [{ tenant_id: parked }]);
 });
 
-test("discarded Hidden Chat transcripts wait for their tenant to serve", { skip }, async () => {
+test("discarded Hidden Chat transcripts wait for serving or the retention cutoff", { skip }, async () => {
   const sessions = createPostgresSessionStore(url);
   const parkedRun = await withTenant(parked, async (tenant) => {
     const ref = `hidden:${parked}`;
@@ -182,7 +182,9 @@ test("discarded Hidden Chat transcripts wait for their tenant to serve", { skip 
     await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     return session;
   });
-  const claimed = await sessions.claimExpiredEphemeral(Date.now());
+  const claimed = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
   assert.ok(claimed.some(({ id }) => id === servingRun.id));
   assert.ok(!claimed.some(({ id }) => id === parkedRun.id));
+  const afterRetention = await sessions.claimExpiredEphemeral(Date.now() + 1);
+  assert.ok(afterRetention.some(({ id }) => id === parkedRun.id));
 });

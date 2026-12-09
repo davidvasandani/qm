@@ -521,10 +521,10 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     ORDER BY s.id LIMIT $2
   ), discarded AS (
     SELECT s.tenant_id, s.id
-    FROM serving t
-    JOIN ephemeral_chat_discards d ON d.tenant_id = t.tenant_id
+    FROM ephemeral_chat_discards d
     JOIN sessions s ON s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref
     WHERE s.ephemeral = true AND s.id > $3
+      AND (d.discarded_at < $1 OR d.tenant_id IN (SELECT tenant_id FROM serving))
     ORDER BY s.id LIMIT $2
   )
   SELECT * FROM aged
@@ -6246,3 +6246,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0088-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0089-retire-inferred-browser-send-key-index', 'd8fc51b6a4aad41fb17426243cc40962a3895f8c6cc4e2da681e3fd27288a6c8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0090-index-ephemeral-session-expiry', '83b807e5b523e98a7b0cbe804f45dc120d90a746d9d33761045630e3ca15a614');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0091-select-hidden-chat-expiry-and-discards-separately', '784a814223108d9253d6f30c6e66c7f0bb2275fe241e8a15b780b1703ce4b159');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0092-expire-old-discards-for-parked-tenants', '51524568de6a9cb17ebb23eaefa15767082f33d1ad9394c05eca7358a06cf1f4');
