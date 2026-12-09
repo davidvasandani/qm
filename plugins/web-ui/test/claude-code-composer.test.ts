@@ -118,6 +118,49 @@ test("a profile failure restores the unsent Claude Code draft", async () => {
   }
 });
 
+test("a rejected regular draft refreshes a new Claude Code pin without resending", async () => {
+  let pinned = false;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", pinned });
+      if (path === "/api/turn") {
+        pinned = true;
+        return Response.json(
+          { error: "claude_code_incompatible", message: "This chat now uses Claude Code." },
+          { status: 400 },
+        );
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    h.startChatWithDraft("Keep my regular draft");
+    const conversation = h.visibleConversation();
+    await settle(() => !!conversation.state.host?.querySelector("textarea"));
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(
+      () =>
+        conversation.state.claudeCodeRoute === "claude-code" &&
+        conversation.composer.state.draft === "Keep my regular draft",
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    assert.equal(conversation.composer.state.draft, "Keep my regular draft");
+    assert.equal(h.requests.filter((path) => path === "/api/turn").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
 test("Claude Code does not satisfy personal model authentication for a standard chat", async () => {
   const h = await harness({
     path: "/",

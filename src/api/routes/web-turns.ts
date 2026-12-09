@@ -374,6 +374,7 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
         );
   return sendJson(ctx.res, 200, {
     model: route === "regular" ? null : CLAUDE_CODE_MODEL,
+    ...(stored && isPinnedPrivateClaudeCodeChat(stored, personalScope(user)) ? { pinned: true } : {}),
     ...(route === "unavailable" || route === "incompatible" ? { available: false } : {}),
   });
 }

@@ -859,9 +859,14 @@ export function createChatSurface(
     drawActiveChat(chatState.agent);
   }
 
-  function refreshClaudeCodeRoute(force = false): Promise<void> {
+  function refreshClaudeCodeRoute(force = false, recoverConflict = false): Promise<void> {
     const { agent, threadRef, scopeId } = chatState;
-    if (regularChat || !agent || !threadRef || (!force && chatState.claudeCodeRoute !== "checking"))
+    if (
+      (regularChat && !recoverConflict) ||
+      !agent ||
+      !threadRef ||
+      (!force && chatState.claudeCodeRoute !== "checking")
+    )
       return Promise.resolve();
     if (claudeCodeLookup?.agent === agent) return claudeCodeLookup.promise;
     if (ctx.composer.state.error && chatState.claudeCodeRoute === "checking") {
@@ -869,9 +874,14 @@ export function createChatSurface(
       drawActiveChat(agent);
     }
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-    const promise = api<{ model: "claude-code" | null; available?: false }>(`/api/turn?${query}`)
-      .then(({ model, available }) => {
+    const promise = api<{ model: "claude-code" | null; available?: false; pinned?: true }>(`/api/turn?${query}`)
+      .then(({ model, available, pinned }) => {
         if (agent !== chatState.agent || claudeCodeLookup?.promise !== promise) return;
+        if (regularChat) {
+          if (!recoverConflict || !pinned) return;
+          regularChat = false;
+          forgetRegularDraftRoute(threadRef);
+        }
         chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
         if (model === "claude-code" && available === false) chatState.claudeCodeRoute = "unavailable";
         const selected = ctx.composer.currentModelOption();
