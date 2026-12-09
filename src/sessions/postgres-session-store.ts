@@ -5,6 +5,7 @@ import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import {
   ChatRouteConflict,
   EphemeralChatDiscarded,
+  EphemeralChatModeConflict,
   ephemeralDiscardLockKey,
   sessionPrivacyLockKey,
 } from "./session-store.ts";
@@ -80,6 +81,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       const getOrCreate = async (read = q): Promise<Session> => {
         const heal = async (row: Record<string, unknown>): Promise<Session> => {
           const s = rowToSession(row);
+          if (facts?.ephemeral && !s.ephemeral) throw new EphemeralChatModeConflict();
           if (channelName && s.channelName !== channelName) {
             await read("UPDATE sessions SET channel_name = $2 WHERE id = $1", [s.id, channelName]);
             s.channelName = channelName;

@@ -133,6 +133,7 @@ import type { ApprovedChatInput, SessionWriter } from "../sessions/session-store
 import {
   ChatRouteConflict,
   EphemeralChatDiscarded,
+  EphemeralChatModeConflict,
   contextSummary,
   isWebThread,
   sessionOrigin,
@@ -647,6 +648,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const storedSession =
         delegatedSession ??
         (webSession === undefined ? await deps.sessions.getByThread(conversation.threadRef) : webSession);
+      if (input.ephemeral && storedSession && !storedSession.ephemeral) throw new EphemeralChatModeConflict();
       const botRequest = input.botActor;
       if (doesBotWork(delegatedSession, input) || (await forkOfBotWork(tenant, storedSession, deps)))
         input = { ...input, botActor: true };
@@ -1017,8 +1019,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             }
           : undefined;
       const recordMeteredScopeSpend = claudeCode
-        ? (tokens: number, cost = estimateCostUsd(tokens)) =>
-            deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, cost)
+        ? (tokens: number, cost = estimateCostUsd(tokens), outputTokens = 0) =>
+            deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, outputTokens, cost)
         : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
@@ -3734,7 +3736,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           return await orchestrator.handleTurn(input);
         } catch (error) {
           if (error instanceof ClaudeCodeSetupCancelled) return error.result;
-          if (error instanceof EphemeralChatDiscarded) return { status: "refused", reason: error.message };
+          if (error instanceof EphemeralChatDiscarded || error instanceof EphemeralChatModeConflict)
+            return { status: "refused", reason: error.message };
           throw error;
         }
       }),

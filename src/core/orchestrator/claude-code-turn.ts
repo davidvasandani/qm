@@ -63,7 +63,7 @@ interface ClaudeCodeTurn {
   guidance: ReturnType<typeof turnGuidance>;
   meteredSpendBlock?: () => Promise<string | undefined>;
   serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
-  recordMeteredScopeSpend?: (tokens: number, costUsd?: number) => Promise<void> | undefined;
+  recordMeteredScopeSpend?: (tokens: number, costUsd?: number, outputTokens?: number) => Promise<void> | undefined;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
     session: Session,
@@ -302,7 +302,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                       : estimateCostUsd(tokens + output);
                     const charges = await Promise.allSettled([
                       (deps.budget?.recordRequired ?? deps.budget?.record)?.call(deps.budget, tenant, actorId, cost),
-                      recordMeteredScopeSpend?.(tokens, cost),
+                      recordMeteredScopeSpend?.(tokens, cost, output),
                     ]);
                     const failed = charges.find((charge) => charge.status === "rejected");
                     if (failed) throw failed.reason;

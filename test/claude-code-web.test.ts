@@ -171,7 +171,7 @@ try {
       async choose({ model, questions, recordGatewayUsage }) {
         decisionProviders.push(model.provider);
         const retry = checks++ === 0;
-        if (model.provider === "gw") await recordGatewayUsage?.(1_000);
+        if (model.provider === "gw") await recordGatewayUsage?.(1_000, { model: model.model, outputTokens: 2 });
         return Object.fromEntries(
           Object.keys(questions).map((id) => [id, { revise: retry ? 1 : 0, keep: retry ? 0 : 1 }]),
         );
@@ -631,6 +631,33 @@ try {
   const discardedQueued = await waitFor(queuedOnHidden);
   assert.match(discardedQueued.result?.reason ?? "", /Hidden Chat was discarded/);
   assert.deepEqual(await built.sessions.getItems(hiddenSession.id, { messagesOnly: true }), []);
+  claimRuns = false;
+  const changedHiddenThread = claimThread();
+  const queuedHidden = await post("alice", { threadRef: changedHiddenThread, ephemeral: true });
+  assert.equal(queuedHidden.status, 202);
+  const regularReplacement = await built.sessions.getOrCreateByThread(
+    changedHiddenThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  await assert.rejects(
+    built.sessions.getOrCreateByThread(
+      changedHiddenThread,
+      "dm",
+      personalScope("alice"),
+      undefined,
+      "web",
+      { ephemeral: true },
+      testTenant,
+    ),
+    /already a regular chat/,
+  );
+  claimRuns = true;
+  const changedHidden = await waitFor(queuedHidden);
+  assert.match(changedHidden.result?.reason ?? "", /already a regular chat/);
+  assert.deepEqual(await built.sessions.getItems(regularReplacement.id, { messagesOnly: true }), []);
   claimRuns = false;
   const discardedBeforeSend = `web:alice:${randomUUID()}`;
   await reserveHidden("alice", discardedBeforeSend);
@@ -1535,7 +1562,14 @@ try {
       .filter(({ scopeId, model }) => scopeId === personalScope("alice") && model === null)
       .reduce((sum, { costUsd }) => sum + costUsd, 0);
   const spendBeforeScreen = await scopeSpend();
-  if (built.decisions) assert.ok(spendBeforeScreen > 0);
+  if (built.decisions) {
+    assert.ok(spendBeforeScreen > 0);
+    assert.ok(
+      (await built.sessions.spendReport!({ from: dayStart, to: dayStart + dayMs })).rows.some(
+        ({ model, output }) => model === null && output > 0,
+      ),
+    );
+  }
   const hiddenScopeThread = claimThread();
   const hiddenChargeStart = Date.now();
   const hiddenScopeTurn = await post("alice", {

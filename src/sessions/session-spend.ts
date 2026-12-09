@@ -81,7 +81,7 @@ export function createSessionSpend(deps: {
   const meteredSql = (from: string, to: string) => `
     SELECT (recorded_at / 86400000)::bigint AS day, scope_id, 'conversation' AS origin, NULL::text AS cron_id,
            NULL::text AS model, sum(calls) AS calls, sum(cost_usd)::text AS cost_usd, sum(input_tokens) AS input,
-           0::bigint AS output, 0::bigint AS cache_read, 0::bigint AS cache_write
+           sum(output_tokens) AS output, 0::bigint AS cache_read, 0::bigint AS cache_write
     FROM scope_metered_check_spend
     WHERE tenant_id = qm_bound_tenant() AND recorded_at >= ${from} AND recorded_at < ${to}
     GROUP BY recorded_at / 86400000, scope_id`;
@@ -150,15 +150,16 @@ export function createSessionSpend(deps: {
   }
 
   return {
-    async recordMeteredCheckSpend(tenant, scope, inputTokens, costUsd) {
+    async recordMeteredCheckSpend(tenant, scope, inputTokens, outputTokens, costUsd) {
       await db.forTenant(tenant).q(
-        `INSERT INTO scope_metered_check_spend (tenant_id, recorded_at, scope_id, calls, input_tokens, cost_usd)
-         VALUES ($1, $2, $3, 1, $4, $5)
+        `INSERT INTO scope_metered_check_spend (tenant_id, recorded_at, scope_id, calls, input_tokens, output_tokens, cost_usd)
+         VALUES ($1, $2, $3, 1, $4, $5, $6)
          ON CONFLICT (tenant_id, recorded_at, scope_id) DO UPDATE SET
            calls = scope_metered_check_spend.calls + 1,
            input_tokens = scope_metered_check_spend.input_tokens + EXCLUDED.input_tokens,
+           output_tokens = scope_metered_check_spend.output_tokens + EXCLUDED.output_tokens,
            cost_usd = scope_metered_check_spend.cost_usd + EXCLUDED.cost_usd`,
-        [tenant.id, now(), scope, Math.ceil(inputTokens), costUsd],
+        [tenant.id, now(), scope, Math.ceil(inputTokens), Math.ceil(outputTokens), costUsd],
       );
     },
 

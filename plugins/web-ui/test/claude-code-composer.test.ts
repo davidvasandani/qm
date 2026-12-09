@@ -1104,3 +1104,43 @@ test("a late Hidden Chat cleanup failure leaves the next composer alone", async 
     await h.close();
   }
 });
+
+test("a confirmed 403 restores a retained browser draft without waiting for a reload", async () => {
+  const text = "Keep this after a confirmed rejection";
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          claudeCodeOwner: true,
+        });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn")
+        return Response.json({ error: "conversation_deleted", message: "Conversation was deleted." }, { status: 403 });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    conversation.useRegularChat();
+    await conversation.composer.submit(text);
+    assert.equal(conversation.composer.state.draft, text);
+    assert.match(conversation.composer.state.error, /conversation was deleted/i);
+    window.dispatchEvent(new Event("pagehide"));
+    const drafts = JSON.parse(localStorage.getItem("web-ui:drafts") ?? "[]") as Array<unknown[]>;
+    const entry = drafts.find(([thread]) => thread === conversation.state.threadRef);
+    assert.equal(entry?.[1], text);
+    assert.ok(!entry?.[6]);
+  } finally {
+    await h.close();
+  }
+});

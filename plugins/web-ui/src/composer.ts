@@ -2300,15 +2300,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const messages = agent.state.messages;
     const last = messages[messages.length - 1] as AssistantWork | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
+    const preserveFullDraft = last.sendBlocked === "resend" || last.sendBlocked.startsWith("claude_code_");
     if (agent !== ctx.chat.state.agent) {
       if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId)))
-        mergeStoredRefusedDraft(
-          sentFromThread,
-          text,
-          wasGenerated,
-          last.sendBlocked.startsWith("claude_code_"),
-          last.recoveredAttachments,
-        );
+        mergeStoredRefusedDraft(sentFromThread, text, wasGenerated, preserveFullDraft, last.recoveredAttachments);
       return;
     }
     messages.pop();
@@ -2331,7 +2326,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     composerState.attachments = kept;
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
     generatedDraft = wasGenerated;
-    persistDraft(last.sendBlocked.startsWith("claude_code_"));
+    persistDraft(preserveFullDraft);
     if (
       sentFromThread &&
       last.runId &&

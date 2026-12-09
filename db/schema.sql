@@ -3494,7 +3494,8 @@ CREATE TABLE public.scope_metered_check_spend (
     scope_id text NOT NULL,
     calls bigint NOT NULL,
     input_tokens bigint NOT NULL,
-    cost_usd double precision NOT NULL
+    cost_usd double precision NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL
 );
 
 CREATE TABLE public.secret_drops (
@@ -6112,3 +6113,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-store-claude-code-decline-classification-bounded', '10548bf2fa5883fd81f945736ab7fa4ac3577129984070907a6f84c9da42d368');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0074-metered-check-spend-by-scope', '67fe3214f55353b06095a5c8d8968e16b2496f3a6bb9911691d357d8c32ddcce');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-report-metered-check-spend-by-time', 'fee32ed55769cfb44af3469ec1c457eb75c1e98ac99bc0c3b4fe003d4b679c09');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-metered-check-output-tokens', '2ee645534642157a4c6cde1b6d2b7ada3097fde61633b7726e69e35fe7c11e7a');

@@ -51,6 +51,12 @@ export class EphemeralChatDiscarded extends Error {
   }
 }
 
+export class EphemeralChatModeConflict extends Error {
+  constructor() {
+    super("This conversation is already a regular chat. Start a new Hidden Chat.");
+  }
+}
+
 export function ephemeralDiscardLockKey(tenantId: string, threadRef: string): string {
   return `ephemeral-discard:${tenantId}:${threadRef}`;
 }
@@ -626,7 +632,13 @@ export interface SessionStore {
 
   scopeConversationCount(scope: ScopeId): Promise<number>;
 
-  recordMeteredCheckSpend?(tenant: Tenant, scope: ScopeId, inputTokens: number, costUsd: number): Promise<void>;
+  recordMeteredCheckSpend?(
+    tenant: Tenant,
+    scope: ScopeId,
+    inputTokens: number,
+    outputTokens: number,
+    costUsd: number,
+  ): Promise<void>;
 
   scopeSpend?(
     tenant: Tenant,

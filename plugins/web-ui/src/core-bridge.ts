@@ -1640,10 +1640,13 @@ async function drive(
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();
-    if (recoveryNonce && e instanceof ApiError && e.status < 500) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
+    const blocked = partial as AssistantWork;
+    if (recoveryNonce && !blocked.runId && e instanceof ApiError && e.status >= 400 && e.status < 500) {
+      updateQueuedRecovery(threadRef, [], [recoveryNonce]);
+      blocked.sendBlocked = "resend";
+    }
     const body = e instanceof ApiError ? (e.body as { error?: string; refusalKind?: string } | null) : null;
     const kind = body?.refusalKind ?? body?.error;
-    const blocked = partial as AssistantWork;
     if (kind === "claude_code_unsent" || kind === "claude_code_expired") blocked.sendBlocked = kind;
     else if (kind && CLAUDE_CODE_ROUTE_REFUSALS.has(kind)) blocked.sendBlocked = "claude_code_route_changed";
     if (blocked.sendBlocked && uploadedReferences.length) blocked.recoveredAttachments = uploadedReferences;
