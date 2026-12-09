@@ -1,7 +1,11 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
+import {
+  claudeCodeDisplayReply,
+  handleClaudeCodeTurn,
+  withPrivateClaudeCodeSession,
+} from "./orchestrator/claude-code-turn.ts";
 import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
@@ -720,7 +724,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             async (): Promise<TurnResult> => ({
               status: "ok",
               sessionId: storedSession.id,
-              reply: priorClaudeReply.text!,
+              reply: claudeCodeDisplayReply(priorClaudeReply),
               sourceUserSeq: priorClaudeUser?.seq,
               sourceAssistantEntrySeq: priorClaudeReply.seq,
             }),
@@ -1129,7 +1133,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (claudeCode && enforceScreen && inputUnscreened)
         return {
           status: "refused",
-          refusalKind: "claude_code_unsent",
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
           reason: inputTooLarge
             ? "This message is too long for QM to screen. Shorten it and try again."
             : "QM could not screen this chat message. Try again when screening is available.",

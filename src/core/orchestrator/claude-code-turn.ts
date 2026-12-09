@@ -89,6 +89,11 @@ export function withPrivateClaudeCodeSession<T>(
   );
 }
 
+export function claudeCodeDisplayReply(item: Pick<Item, "body" | "text">): string {
+  const notice = item.body.claudeCodeHistoryNotice;
+  return typeof notice === "string" && notice ? `${notice}\n\n${item.text ?? ""}` : (item.text ?? "");
+}
+
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {
   const {
     deps,
@@ -204,14 +209,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       return {
         status: "refused",
         sessionId: session.id,
-        refusalKind: "claude_code_unsent",
+        ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "This message exceeds the Claude Code context budget.",
       };
     if (historyUnavailable)
       return {
         status: "refused",
         sessionId: session.id,
-        refusalKind: "claude_code_unsent",
+        ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "QM could not screen earlier messages for Claude Code.",
       };
     await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
@@ -305,13 +310,15 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
-    if (historyReadLimited)
-      reply = `QM omitted some earlier messages because they did not fit within the transcript byte limit.\n\n${reply}`;
-    if (historyScreenLimited)
-      reply = `QM omitted some earlier messages because they did not fit within one screening request.\n\n${reply}`;
-    if (historyFlagged) reply = `QM omitted some earlier messages that did not pass screening.\n\n${reply}`;
-    if (historyDeferred)
-      reply = `QM omitted some earlier messages because history screening ran out of time.\n\n${reply}`;
+    const historyNotice = [
+      historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
+      historyFlagged && "QM omitted some earlier messages that did not pass screening.",
+      historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
+      historyReadLimited &&
+        "QM omitted some earlier messages because they did not fit within the transcript byte limit.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     signal.throwIfAborted();
     const answer = await whilePrivate(() =>
       deps.sessions.append(
@@ -319,7 +326,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         {
           kind: "AgentMessage",
           text: reply,
-          body: { model: CLAUDE_CODE_MODEL },
+          body: { model: CLAUDE_CODE_MODEL, ...(historyNotice ? { claudeCodeHistoryNotice: historyNotice } : {}) },
         },
       ),
     );
@@ -333,7 +340,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     return {
       status: "ok",
       sessionId: session.id,
-      reply,
+      reply: claudeCodeDisplayReply(answer),
       sourceUserSeq: user.seq,
       sourceAssistantEntrySeq: answer.seq,
     };

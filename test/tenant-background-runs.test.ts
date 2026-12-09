@@ -243,8 +243,8 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         request: { ...turn("saved text"), model: "claude-code" },
       });
       await db.app.q(
-        `INSERT INTO items(session_id, turn_id, seq, kind, text, created_at)
-         VALUES ($1, $2, 0, 'UserMessage', 'saved text', NOW())`,
+        `INSERT INTO items(session_id, turn_id, seq, kind, text, body, created_at)
+         VALUES ($1, $2, 0, 'UserMessage', 'saved text', '{}'::jsonb, NOW())`,
         [thread, run.id],
       );
       return run;

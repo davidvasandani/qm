@@ -2587,7 +2587,9 @@ export function itemsToMessages(items: Item[], model?: Model<Api>): AgentMessage
           pending.push({ ...e, variant: "narration", body: { demoted: true } });
           flushWork("", e.createdAt, false, timing, stopped, [e.seq]);
         } else {
-          flushWork(text, e.createdAt, !posted, timing, stopped, [e.seq]);
+          const notice = e.body.claudeCodeHistoryNotice;
+          const displayed = typeof notice === "string" && notice ? `${notice}\n\n${text}` : text;
+          flushWork(displayed, e.createdAt, !posted, timing, stopped, [e.seq]);
         }
       }
       tagPersona(e, out.slice(turn.start));

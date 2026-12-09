@@ -967,6 +967,12 @@ try {
     /omitted some earlier messages because they did not fit within the transcript byte limit/,
   );
   assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
+  const savedAnswer = await built.sessions.getItem(
+    oversizedHistoryStart.result.sessionId!,
+    shortFollowUp.result.sourceAssistantEntrySeq!,
+  );
+  assert.equal(savedAnswer?.text, "reply from CLI");
+  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /transcript byte limit/);
 
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
