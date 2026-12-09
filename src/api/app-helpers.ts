@@ -1407,139 +1407,144 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     const signals = deps.signals;
     const [first] = await signals.pending(runId);
     if (!first) return empty;
-    if (!tenant) {
-      const tenantId = first.tenantId ?? (await deps.runs.get(runId))?.tenantId;
-      if (!tenantId) return empty;
-      return inTenant(tenantId, (bound) => replayOrphanedRunSignals(runId, bound));
-    }
-    return deps.advisoryLock.withLock(`run-signal-replay:${runId}`, async () => {
-      const errors = new Map<string, unknown>();
-      const deferred = new Map<string, "pending_approval" | "project_version_changed">();
-      const pending = await signals.pending(runId);
-      if (pending.length === 0) return { errors, deferred };
-      const completed = await deps.runs.get(runId);
-      for (let i = 0; i < pending.length; i++) {
-        const { id, signal } = pending[i]!;
-        try {
-          if (
-            signal.kind === "abort" ||
-            signal.kind === "client_result" ||
-            (!signal.text?.trim() && !signal.request?.attachments?.length && !signal.request?.approval)
-          ) {
-            await signals.acknowledge(runId, id, { kind: "dropped" });
-            continue;
-          }
-          const dedupKey = `signal-replay:${runId}:${id}`;
-          let outcome: SignalReplayOutcome;
-          let turnRequest: TurnRequest | undefined;
-          if (signal.request) {
-            const {
-              approval,
-              redeliveryKey: _redeliveryKey,
-              clientTools: _clientTools,
-              desktopClientId: _desktopClientId,
-              ...base
-            } = signal.request;
-            const prior = completed?.request;
-            turnRequest = approval
-              ? { ...base, approval, async: true }
-              : {
-                  ...base,
-                  ...(base.model === undefined &&
-                  prior?.model !== undefined &&
-                  (!isClaudeCodeModel(prior.model) || base.clientSurface === "browser")
-                    ? { model: prior.model }
-                    : {}),
-                  ...(base.thinkingLevel === undefined && prior?.thinkingLevel !== undefined
-                    ? { thinkingLevel: prior.thinkingLevel }
-                    : {}),
-                  ...(base.fastMode === undefined && prior?.fastMode !== undefined ? { fastMode: prior.fastMode } : {}),
-                  ...(base.timezone === undefined && prior?.timezone !== undefined ? { timezone: prior.timezone } : {}),
-                  async: true,
-                  idempotencyKey: dedupKey,
-                };
-          } else if (
-            completed &&
-            !isClaudeCodeModel(completed.request.model) &&
-            !isSubagentThreadRef(completed.sessionId) &&
-            signal.text?.trim()
-          ) {
-            const {
-              attachments: _attachments,
-              displayText: _display,
-              envelopeWrapped: _wrapped,
-              ...base
-            } = replayableRequest(completed.request);
-            turnRequest = {
-              ...base,
-              text: signal.text,
-              origin: withMessageId(completed.request.origin, false, true),
-              async: true,
-              idempotencyKey: dedupKey,
-            };
-          }
-          if (turnRequest) {
-            if (completed?.request.ephemeral) turnRequest = { ...turnRequest, ephemeral: true };
-            const options = { signalDedupKey: dedupKey, tenant };
-            let replayed = await app.turn(turnRequest, options);
-            if (replayed.refusalKind === "project_version_changed") replayed = await app.turn(turnRequest, options);
-            if (replayed.refusalKind === "project_version_changed") {
-              for (let j = i; j < pending.length; j++) deferred.set(pending[j]!.id, "project_version_changed");
-              console.warn(
-                `[signals] orphaned ${signal.kind} ${id} for run ${runId} deferred (project_version_changed)`,
-              );
-              break;
-            }
-            if (!turnRequest.approval && replayed.status === "pending_approval") {
-              deferred.set(id, "pending_approval");
-              console.warn(`[signals] orphaned ${signal.kind} ${id} for run ${runId} deferred (pending_approval)`);
+    const tenantId = tenant?.id ?? first.tenantId ?? (await deps.runs.get(runId))?.tenantId;
+    if (!tenantId) return empty;
+    const replay = (tenant: Tenant) =>
+      deps.advisoryLock.withLock(`run-signal-replay:${runId}`, async () => {
+        const errors = new Map<string, unknown>();
+        const deferred = new Map<string, "pending_approval" | "project_version_changed">();
+        const pending = await signals.pending(runId);
+        if (pending.length === 0) return { errors, deferred };
+        const completed = await deps.runs.get(runId);
+        for (let i = 0; i < pending.length; i++) {
+          const { id, signal } = pending[i]!;
+          try {
+            if (
+              signal.kind === "abort" ||
+              signal.kind === "client_result" ||
+              (!signal.text?.trim() && !signal.request?.attachments?.length && !signal.request?.approval)
+            ) {
+              await signals.acknowledge(runId, id, { kind: "dropped" });
               continue;
             }
-            if (replayed.status === "queued") {
-              outcome = { kind: "replayed", ...(replayed.runId ? { runId: replayed.runId } : {}) };
-            } else {
-              outcome = { kind: "result", result: replayed };
-              console.warn(
-                `[signals] orphaned ${signal.kind} for run ${runId} not replayed (${replayed.status}): ${replayed.reason ?? ""}`,
-              );
-            }
-          } else if (completed && isSubagentThreadRef(completed.sessionId) && signal.text?.trim()) {
-            const {
-              approval: _approval,
-              attachments: _attachments,
-              displayText: _display,
-              clientTools: _clientTools,
-              desktopClientId: _desktopClientId,
-              ...request
-            } = completed.request;
-            const { run } = await deps.runs.enqueue({
-              sessionId: completed.sessionId,
-              request: {
-                ...request,
+            const dedupKey = `signal-replay:${runId}:${id}`;
+            let outcome: SignalReplayOutcome;
+            let turnRequest: TurnRequest | undefined;
+            if (signal.request) {
+              const {
+                approval,
+                redeliveryKey: _redeliveryKey,
+                clientTools: _clientTools,
+                desktopClientId: _desktopClientId,
+                ...base
+              } = signal.request;
+              const prior = completed?.request;
+              turnRequest = approval
+                ? { ...base, approval, async: true }
+                : {
+                    ...base,
+                    ...(base.model === undefined &&
+                    prior?.model !== undefined &&
+                    (!isClaudeCodeModel(prior.model) || base.clientSurface === "browser")
+                      ? { model: prior.model }
+                      : {}),
+                    ...(base.thinkingLevel === undefined && prior?.thinkingLevel !== undefined
+                      ? { thinkingLevel: prior.thinkingLevel }
+                      : {}),
+                    ...(base.fastMode === undefined && prior?.fastMode !== undefined
+                      ? { fastMode: prior.fastMode }
+                      : {}),
+                    ...(base.timezone === undefined && prior?.timezone !== undefined
+                      ? { timezone: prior.timezone }
+                      : {}),
+                    async: true,
+                    idempotencyKey: dedupKey,
+                  };
+            } else if (
+              completed &&
+              !isClaudeCodeModel(completed.request.model) &&
+              !isSubagentThreadRef(completed.sessionId) &&
+              signal.text?.trim()
+            ) {
+              const {
+                attachments: _attachments,
+                displayText: _display,
+                envelopeWrapped: _wrapped,
+                ...base
+              } = replayableRequest(completed.request);
+              turnRequest = {
+                ...base,
                 text: signal.text,
-                origin: sessionTurnOrigin(
-                  completed.request.origin?.kind === "automation" ? completed.request.origin : undefined,
-                  signal.text,
-                ),
-              },
-              dedupKey,
-              maxAttempts: deps.maxAttempts,
-            });
-            outcome = { kind: "replayed", runId: run.id };
-          } else {
+                origin: withMessageId(completed.request.origin, false, true),
+                async: true,
+                idempotencyKey: dedupKey,
+              };
+            }
+            if (turnRequest) {
+              if (completed?.request.ephemeral) turnRequest = { ...turnRequest, ephemeral: true };
+              const options = { signalDedupKey: dedupKey, tenant };
+              let replayed = await app.turn(turnRequest, options);
+              if (replayed.refusalKind === "project_version_changed") replayed = await app.turn(turnRequest, options);
+              if (replayed.refusalKind === "project_version_changed") {
+                for (let j = i; j < pending.length; j++) deferred.set(pending[j]!.id, "project_version_changed");
+                console.warn(
+                  `[signals] orphaned ${signal.kind} ${id} for run ${runId} deferred (project_version_changed)`,
+                );
+                break;
+              }
+              if (!turnRequest.approval && replayed.status === "pending_approval") {
+                deferred.set(id, "pending_approval");
+                console.warn(`[signals] orphaned ${signal.kind} ${id} for run ${runId} deferred (pending_approval)`);
+                continue;
+              }
+              if (replayed.status === "queued") {
+                outcome = { kind: "replayed", ...(replayed.runId ? { runId: replayed.runId } : {}) };
+              } else {
+                outcome = { kind: "result", result: replayed };
+                console.warn(
+                  `[signals] orphaned ${signal.kind} for run ${runId} not replayed (${replayed.status}): ${replayed.reason ?? ""}`,
+                );
+              }
+            } else if (completed && isSubagentThreadRef(completed.sessionId) && signal.text?.trim()) {
+              const {
+                approval: _approval,
+                attachments: _attachments,
+                displayText: _display,
+                clientTools: _clientTools,
+                desktopClientId: _desktopClientId,
+                ...request
+              } = completed.request;
+              const { run } = await deps.runs.enqueue({
+                sessionId: completed.sessionId,
+                request: {
+                  ...request,
+                  text: signal.text,
+                  origin: sessionTurnOrigin(
+                    completed.request.origin?.kind === "automation" ? completed.request.origin : undefined,
+                    signal.text,
+                  ),
+                },
+                dedupKey,
+                maxAttempts: deps.maxAttempts,
+              });
+              outcome = { kind: "replayed", runId: run.id };
+            } else {
+              console.warn(
+                `[signals] orphaned requestless ${signal.kind} for missing run ${runId} dropped: ${signal.text?.slice(0, 120) ?? ""}`,
+              );
+              outcome = { kind: "dropped" };
+            }
+            await signals.acknowledge(runId, id, outcome);
+          } catch (error) {
+            errors.set(id, error);
             console.warn(
-              `[signals] orphaned requestless ${signal.kind} for missing run ${runId} dropped: ${signal.text?.slice(0, 120) ?? ""}`,
+              `[signals] orphaned ${signal.kind} ${id} for run ${runId} replay failed: ${errMessage(error)}`,
             );
-            outcome = { kind: "dropped" };
           }
-          await signals.acknowledge(runId, id, outcome);
-        } catch (error) {
-          errors.set(id, error);
-          console.warn(`[signals] orphaned ${signal.kind} ${id} for run ${runId} replay failed: ${errMessage(error)}`);
         }
-      }
-      return { errors, deferred };
-    });
+        return { errors, deferred };
+      });
+    return tenant ? replay(tenant) : inTenant(tenantId, replay);
   }
 
   return {

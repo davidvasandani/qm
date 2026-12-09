@@ -673,13 +673,9 @@ export async function reserveEphemeralSession(threadRef: string): Promise<void> 
 
 export async function deleteEphemeralSession(threadRef: string, keepalive = false): Promise<void> {
   const path = `/api/ephemeral?threadRef=${encodeURIComponent(threadRef)}`;
-  if (keepalive) {
-    void webFetch(withBase(path), { method: "DELETE", keepalive: true }).catch(() => {});
-    return;
-  }
-  const remove = () => api<{ deleted: boolean; reason?: string }>(path, { method: "DELETE" });
+  const remove = () => api<{ deleted: boolean; reason?: string }>(path, { method: "DELETE", keepalive });
   let result = await remove();
-  if (!result.deleted && result.reason === "in_flight") result = await remove();
+  if (!result.deleted && !keepalive && result.reason === "in_flight") result = await remove();
   if (!result.deleted)
     throw new Error(
       result.reason === "in_flight"

@@ -898,10 +898,56 @@ test("a Hidden Chat reservation arriving after pagehide cannot resume the send",
     assert.equal(h.requests.filter((path) => path.startsWith("/api/ephemeral?")).length, 2);
     const restored = Object.assign(new Event("pageshow"), { persisted: true });
     window.dispatchEvent(restored);
+    await settle(() => conversation.state.threadRef !== thread);
     assert.notEqual(conversation.state.threadRef, thread);
     assert.equal(conversation.state.ephemeral, true);
   } finally {
     reservation.resolve(Response.json({ reserved: true }));
+    await h.close();
+  }
+});
+
+test("browser Back retries a failed Hidden Chat discard before replacing the chat", async () => {
+  const retry = Promise.withResolvers<Response>();
+  let keepalive = 0;
+  let normal = 0;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path.startsWith("/api/ephemeral?")) {
+        if (init?.keepalive) {
+          keepalive++;
+          return Promise.reject(new TypeError("keepalive failed"));
+        }
+        normal++;
+        return retry.promise;
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const hidden = { ...SESSION, type: "dm" as const, createdAt: Date.now(), ephemeral: true, claudeCodeChat: true };
+    conversation.mountContinuable(hidden.threadRef, hidden.id, hidden.scopeId, [], null, hidden);
+    window.dispatchEvent(new Event("pagehide"));
+    assert.equal(keepalive, 1);
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    assert.equal(normal, 1);
+    assert.equal(conversation.state.threadRef, hidden.threadRef);
+    retry.resolve(Response.json({ deleted: true }));
+    await settle(() => conversation.state.threadRef !== hidden.threadRef);
+    assert.notEqual(conversation.state.threadRef, hidden.threadRef);
+    assert.equal(conversation.state.ephemeral, true);
+    assert.equal(normal, 1);
+  } finally {
+    retry.resolve(Response.json({ deleted: true }));
     await h.close();
   }
 });

@@ -556,7 +556,7 @@ export function createChatSurface(
   }
 
   function teardownActiveChat(): void {
-    cleanupEphemeral();
+    void cleanupEphemeral();
     chatState.ephemeral = false;
     chatState.fireAndForget = false;
     sideChats.dispose();
@@ -592,23 +592,31 @@ export function createChatSurface(
   }
 
   const discardedHiddenAgents = new WeakSet<Agent>();
+  const confirmedHiddenDiscards = new WeakSet<Agent>();
 
-  function cleanupEphemeral(keepalive = false): void {
-    if (!chatState.ephemeral || !chatState.threadRef) return;
-    const hasSent = (chatState.agent?.state.messages.length ?? 0) > 0 || chatState.sessionId !== null;
-    if (hasSent) {
-      const { agent, threadRef } = chatState;
-      if (agent) {
-        discardedHiddenAgents.add(agent);
-        ctx.composer.clearHiddenQueuedRuns(agent);
-      }
-      ctx.composer.setQueuedRuns(threadRef, []);
-      void deleteEphemeralSession(threadRef, keepalive).catch((error: unknown) => {
-        reportHandledError("web:hidden_chat_discard", error);
-        if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+  async function cleanupEphemeral(keepalive = false): Promise<boolean> {
+    const { agent, threadRef, ephemeral, sessionId } = chatState;
+    if (!ephemeral || !threadRef) return false;
+    if (agent && confirmedHiddenDiscards.has(agent)) return true;
+    const hasSent = (agent?.state.messages.length ?? 0) > 0 || sessionId !== null;
+    if (!hasSent) return false;
+    if (agent) {
+      discardedHiddenAgents.add(agent);
+      ctx.composer.clearHiddenQueuedRuns(agent);
+    }
+    ctx.composer.setQueuedRuns(threadRef, []);
+    try {
+      await deleteEphemeralSession(threadRef, keepalive);
+      if (agent) confirmedHiddenDiscards.add(agent);
+      return true;
+    } catch (error) {
+      if (keepalive) return false;
+      reportHandledError("web:hidden_chat_discard", error);
+      if (agent === chatState.agent && threadRef === chatState.threadRef) {
         ctx.composer.state.error = errMessage(error, "Could not confirm Hidden Chat discard.");
         drawActiveChat(agent);
-      });
+      }
+      return false;
     }
   }
 
@@ -744,7 +752,7 @@ export function createChatSurface(
   ): void {
     const container = ctx.claimContainer();
     if (!container) return;
-    if (chatState.ephemeral && chatState.threadRef !== threadRef) cleanupEphemeral();
+    if (chatState.ephemeral && chatState.threadRef !== threadRef) void cleanupEphemeral();
     readOnly.clear();
     preserveOutgoingWorkingDot(threadRef);
     dropAbandonedNewChat(threadRef);
@@ -1057,10 +1065,17 @@ export function createChatSurface(
   const stopAvatarWatch = onSpeakerAvatars(() => {
     drawActiveChat();
   });
-  const onPageHide = () => cleanupEphemeral(true);
+  const onPageHide = () => void cleanupEphemeral(true);
   const onPageShow = (event: PageTransitionEvent) => {
-    const agent = chatState.agent;
-    if (event.persisted && chatState.ephemeral && agent && discardedHiddenAgents.has(agent)) newTemporaryChat();
+    const { agent } = chatState;
+    if (!event.persisted || !chatState.ephemeral || !agent || !discardedHiddenAgents.has(agent)) return;
+    if (confirmedHiddenDiscards.has(agent)) {
+      newTemporaryChat();
+      return;
+    }
+    void cleanupEphemeral().then((confirmed) => {
+      if (confirmed && agent === chatState.agent) newTemporaryChat();
+    });
   };
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("pageshow", onPageShow);
