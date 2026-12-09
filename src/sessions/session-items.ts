@@ -305,7 +305,12 @@ export function createSessionItems(deps: {
           ...item,
           targetSeq: item.targetSeq === null ? null : seqs.get(item.targetSeq)!,
         }));
-        return insertItems(client, writer.sessionId, copies, writer.turnId, writer.claudeCodeChat);
+        if (writer.claudeCodeChat) {
+          await client.query("UPDATE sessions SET claude_code_chat = true WHERE id = $1 AND claude_code_chat IS NULL", [
+            writer.sessionId,
+          ]);
+        }
+        return insertItems(client, writer.sessionId, copies, writer.turnId);
       });
     },
 

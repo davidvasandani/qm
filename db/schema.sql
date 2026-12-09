@@ -170,7 +170,7 @@ CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETU
       UNION ALL
       (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
         WHERE candidate.tenant_id=$2 AND qm_run_uses_claude_code(candidate.request)
-          AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
+          AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
       LIMIT 1
     $_$;
 
@@ -1342,7 +1342,7 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, cla
     UNION ALL
     (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
       WHERE candidate.tenant_id=$3 AND qm_run_uses_claude_code(candidate.request)
-        AND qm_claude_code_slot_available(candidate.tenant_id, true) LIMIT 1)
+        AND (SELECT qm_claude_code_slot_available($3, true)) LIMIT 1)
     LIMIT 1 $_$;
 
 CREATE FUNCTION public.claim_web_activity() RETURNS TABLE(tenant_id uuid, id text)
@@ -1836,15 +1836,26 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
     LANGUAGE sql STABLE
     AS $_$
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
-      AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending'
-        AND NOT (COALESCE(($1).request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
-          AND COALESCE(($1).request::jsonb#>>'{approval,approved}' = 'false', false))
-        AND (sibling.retry_after > $2 OR (CASE
-    WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
-      THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
-    ELSE ((SELECT rank FROM public.qm_run_order_rank(sibling)), sibling.created_at, sibling.seq)
-       < ((SELECT rank FROM public.qm_run_order_rank($1)), ($1).created_at, ($1).seq) END))))
+      AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending' AND CASE
+        WHEN public.qm_run_declines_claude_code(($1).request) THEN
+          public.qm_run_declines_claude_code(sibling.request)
+          AND (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
+        WHEN public.qm_run_declines_claude_code(sibling.request) THEN sibling.retry_after <= $2
+        ELSE (sibling.retry_after > $2 OR (CASE
+          WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
+            THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
+          ELSE ((SELECT rank FROM public.qm_run_order_rank(sibling)), sibling.created_at, sibling.seq)
+             < ((SELECT rank FROM public.qm_run_order_rank($1)), ($1).created_at, ($1).seq)
+        END))
+      END))
     OFFSET 0
+    $_$;
+
+CREATE FUNCTION public.qm_run_declines_claude_code(request text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    AS $_$
+      SELECT COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
+        AND $1::jsonb#>>'{approval,approved}' = 'false', false)
     $_$;
 
 CREATE FUNCTION public.qm_run_is_parked(candidate public.runs) RETURNS boolean
@@ -5910,4 +5921,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'a35f48727a45b15587298bd46f74f5f55ee677c767918f62029ac37d5a33e2b1');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', '49b696414b671f02f754169af4cd4c774f625a7c3d77b9a9155d7f007c2610a1');
