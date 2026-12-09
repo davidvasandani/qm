@@ -3,7 +3,6 @@ import { appState } from "./shell-state.ts";
 
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const UNMATCHED_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
-const RECOVERY_RETENTION_MS = 30 * UNMATCHED_SEND_RETENTION_MS;
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
@@ -70,10 +69,7 @@ export function updateQueuedRecovery(threadRef: string, add: readonly string[], 
   if (appState.me?.impersonatedBy || (!add.length && !remove.length)) return;
   const entries = queuedRecoveryEntries();
   const changed = new Set([...add, ...remove]);
-  const expiry = Date.now() - RECOVERY_RETENTION_MS;
-  const next = entries.filter(
-    ([thread, id, createdAt]) => (createdAt ?? 0) > expiry && (thread !== threadRef || !changed.has(id)),
-  );
+  const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
   for (const id of add) {
     const existing = entries.find(([thread, token]) => thread === threadRef && token === id);
     next.push(existing ?? [threadRef, id, Date.now()]);

@@ -38,6 +38,17 @@ beforeEach(() => {
   store.clear();
 });
 
+test("acknowledged run recovery survives activity in other chats until reconciliation", () => {
+  const previous = "web:me:previous";
+  const current = "web:me:current";
+  store.set("web-ui:queued-run-recovery", JSON.stringify([[previous, "run-a", Date.now() - 31 * 86_400_000]]));
+  updateQueuedRecovery(current, ["run-b"]);
+  assert.deepEqual(queuedRecoveryIds(previous), ["run-a"]);
+  updateQueuedRecovery(previous, [], ["run-a"]);
+  assert.deepEqual(queuedRecoveryIds(previous), []);
+  assert.deepEqual(queuedRecoveryIds(current), ["run-b"]);
+});
+
 test("a saved draft comes back for its conversation and not others", () => {
   saveDraft("web:me:a", "half-typed thought");
   assert.equal(storedDraft("web:me:a"), "half-typed thought");

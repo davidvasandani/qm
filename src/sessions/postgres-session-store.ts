@@ -586,11 +586,23 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.length > 0;
     },
 
-    async recordEphemeralDiscard(tenant, threadRef) {
+    async recordEphemeralDiscard(tenant, threadRef, actorIds) {
       await db.forTenant(tenant).q(
-        `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
-         ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
-        [tenant.id, threadRef, now()],
+        `WITH discard AS (
+           INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
+           ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at
+           RETURNING tenant_id, thread_ref
+         ), aborted AS (
+           INSERT INTO run_signals (tenant_id, run_id, kind, created_at, dedupe_key)
+           SELECT r.tenant_id, r.id, 'abort', $3, 'hidden-chat-discard:' || r.id
+           FROM discard d JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+           WHERE r.status IN ('pending', 'running') AND r.request::jsonb->>'ephemeral' = 'true'
+             AND ($4::text[] IS NULL OR r.request::jsonb#>>'{actor,id}' = ANY($4::text[]))
+           ON CONFLICT (tenant_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+           RETURNING run_id
+         )
+         SELECT pg_notify('run_signals', run_id) FROM aborted`,
+        [tenant.id, threadRef, now(), actorIds ?? null],
       );
     },
 

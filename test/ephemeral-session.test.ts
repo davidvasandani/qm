@@ -278,6 +278,9 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     await sessions.recordEphemeralDiscard(ambientTenant(), orphanRef);
     const live = (await runs.claim("w-orphan", 60_000, 5)).find(({ id }) => id === orphan.run.id);
     assert.ok(live);
+    await sessions.recordEphemeralDiscard(ambientTenant(), orphanRef);
+    const abortSignals = await pool.query("SELECT kind FROM run_signals WHERE run_id = $1", [live.id]);
+    assert.deepEqual(abortSignals.rows, [{ kind: "abort" }]);
     assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
     assert.ok(await runs.get(live.id));
     await runActivity.append(live.id, { marker: "text_start", seq: 0, createdAt: Date.now() });
