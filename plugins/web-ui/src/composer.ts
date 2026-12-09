@@ -2042,15 +2042,15 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   async function sendPromptNow(agent: Agent, flipSteer = false, fromKey = false): Promise<void> {
     if (!composerCanSend()) return;
+    const adds = pendingAdds();
+    const adding = adds.length ? await mentionAdds.confirm(adds) : "skip";
+    if (adding === "cancel") return;
+    if (adding === "add") return addThenSend(agent, adds, flipSteer, fromKey);
     if (currentModelOption() === claudeCodeOption && composerState.attachments.length && !fireArmed()) {
       composerState.error = "Claude Code personal chat supports text only.";
       ctx.chat.drawActiveChat(agent);
       return;
     }
-    const adds = pendingAdds();
-    const adding = adds.length ? await mentionAdds.confirm(adds) : "skip";
-    if (adding === "cancel") return;
-    if (adding === "add") return addThenSend(agent, adds, flipSteer, fromKey);
     if (composerState.pasteView) closePasteView(agent);
     if (agent.state.isStreaming) return queueDraft(agent, flipSteer);
     const draft = composerState.draft.trim();

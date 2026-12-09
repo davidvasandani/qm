@@ -762,7 +762,7 @@ export function createChatSurface(
     chatState.rememberedSessionId = ephemeral ? null : sessionId;
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
-    chatState.checkingDraft = ephemeral ? undefined : draftSubmission(threadRef);
+    chatState.checkingDraft = ephemeral || appState.me?.impersonatedBy ? undefined : draftSubmission(threadRef);
     const awaitingAdmission = Boolean(chatState.checkingDraft);
     ctx.composer.state.draft = ephemeral || awaitingAdmission ? "" : storedDraft(threadRef);
     if (!ephemeral && !awaitingAdmission) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));

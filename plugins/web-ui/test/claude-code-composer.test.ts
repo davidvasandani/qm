@@ -796,3 +796,40 @@ test("a new chat carries drafts only within its scope and leaves explicit thread
     await h.close();
   }
 });
+
+test("impersonation opens the composer without altering a retained submission", async () => {
+  const token = "send:retained-while-impersonated";
+  const held = JSON.stringify([[SESSION.threadRef, "Retained message", null, null, null, null, token]]);
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          impersonatedBy: "operator",
+        });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/runs/active?")) return Response.json({ runId: null, run: null });
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    localStorage.setItem("web-ui:drafts", held);
+    const conversation = h.visibleConversation();
+    conversation.newChat(undefined, SESSION.threadRef);
+    await settle(() => Boolean(conversation.state.host?.querySelector(".composer-wrap textarea")));
+    assert.ok(conversation.state.host?.querySelector(".composer-wrap textarea"));
+    assert.equal(conversation.composer.state.draft, "");
+    await conversation.composer.submit("An impersonated message");
+    assert.equal(localStorage.getItem("web-ui:drafts"), held);
+    assert.ok(!h.requests.some((path) => path.includes("retained-while-impersonated")));
+  } finally {
+    await h.close();
+  }
+});

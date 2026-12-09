@@ -1,4 +1,5 @@
 import type { CoreAttachment } from "./core-bridge.ts";
+import { appState } from "./shell-state.ts";
 
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const UNMATCHED_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ type Draft = {
   recoveredIds?: string[];
   submission?: string;
 };
+const impersonatedDrafts = new Map<string, Draft>();
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -30,6 +32,8 @@ export function newChatDraftKey(
 }
 
 export function clearAllDrafts(): void {
+  impersonatedDrafts.clear();
+  if (appState.me?.impersonatedBy) return;
   dropPendingPersist();
   cache = null;
   cachedRaw = null;
@@ -42,6 +46,7 @@ export function clearAllDrafts(): void {
 }
 
 function queuedRecoveryEntries(): Array<[string, string, number?]> {
+  if (appState.me?.impersonatedBy) return [];
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(QUEUED_RECOVERY_KEY) ?? "[]");
     if (Array.isArray(saved))
@@ -62,7 +67,7 @@ export function queuedRecoveryIds(threadRef: string): string[] {
 }
 
 export function updateQueuedRecovery(threadRef: string, add: readonly string[], remove: readonly string[] = []): void {
-  if (!add.length && !remove.length) return;
+  if (appState.me?.impersonatedBy || (!add.length && !remove.length)) return;
   const entries = queuedRecoveryEntries();
   const changed = new Set([...add, ...remove]);
   const expiry = Date.now() - RECOVERY_RETENTION_MS;
@@ -90,6 +95,7 @@ export function forgottenQueuedRecoveryIds(threadRef: string, missing: readonly 
 }
 
 function loadDrafts(): Map<string, Draft> {
+  if (appState.me?.impersonatedBy) return impersonatedDrafts;
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
@@ -169,7 +175,7 @@ function persistNow(): void {
 }
 
 function schedulePersist(): void {
-  if (persistTimer !== null) return;
+  if (appState.me?.impersonatedBy || persistTimer !== null) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
     persistNow();
@@ -271,6 +277,7 @@ export function draftFullyPersisted(
   attachments?: CoreAttachment[],
   recoveredIds?: string[],
 ): boolean {
+  if (appState.me?.impersonatedBy) return true;
   flushDrafts();
   try {
     const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<
