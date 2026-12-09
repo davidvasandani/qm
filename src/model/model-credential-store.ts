@@ -71,8 +71,14 @@ export function createModelCredentialStore(input: {
   const classifications = new Map<string, ReturnType<typeof classifyCredential>>();
 
   async function classifyCredential(saved: StoredModelCredential & { secretEnc: string }) {
+    const key = await secrets.get(saved.secretEnc).catch((error: unknown) => {
+      console.warn("[model] Could not read the stored Anthropic credential for classification", {
+        reason: credentialReadFailure(error),
+      });
+      return null;
+    });
+    if (key === null) return null;
     try {
-      const key = await secrets.get(saved.secretEnc);
       const legacyClaudeSubscription = isClaudeSubscriptionToken(key);
       const current = await input.backing.update("anthropic", (record) =>
         record.secretEnc === saved.secretEnc && record.legacyClaudeSubscription === undefined
@@ -81,8 +87,12 @@ export function createModelCredentialStore(input: {
       );
       return { key, current };
     } catch (error) {
-      console.warn("[model] Could not classify the stored Anthropic credential", {
-        reason: credentialReadFailure(error),
+      const code = (error as { code?: unknown } | null)?.code;
+      console.warn("[model] Could not save the Anthropic credential classification", {
+        reason:
+          typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)
+            ? `database SQLSTATE ${code}`
+            : "database write failed",
       });
       return null;
     }

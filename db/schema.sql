@@ -1475,34 +1475,6 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
   AND created_at <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT - $1 FOR UPDATE SKIP LOCKED)
             RETURNING tenant_id, id::text $_$;
 
-CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$
-      WITH expired AS (
-        SELECT pending.tenant_id, pending.id FROM runs pending
-        WHERE (SELECT has_table_privilege(
-          COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
-          'public.runs',
-          'UPDATE'
-        )) AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
-          AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
-        ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
-        FOR UPDATE SKIP LOCKED LIMIT 100
-      ), settled AS (
-        UPDATE runs SET status='done', finished_at=$2,
-          result=CASE WHEN qm_run_saved_chat_input(runs) THEN
-            jsonb_build_object('status','refused','reason','Claude Code did not finish before the saved turn expired.')::text
-          ELSE
-            jsonb_build_object('status','refused','refusalKind','claude_code_expired','reason','Claude Code was unavailable before this queued turn expired.')::text
-          END
-        FROM expired WHERE runs.tenant_id=expired.tenant_id AND runs.id=expired.id
-        RETURNING runs.tenant_id, runs.id,
-          pg_notify('qm_run_available', to_json(encode(sha256(convert_to(runs.session_id, 'UTF8')), 'hex'))::text)
-      )
-      SELECT settled.tenant_id, settled.id FROM settled
-    $_$;
-
 CREATE FUNCTION public.fill_process_session_bot_actors() RETURNS void
     LANGUAGE plpgsql
     AS $$ BEGIN IF to_regclass('runs') IS NOT NULL THEN UPDATE process_sessions p SET bot_actor = CASE WHEN to_jsonb(r) ->> 'bot_limited' = 'true' OR r.request::jsonb ->> 'botActor' = 'true' THEN coalesce(r.request::jsonb -> 'actor' ->> 'id', '') ELSE '' END FROM runs r WHERE r.tenant_id = p.tenant_id AND r.id = p.run_id AND p.status = 'running' AND p.bot_actor IS NULL AND pg_input_is_valid(r.request, 'jsonb') AND p.tenant_id IN (SELECT qm_serving_tenants()); END IF; END $$;
@@ -2212,30 +2184,6 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
       RETURN qm_claude_code_slot_available(claim_tenant, true);
     END
     $$;
-
-CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$
-        WITH requester AS (
-            SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
-        ), expired_runs AS (
-            SELECT r.tenant_id, r.id FROM ephemeral_chat_discards d
-            JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
-            WHERE r.status IN ('done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
-              AND (SELECT has_table_privilege(name, 'public.runs', 'DELETE')
-                       AND has_table_privilege(name, 'public.run_activity', 'DELETE') FROM requester)
-            ORDER BY d.discarded_at, r.id LIMIT $1 FOR UPDATE OF r SKIP LOCKED
-        ), removed_runs AS (
-            DELETE FROM runs r USING expired_runs e
-            WHERE r.tenant_id = e.tenant_id AND r.id = e.id
-            RETURNING r.tenant_id, r.id
-        ), removed_activity AS (
-            DELETE FROM run_activity a USING removed_runs r
-            WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
-        )
-        SELECT removed_runs.tenant_id, removed_runs.id FROM removed_runs
-    $_$;
 
 CREATE FUNCTION public.session_bot_work(spawn_meta text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
@@ -6009,8 +5957,6 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
-
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint, allow_pinned boolean) FROM PUBLIC;
@@ -6018,8 +5964,6 @@ REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker t
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_tenant(issuer text, org text, brand text) FROM PUBLIC;
-
-REVOKE ALL ON FUNCTION public.reap_discarded_ephemeral_runs(lim integer) FROM PUBLIC;
 
 INSERT INTO public.tenants DEFAULT VALUES;
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0001-mark-earlier-links', 'a6a108bdf7d224393a5fa175ff5416e14e22303e3d76503d8559ac96f145425f');
@@ -6079,3 +6023,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs', '2e382ef6e3b76b7faca85ffb5d966d17d4f857f8aa38d7833d8f55d209663301');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs-authorized', '2d0c9255ae499747939088ebac4e92858a9944a1634464997ab5f5d6187e488a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0054-bind-claude-code-queue-expiry-to-tenant', '0e77a57eb57f5d5e2d6278b633de3823b15f8f79798228e22b283161920ac804');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-remove-superseded-claude-code-maintenance', '3b17b178b007228b59cabda01bdc8d42acca876183d54e2ad7efd3d5803e3590');

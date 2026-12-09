@@ -727,3 +727,43 @@ test("a metered Anthropic route becomes available after the credential upgrade",
   assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
   assert.equal(reads, 2);
 });
+
+test("credential classification distinguishes read and write failures without logging secrets", async (t) => {
+  const backing = testMap<StoredModelCredential>();
+  await backing.put("anthropic", { provider: "anthropic", secretEnc: "existing", updatedAt: 1, updatedBy: "admin" });
+  const warning = t.mock.method(console, "warn", () => {});
+  let readFails = true;
+  const credentials = createModelCredentialStore({
+    backing: {
+      ...backing,
+      async update() {
+        throw Object.assign(new Error("sensitive database error detail"), { code: "40001" });
+      },
+    },
+    keyMaterial: "shared-model-key",
+    secrets: () => ({
+      async get() {
+        if (readFails) throw new Error("sensitive secret backend detail");
+        return "sk-ant-oat-test";
+      },
+      async put() {
+        return "unused";
+      },
+      async delete() {},
+    }),
+  });
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
+  readFails = false;
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
+  assert.deepEqual(
+    warning.mock.calls.map(({ arguments: args }) => args),
+    [
+      [
+        "[model] Could not read the stored Anthropic credential for classification",
+        { reason: "credential backend read failed" },
+      ],
+      ["[model] Could not save the Anthropic credential classification", { reason: "database SQLSTATE 40001" }],
+    ],
+  );
+  assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, undefined);
+});

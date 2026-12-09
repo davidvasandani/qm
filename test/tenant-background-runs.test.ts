@@ -238,7 +238,6 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
   });
 
   it("settles a queued Claude Code turn after its maximum age and unblocks regular work", async () => {
-    await db.owner.q("REVOKE EXECUTE ON FUNCTION public.expire_unclaimed_claude_code_runs(bigint, bigint) FROM qm_app");
     const thread = "expired-cli";
     const [cli, regular] = await withTenant(A, async () => [
       (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code" } })).run,
@@ -251,7 +250,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     );
     await assert.rejects(
       withTenant(B, () => db.app.q("SELECT * FROM expire_unclaimed_claude_code_runs($1,$2)", [Date.now(), Date.now()])),
-      { code: "42501" },
+      { code: "42883" },
     );
     assert.equal((await withTenant(A, () => store.runs.get(cli.id)))?.status, "pending");
     await store.runs.reapExpired({ maxAgeMs: 500 });

@@ -16,7 +16,9 @@ only some must first be upgraded with the last release that shipped them.
 
 A migration can use a sibling `.replaces` file listing earlier migration IDs, one per line.
 A database with all of those IDs records the replacement without running its SQL. Any subsequent
-migrations must bring the earlier and replacement paths to the same final schema.
+migrations must bring the earlier and replacement paths to the same final schema. The Claude Code
+replacements preserve upgrades from already-pushed fork builds with recorded migration checksums.
+Migration 0055 removes the superseded maintenance functions after the tenant-scoped implementation is installed.
 
 ## Adding a change
 

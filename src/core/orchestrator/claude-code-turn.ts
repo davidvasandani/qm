@@ -256,19 +256,23 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         },
         signal,
       );
-    const replyCheck = await deps.replyCheck?.({
-      surfaceName: "web",
-      guidance: async () => standingGuidance,
-      input: input.text,
-      turn: {
-        tenant,
-        actorId: actorId,
-        scopeLabel: scopeId,
-        sessionId: session.id,
-        runId: input.runId,
-        cancel: signal,
-      },
-    });
+    const replyCheck = await withAbort(
+      async () =>
+        deps.replyCheck?.({
+          surfaceName: "web",
+          guidance: async () => standingGuidance,
+          input: input.text,
+          turn: {
+            tenant,
+            actorId: actorId,
+            scopeLabel: scopeId,
+            sessionId: session.id,
+            runId: input.runId,
+            cancel: signal,
+          },
+        }),
+      signal,
+    );
     let reply = pgTextSafe(await ask(prepared));
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
