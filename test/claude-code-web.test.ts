@@ -751,6 +751,27 @@ try {
   assert.equal(sharedBrowserTurn.request.conversation.kind, "group");
   assert.equal(sharedBrowserTurn.request.conversation.channelRef, sharedThread);
   assert.equal(isClaudeCodeModel(sharedBrowserTurn.request.model), false);
+  assert.ok(built.signals);
+  const steerKey = `recovered-steer-${randomUUID()}`;
+  const steerIdempotencyKey = `web:alice:${steerKey}`;
+  const persistedSteer = await built.signals.send(sharedBrowserTurn.id, {
+    kind: "steer",
+    dedupeKey: steerIdempotencyKey,
+    request: {
+      surface: "web",
+      actor: { externalId: "alice" },
+      conversation: { kind: "group", threadRef: sharedThread },
+      idempotencyKey: steerIdempotencyKey,
+      text: "already delivered with a lost HTTP reply",
+    },
+  });
+  assert.ok(persistedSteer);
+  await built.signals.acknowledge(sharedBrowserTurn.id, persistedSteer);
+  const steerNonce = `send:${steerKey}`;
+  const recoveredSteer = await built.app.queuedRunRecovery(testTenant, sharedThread, "alice", [steerNonce]);
+  assert.deepEqual(recoveredSteer, { settled: [steerNonce], missing: [], drafts: [] });
+  const wrongSteerThread = await built.app.queuedRunRecovery(testTenant, claimThread(), "alice", [steerNonce]);
+  assert.deepEqual(wrongSteerThread, { settled: [], missing: [steerNonce], drafts: [] });
   const stalePrivateTurn = await built.runs.enqueue({
     sessionId: sharedThread,
     request: {

@@ -835,6 +835,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
+        ${composerState.error ? html`<p class="composer-error" role="alert">${composerState.error}</p>` : nothing}
         <button type="button" @click=${openRegularChat}>${regularChatButtonLabel()}</button>
         ${ctx.chat
           .activePendingApprovals()

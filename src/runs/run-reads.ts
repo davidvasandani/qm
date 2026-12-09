@@ -123,6 +123,31 @@ export function createRunReads(
           return nonce ? [[String(row.id), row] as const, [nonce, row] as const] : [[String(row.id), row] as const];
         }),
       );
+      const unmatchedKeys = [...keys].filter(([, nonce]) => !matched.has(nonce)).map(([key]) => key);
+      const steerReceipts = unmatchedKeys.length
+        ? await pg.forTenant(tenant).q(
+            `SELECT DISTINCT ON (payload#>>'{request,idempotencyKey}')
+               id::text, payload#>>'{request,idempotencyKey}' AS key,
+               CASE WHEN consumed_at IS NULL THEN 'pending' ELSE 'done' END AS status,
+               CASE WHEN replay_outcome->>'kind' = 'dropped' OR replay_outcome#>>'{result,status}' = 'refused'
+                 THEN COALESCE(payload#>>'{request,text}', text, '') END AS text,
+               payload#>'{request,attachments}' AS attachments,
+               replay_outcome#>>'{result,reason}' AS reason
+             FROM run_signals
+             WHERE tenant_id = $1 AND kind = 'steer'
+               AND payload#>>'{request,conversation,threadRef}' = $2
+               AND payload#>>'{request,actor,externalId}' = ANY($3::text[])
+               AND payload#>>'{request,idempotencyKey}' = ANY($4::text[])
+               AND (dedupe_key = payload#>>'{request,idempotencyKey}'
+                 OR starts_with(dedupe_key, (payload#>>'{request,idempotencyKey}') || ':project-'))
+             ORDER BY payload#>>'{request,idempotencyKey}', run_signals.id DESC`,
+            [tenant.id, threadRef, actorIds, unmatchedKeys],
+          )
+        : [];
+      for (const receipt of steerReceipts) {
+        const nonce = keys.get(String(receipt.key));
+        if (nonce) matched.set(nonce, { ...receipt, id: nonce });
+      }
       const settled: string[] = [];
       const drafts = new Map<string, Awaited<ReturnType<RunStore["queuedRunRecovery"]>>["drafts"][number]>();
       for (const token of ids) {
@@ -143,7 +168,11 @@ export function createRunReads(
           routeChanged: refusalKind === "claude_code_route_changed",
         });
       }
-      return { settled, missing: nonces.filter((nonce) => !matched.has(nonce)), drafts: [...drafts.values()] };
+      return {
+        settled,
+        missing: nonces.filter((nonce) => !matched.has(nonce)),
+        drafts: [...drafts.values()],
+      };
     },
 
     async list({
