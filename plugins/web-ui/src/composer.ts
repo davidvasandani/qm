@@ -469,6 +469,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   const pastedTextIds = new Set<string>();
 
   const queuedRuns = new Map<string, QueuedRun[]>();
+  const hiddenQueuedRuns = new WeakMap<Agent, Map<string, string>>();
   let queuedEdit: { runId: string; threadRef: string; original: string; text: string; saving: boolean } | null = null;
 
   function queuedRunsFor(threadRef: string | null): QueuedRun[] {
@@ -1870,7 +1871,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         markSteering(threadRef, { ...queued, ts: steerTs, ...(staged.length ? { attachments: staged } : {}) });
       else if (!steered) {
         if (recoveryNonce) updateQueuedRecovery(threadRef, [queued.runId], [recoveryNonce]);
+        if (turnOptions.ephemeral && (agent !== ctx.chat.state.agent || turnOptions.discardIfDetached?.())) return null;
         addQueuedRun(threadRef, queued);
+        if (turnOptions.ephemeral && !queued.hasAttachments) {
+          let hidden = hiddenQueuedRuns.get(agent);
+          if (!hidden) hiddenQueuedRuns.set(agent, (hidden = new Map()));
+          hidden.set(queued.runId, queued.text);
+          if (!agent.state.isStreaming) ctx.chat.catchUp();
+        }
       }
       if (recoveryNonce && steered) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
       return null;
@@ -1906,6 +1914,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.drawActiveChat(agent);
     try {
       await editQueuedRun(edit.runId, edit.text, edit.original);
+      const hidden = hiddenQueuedRuns.get(agent);
+      if (hidden?.has(edit.runId)) hidden.set(edit.runId, edit.text);
       setQueuedRuns(
         edit.threadRef,
         queuedRunsFor(edit.threadRef).map((q) => (q.runId === edit.runId ? { ...q, text: edit.text } : q)),
@@ -1933,6 +1943,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     composerState.note = "";
     try {
       await withdrawRun(queued.runId);
+      hiddenQueuedRuns.get(agent)?.delete(queued.runId);
     } catch (err) {
       if (!(err instanceof ApiError && (err.status === 409 || err.status === 404))) {
         composerState.error = errMessage(err, "Could not remove the queued message.");
@@ -2751,6 +2762,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       ctx.chat.drawActiveChat();
     },
     settleQueuedSend: (token) => {
+      const agent = ctx.chat.state.agent;
+      if (ctx.chat.state.ephemeral && agent) hiddenQueuedRuns.get(agent)?.delete(token);
       const thread = ctx.chat.state.threadRef;
       if (!thread || ctx.chat.state.ephemeral) return;
       const text = storedDraft(thread);
@@ -2769,6 +2782,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     queuedStrip,
     waitingSteers: (agent: Agent) => steeringRunsFor(ctx.chat.state.threadRef, agent),
     queuedRunsFor,
+    hiddenQueuedRuns: (agent) => hiddenQueuedRuns.get(agent) ?? new Map(),
+    clearHiddenQueuedRuns: (agent) => hiddenQueuedRuns.delete(agent),
     setQueuedRuns,
     resetComposer,
     focusComposerEnd,

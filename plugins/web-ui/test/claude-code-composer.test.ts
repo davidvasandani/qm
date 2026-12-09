@@ -909,7 +909,8 @@ test("a Hidden Chat reservation arriving after pagehide cannot resume the send",
 test("an unsent queued Hidden Chat message returns to the open composer only", async () => {
   const firstTurn = Promise.withResolvers<Response>();
   const starting = Promise.withResolvers<void>();
-  const queuedRun = "queued-hidden";
+  const queuedRun = "8412d870-6381-4fdb-9f37-6a90ee655eb9";
+  let recoveryLookups = 0;
   const queuedText = "private queued follow-up";
   const h = await harness({
     path: "/",
@@ -926,12 +927,23 @@ test("an unsent queued Hidden Chat message returns to the open composer only", a
         starting.resolve();
         return firstTurn.promise;
       }
-      if (path.startsWith("/api/runs/active?")) return Response.json({ runId: null, run: null });
-      if (path === `/api/runs/${queuedRun}`)
+      if (path.startsWith("/api/runs/active?")) {
+        const query = new URLSearchParams(path.split("?")[1]);
+        if (!query.has("recover")) return Response.json({ runId: null, run: null });
+        assert.deepEqual(query.getAll("recover"), [queuedRun]);
+        assert.equal(query.get("hidden"), "1");
+        if (++recoveryLookups === 1) return Response.json({ error: "Temporary failure" }, { status: 503 });
         return Response.json({
-          status: "done",
-          result: { status: "refused", refusalKind: "claude_code_unsent", reason: "Claude Code stopped." },
+          runId: null,
+          run: null,
+          recovery: {
+            drafts: [],
+            missing: [],
+            settled: [queuedRun],
+            hiddenUnsent: [{ id: queuedRun, routeChanged: false }],
+          },
         });
+      }
       return undefined;
     },
   });
@@ -947,9 +959,12 @@ test("an unsent queued Hidden Chat message returns to the open composer only", a
     assert.equal(conversation.composer.queuedRunsFor(thread)[0]?.text, queuedText);
     firstTurn.resolve(Response.json({ status: "silent" }));
     await sending;
+    await settle(() => recoveryLookups >= 1);
+    assert.equal(conversation.composer.state.draft, "");
+    conversation.catchUp();
     await settle(() => conversation.composer.state.draft === queuedText);
     assert.equal(conversation.composer.state.draft, queuedText);
-    assert.equal(conversation.composer.state.error, "Claude Code stopped.");
+    assert.equal(conversation.composer.state.error, "A queued message was not sent.");
     assert.ok(!localStorage.getItem("web-ui:drafts")?.includes(queuedText));
   } finally {
     firstTurn.resolve(Response.json({ status: "silent" }));

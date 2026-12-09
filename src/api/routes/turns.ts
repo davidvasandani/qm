@@ -286,7 +286,7 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   ].slice(0, 120);
   const recovery =
     ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
-      ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids)
+      ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids, url.searchParams.get("hidden") === "1")
       : undefined;
   if (url.searchParams.get("recoverOnly") === "1") return sendJson(res, 200, { recovery });
   const active = await app.activeRunForThread(threadRef, actor?.p);

@@ -111,7 +111,32 @@ export function createRunReads(
       return rows.map((r) => r.session_id as string);
     },
 
-    async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
+    async queuedRunRecovery(tenant, threadRef, actorIds, ids, hidden) {
+      if (hidden) {
+        const rows = await pg.forTenant(tenant).q(
+          `SELECT id, status, CASE WHEN NOT qm_run_saved_chat_input(r)
+             THEN result::jsonb->>'refusalKind' END AS "refusalKind"
+           FROM runs r WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
+             AND request::jsonb#>>'{actor,id}' = ANY($4::text[])
+             AND request::jsonb->>'ephemeral' = 'true'
+             AND NOT EXISTS (
+               SELECT 1 FROM ephemeral_chat_discards d WHERE d.tenant_id = r.tenant_id AND d.thread_ref = $2
+             )`,
+          [tenant.id, threadRef, ids, actorIds],
+        );
+        const running = new Set(
+          rows.filter(({ status }) => status === "pending" || status === "running").map(({ id }) => String(id)),
+        );
+        const hiddenUnsent = rows.flatMap(({ id, refusalKind, status }) =>
+          (status === "done" || status === "failed") &&
+          (refusalKind === "claude_code_unsent" ||
+            refusalKind === "claude_code_expired" ||
+            refusalKind === "claude_code_route_changed")
+            ? [{ id: String(id), routeChanged: refusalKind === "claude_code_route_changed" }]
+            : [],
+        );
+        return { drafts: [], missing: [], settled: ids.filter((id) => !running.has(id)), hiddenUnsent };
+      }
       const nonces = ids.filter((id) => id.startsWith("send:"));
       const keys = new Map<string, string>(
         actorIds.flatMap((actor) =>

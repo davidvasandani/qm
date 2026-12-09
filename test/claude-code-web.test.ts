@@ -545,6 +545,25 @@ try {
     refusedHidden.id,
   ]);
   assert.deepEqual(hiddenRecovery.drafts, []);
+  const hiddenRecoveryQuery = new URLSearchParams({
+    threadRef: refusedHiddenThread,
+    recover: refusedHidden.id,
+    hidden: "1",
+  });
+  const hiddenRecoveryFor = async (user: string) => {
+    const response = await fetch(`${url}/api/runs/active?${hiddenRecoveryQuery}`, {
+      headers: { cookie: browserSessionCookie(user) },
+    });
+    assert.equal(response.status, 200);
+    return ((await response.json()) as { recovery: QueuedRunRecovery }).recovery;
+  };
+  assert.deepEqual(await hiddenRecoveryFor("alice"), {
+    drafts: [],
+    missing: [],
+    settled: [refusedHidden.id],
+    hiddenUnsent: [{ id: refusedHidden.id, routeChanged: false }],
+  });
+  assert.deepEqual(await hiddenRecoveryFor("bob"), { drafts: [], missing: [], settled: [] });
   const refusedHiddenCleanup = await fetch(
     `${url}/api/ephemeral?threadRef=${encodeURIComponent(refusedHiddenThread)}`,
     {

@@ -12,6 +12,7 @@ type RunStatus = "pending" | "running" | "done" | "failed";
 export interface QueuedRunRecovery {
   missing: string[];
   settled: string[];
+  hiddenUnsent?: Array<{ id: string; routeChanged: boolean }>;
   drafts: Array<{
     id: string;
     runId?: string;
@@ -190,6 +191,7 @@ export interface RunStore {
     threadRef: string,
     actorIds: readonly string[],
     ids: string[],
+    hidden?: boolean,
   ): Promise<QueuedRunRecovery>;
 
   onTerminal(listener: (run: Run) => void): void;

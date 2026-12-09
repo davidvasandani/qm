@@ -695,6 +695,7 @@ export interface ActiveRun {
   recovery?: {
     missing: string[];
     settled: string[];
+    hiddenUnsent?: Array<{ id: string; routeChanged: boolean }>;
     drafts: Array<{
       id: string;
       runId?: string;
@@ -1227,7 +1228,11 @@ export function makeCoreStreamFn(
   return fn as unknown as StreamFn;
 }
 
-export async function activeRunForThread(threadRef: string, recover: readonly string[] = []): Promise<ActiveRun> {
+export async function activeRunForThread(
+  threadRef: string,
+  recover: readonly string[] = [],
+  hidden = false,
+): Promise<ActiveRun> {
   const batchSize = 120;
   const batches: Array<readonly string[]> = [recover.slice(0, batchSize)];
   for (let start = batchSize; start < recover.length; start += batchSize) {
@@ -1237,6 +1242,7 @@ export async function activeRunForThread(threadRef: string, recover: readonly st
     batches.map((batch, index) => {
       const q = new URLSearchParams({ threadRef });
       if (index > 0) q.set("recoverOnly", "1");
+      if (hidden) q.set("hidden", "1");
       for (const id of batch) q.append("recover", id);
       return api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`).catch((error: unknown) => {
         if (index === 0) throw error;
@@ -1250,6 +1256,7 @@ export async function activeRunForThread(threadRef: string, recover: readonly st
     settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),
     missing: [r, ...later].flatMap((part) => part.recovery?.missing ?? []),
     drafts: [r, ...later].flatMap((part) => part.recovery?.drafts ?? []),
+    ...(hidden ? { hiddenUnsent: [r, ...later].flatMap((part) => part.recovery?.hiddenUnsent ?? []) } : {}),
   };
   return { ...live, queued: r.queued ?? [], recovery };
 }

@@ -181,6 +181,8 @@ export interface ComposerSurface {
   queuedStrip(agent: Agent): TemplateResult | typeof import("lit").nothing;
   waitingSteers(agent: Agent): SteeringRun[];
   queuedRunsFor(threadRef: string | null): QueuedRun[];
+  hiddenQueuedRuns(agent: Agent): ReadonlyMap<string, string>;
+  clearHiddenQueuedRuns(agent: Agent): void;
   setQueuedRuns(threadRef: string, runs: QueuedRun[]): void;
   resetComposer(restoreGenerated?: boolean): void;
   focusComposerEnd(): void;

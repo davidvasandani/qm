@@ -409,7 +409,13 @@ export interface App {
     threadRef: string,
     viewer?: string,
   ): Promise<{ runId: string; queued?: Array<{ runId: string; text: string; hasAttachments?: boolean }> } | null>;
-  queuedRunRecovery(tenant: Tenant, threadRef: string, viewer: string, ids: string[]): Promise<QueuedRunRecovery>;
+  queuedRunRecovery(
+    tenant: Tenant,
+    threadRef: string,
+    viewer: string,
+    ids: string[],
+    hidden?: boolean,
+  ): Promise<QueuedRunRecovery>;
   editQueuedRun(
     runId: string,
     text: string,

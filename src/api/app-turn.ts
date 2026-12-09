@@ -51,7 +51,7 @@ import { isTerminal, leaseLapsed } from "../runs/run-store.ts";
 import type { SessionStateEvent } from "../runs/session-state-bus.ts";
 import { turnRuntimePurpose } from "../core/turn-options.ts";
 import { turnModelOptions } from "../agent/runtime-choice.ts";
-import { canonicalPerson, personIds, samePerson } from "../directory/person.ts";
+import { canonicalPerson, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
 import { reportFailureAs, swallowAs } from "../util/errors.ts";
 import { APPROVAL_DECISION_SIGNAL_TEXT, executesOnApprove } from "../core/orchestrator/approvals.ts";
 import { sleep } from "../util/async.ts";
@@ -956,8 +956,9 @@ export function createTurnMethods(
       return { runId: live.id, ...(queued.length ? { queued } : {}) };
     },
 
-    queuedRunRecovery(tenant, threadRef, viewer, ids) {
-      return deps.runs.queuedRunRecovery(tenant, threadRef, personIds(viewer), ids);
+    queuedRunRecovery(tenant, threadRef, viewer, ids, hidden) {
+      if (hidden && !ownsWebThread(threadRef, viewer)) return Promise.resolve({ settled: [], drafts: [], missing: [] });
+      return deps.runs.queuedRunRecovery(tenant, threadRef, personIds(viewer), ids, hidden);
     },
 
     async editQueuedRun(runId, text, expectedText, viewer) {
