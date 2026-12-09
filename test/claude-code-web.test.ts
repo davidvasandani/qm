@@ -1488,12 +1488,8 @@ try {
   const queuedAtDisable = await built.runs.get(pendingAtDisable);
   assert.ok(queuedAtDisable);
   assert.equal((await built.app.getRun(pendingAtDisable, "alice"))?.waitingForClaudeCode, true);
-  const savedReply = (
-    await built.runs.enqueue({
-      sessionId: pairedThread,
-      request: { ...queuedAtDisable.request, ...{ claudeCodeReplySaved: true } },
-    })
-  ).run;
+  const savedRequest = { ...queuedAtDisable.request, claudeCodeReplySaved: true };
+  const savedReply = (await built.runs.enqueue({ sessionId: pairedThread, request: savedRequest })).run;
   const savedStatus = await built.app.getRun(savedReply.id, "alice");
   assert.equal(savedStatus?.status, "pending");
   assert.equal(savedStatus.waitingForClaudeCode, undefined);
