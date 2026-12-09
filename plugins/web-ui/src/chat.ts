@@ -606,12 +606,16 @@ export function createChatSurface(
     return threadRef;
   }
 
-  function newChat(context?: { scopeId: string; name: string | null }, threadRef = freshThreadRef()): string {
+  function newChat(
+    context?: { scopeId: string; name: string | null },
+    threadRef = freshThreadRef(),
+    carryDraft = true,
+  ): string {
     if (ctx.ownsUrl) appState.currentView = "chats";
     renderSidebarTop();
     const user = appState.me?.user ?? "anon";
     const carriedKey = newChatDraftKey(user);
-    if (!draftSubmission(carriedKey)) {
+    if (carryDraft && !draftSubmission(carriedKey)) {
       const carried = storedDraft(carriedKey);
       const carriedFiles = storedDraftAttachments(carriedKey);
       if (carried || carriedFiles.length) {

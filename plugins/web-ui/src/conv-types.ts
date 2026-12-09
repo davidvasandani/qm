@@ -86,7 +86,7 @@ export interface ChatSurface {
   currentTurnOptions(): TurnOptions;
   refreshClaudeCodeRoute(force?: boolean, recoverConflict?: boolean): Promise<void>;
   turnRuntime(): TurnRuntime | null;
-  newChat(context?: { scopeId: string; name: string | null }, threadRef?: string): string;
+  newChat(context?: { scopeId: string; name: string | null }, threadRef?: string, carryDraft?: boolean): string;
   newTemporaryChat(): string;
   armFireAndForget(): void;
   useRegularChat(options?: { carryDraft?: boolean }): void;

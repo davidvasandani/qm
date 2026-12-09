@@ -704,3 +704,51 @@ test("switching a started Hidden Chat to the regular model carries its draft onl
     await h.close();
   }
 });
+
+test("switching to a regular chat keeps its draft separate from a carried new-chat draft", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    session,
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.openSession(session);
+    const conversation = h.visibleConversation();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    const attachment = { blobId: "source-file", name: "source.txt", sizeBytes: 4, mimetype: "text/plain" };
+    const carried = { ...attachment, blobId: "carried-file", name: "carried.txt" };
+    localStorage.setItem(
+      "web-ui:drafts",
+      JSON.stringify([["__new-chat__:tester", "Carried text", null, null, [carried]]]),
+    );
+    conversation.composer.state.draft = "Source text";
+    conversation.composer.loadRecoveredAttachments([attachment]);
+    conversation.redraw();
+    const button = Array.from(conversation.state.host?.querySelectorAll("button") ?? []).find(
+      (option) => option.textContent?.trim() === "Start regular chat",
+    );
+    assert.ok(button);
+    button.click();
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.equal(conversation.composer.state.draft, "Source text");
+    assert.equal(conversation.composer.state.attachments.length, 1);
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = JSON.parse(localStorage.getItem("web-ui:drafts") ?? "[]") as Array<
+      [string, string, unknown, unknown, unknown]
+    >;
+    assert.deepEqual(stored.find(([key]) => key === "__new-chat__:tester")?.[4], [carried]);
+    assert.deepEqual(stored.find(([key]) => key === conversation.state.threadRef)?.[4], [attachment]);
+  } finally {
+    await h.close();
+  }
+});

@@ -235,7 +235,12 @@ async function invoke(
           resolve(output);
         });
         child.send({ guidance: guidance?.trim() }, (error) => {
-          if (error && !stopped) stop(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
+          if (error && !stopped && child.pid) {
+            console.warn("[claude-code] supervisor IPC could not start", {
+              code: validatedErrorCode((error as NodeJS.ErrnoException).code) ?? "UNKNOWN",
+            });
+            stop(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
+          }
         });
         stdin!.on("error", () => undefined);
         return started.promise;
