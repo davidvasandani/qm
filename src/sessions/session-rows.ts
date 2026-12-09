@@ -35,6 +35,8 @@ export function sessionVisibleTo(viewer: { botActor?: boolean }, session: Pick<S
 }
 
 export function rowToSession(r: Record<string, unknown>): Session {
+  let claudeCodeChat = typeof r.claude_code_chat === "boolean" ? r.claude_code_chat : undefined;
+  if (claudeCodeChat === undefined && r.legacy_web_chat === true) claudeCodeChat = false;
   return {
     id: r.id as string,
     type: r.type as SessionType,
@@ -60,11 +62,7 @@ export function rowToSession(r: Record<string, unknown>): Session {
     ...(r.bot_work === true ? { botWork: true as const } : {}),
     ...(r.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(r.fire_and_forget === true ? { fireAndForget: true as const } : {}),
-    ...(typeof r.claude_code_chat === "boolean"
-      ? { claudeCodeChat: r.claude_code_chat }
-      : r.legacy_web_chat === true
-        ? { claudeCodeChat: false }
-        : {}),
+    ...(claudeCodeChat === undefined ? {} : { claudeCodeChat }),
     ...((r.slack_binding as { author?: unknown } | null)?.author
       ? { surfaceBinding: r.slack_binding as Session["surfaceBinding"] }
       : {}),
