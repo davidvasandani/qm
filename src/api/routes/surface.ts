@@ -1,3 +1,4 @@
+import { claudeCodeForTenant } from "../../config.ts";
 import { usesBrowserSession } from "./route.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../../model/claude-code-scope.ts";
@@ -1434,6 +1435,7 @@ async function getSurfaceConfig(ctx: ApiCtx): Promise<void> {
       ),
     }),
     externalSlackParticipants,
+    ...(claudeCodeForTenant(tenantOf(ctx).id) ? { claudeCodeProfileConfigured: true } : {}),
     ...(Object.keys(resolvedBranding).length ? { branding: resolvedBranding } : {}),
   });
 }

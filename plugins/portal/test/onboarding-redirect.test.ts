@@ -5,13 +5,32 @@ import type { AddressInfo } from "node:net";
 import { startWithFakeCore, type CoreHit } from "./fake-core.ts";
 
 let providerConfigured = false;
+const claudeTenant = "a2c8e6ec-dfa0-48cd-9813-8b1bee6465bc";
 
 const upstream = createServer((req: IncomingMessage, res) => {
   if (req.url?.startsWith("/v1/surface-config")) {
     res.writeHead(200, { "content-type": "application/json" });
     return void res.end(
-      JSON.stringify({ webuiModels: [], baseModel: "m", modelProviderConfigured: providerConfigured }),
+      JSON.stringify({
+        webuiModels: [],
+        baseModel: "m",
+        modelProviderConfigured: providerConfigured,
+        claudeCodeProfileConfigured: true,
+      }),
     );
+  }
+  if (req.url === "/me?chatEntry=1") {
+    const cookie = req.headers.cookie
+      ?.split(";")
+      .map((item) => item.trim())
+      .find((item) => item.startsWith("portal_session="));
+    const session = openSession(
+      cookie ? decodeURIComponent(cookie.slice("portal_session=".length)) : null,
+      sessionKey,
+      Date.now(),
+    );
+    res.writeHead(200, { "content-type": "application/json" });
+    return void res.end(JSON.stringify({ claudeCodeChat: session?.t === claudeTenant && session.sub === "U-owner" }));
   }
   if (req.url?.startsWith("/v1/admin/whoami")) {
     res.writeHead(200, { "content-type": "application/json" });
@@ -31,13 +50,13 @@ process.env.PORTAL_SESSION_SECRET = "onboarding-test-portal-secret";
 process.env.CORE_SIGNING_SECRET = "onboarding-test-core-secret";
 process.env.CORE_API_URL = upstreamUrl;
 
-const { deriveKey, seal } = await import("../src/session.ts");
+const { deriveKey, openSession, seal } = await import("../src/session.ts");
 const { base, close } = await startWithFakeCore();
 
 const sessionKey = deriveKey("onboarding-test-portal-secret", "portal.session.v1");
-function sessionCookie(sub: string): string {
+function sessionCookie(sub: string, t?: string): string {
   const now = Math.floor(Date.now() / 1000);
-  return `portal_session=${encodeURIComponent(seal({ k: "session", sub, org: "acme", iat: now, exp: now + 28800 }, sessionKey))}`;
+  return `portal_session=${encodeURIComponent(seal({ k: "session", sub, org: "acme", iat: now, exp: now + 28800, ...(t ? { t } : {}) }, sessionKey))}`;
 }
 
 test.after(() => {
@@ -102,6 +121,24 @@ test("owner role reaches onboarding redirect when unconfigured and is refused im
     body: JSON.stringify({ target: "U-member" }),
   });
   assert.equal(impRes.status, 403);
+});
+
+test("owner-only Claude Code reaches the portal with no regular model provider", async () => {
+  const navigate = (sub: string, tenant?: string, client?: string) =>
+    fetch(`${base}/`, {
+      headers: {
+        accept: "text/html",
+        cookie: sessionCookie(sub, tenant),
+        ...(client ? { "x-qm-client": client } : {}),
+      },
+      redirect: "manual",
+    });
+  const owner = await navigate("U-owner", claudeTenant);
+  assert.equal(owner.status, 200);
+  assert.equal(((await owner.json()) as CoreHit).lane, "shell");
+  assert.equal((await navigate("U-member", claudeTenant)).status, 503);
+  assert.equal((await navigate("U-owner")).status, 302);
+  assert.equal((await navigate("U-owner", claudeTenant, "desktop")).status, 302);
 });
 
 test("once a provider is configured, admin HTML navigation reaches the web UI again", async () => {

@@ -258,6 +258,16 @@ try {
   const ownerModel = (await owner.json()) as { modelAuthConnected: boolean; claudeCodeChat: boolean };
   assert.equal(ownerModel.modelAuthConnected, false);
   assert.equal(ownerModel.claudeCodeChat, true);
+  const chatEntry = async (user: string, client?: "desktop") => {
+    const response = await fetch(`${url}/me?chatEntry=1`, {
+      headers: { cookie: browserSessionCookie(user), ...(client ? { "x-qm-client": client } : {}) },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual(await chatEntry("alice"), { claudeCodeChat: true });
+  assert.deepEqual(await chatEntry("bob"), { claudeCodeChat: false });
+  assert.deepEqual(await chatEntry("alice", "desktop"), { claudeCodeChat: false });
   const native = await fetch(`${url}/me`, {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });

@@ -56,6 +56,9 @@ async function me(ctx: ApiCtx): Promise<void> {
   const config = deps.web?.me;
   if (!actor || !config) return sendJson(res, 404, { error: "not_found" });
   const user = actor.p;
+  const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
+  const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
+  if (ctx.url.searchParams.get("chatEntry") === "1") return sendJson(res, 200, { claudeCodeChat: claudeCode });
   const [permissions, slack, slackInstalled, auth, branding, starters, teammate, hasSentWebMessage] = await Promise.all(
     [
       permissionsOf(ctx, user),
@@ -70,8 +73,6 @@ async function me(ctx: ApiCtx): Promise<void> {
         .catch(swallowAs("web: /me web message history", true)),
     ],
   );
-  const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
-  const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
   const modelAuthConnected = auth.connections.some(
     (connection) => !auth.account || auth.account === "personal" || auth.account === connection.provider,
   );

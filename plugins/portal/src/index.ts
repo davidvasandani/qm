@@ -1,3 +1,4 @@
+import { clientSurfaceOf } from "../../chassis/src/client-surface.ts";
 import {
   DESKTOP_LAUNCH_SCRIPT,
   DESKTOP_LAUNCH_SCRIPT_HASH,
@@ -153,10 +154,12 @@ const surfaceConfigs = createSurfaceConfigs(NEUTRAL_ACCENT, async (tenant, sub) 
   const body = (await r.json()) as {
     branding?: { accent?: unknown; selfLabel?: unknown };
     modelProviderConfigured?: unknown;
+    claudeCodeProfileConfigured?: unknown;
   };
   return {
     ...(typeof body.branding?.accent === "string" ? { accent: body.branding.accent } : {}),
     ...(typeof body.branding?.selfLabel === "string" ? { selfLabel: body.branding.selfLabel } : {}),
+    ...(body.claudeCodeProfileConfigured === true ? { claudeCodeProfileConfigured: true as const } : {}),
     ...(typeof body.modelProviderConfigured === "boolean"
       ? { modelProviderConfigured: body.modelProviderConfigured }
       : {}),
@@ -1136,18 +1139,6 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     });
   }
 
-  const settingsPath = pathname === "/settings" || pathname.startsWith("/settings/");
-  if (method === "GET" && wantsHtml(req) && !settingsPath) {
-    await surfaceConfigs.refresh(session.t, session.sub);
-    if (surfaceConfigs.modelProviderConfigured(session.t) === false) {
-      if (await isAdmin(session.sub, session.t)) {
-        res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
-        return void res.end();
-      }
-      return sendHtml(res, 503, notConfiguredHtml());
-    }
-  }
-
   const carried = storedSession(req);
   const named = carried && !carried.name && session.name ? { ...carried, name: session.name } : null;
   const handedOver = carried ? named : session;
@@ -1158,8 +1149,37 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       `portal_session=${encodeURIComponent(seal(handedOver, sessionKey))}`,
     ].join("; ");
   }
+  const settingsPath = pathname === "/settings" || pathname.startsWith("/settings/");
+  if (method === "GET" && wantsHtml(req) && !settingsPath) {
+    await surfaceConfigs.refresh(session.t, session.sub);
+    if (
+      surfaceConfigs.modelProviderConfigured(session.t) === false &&
+      !(surfaceConfigs.claudeCodeProfileConfigured(session.t) && (await hasClaudeCodeChatEntry(req)))
+    ) {
+      if (await isAdmin(session.sub, session.t)) {
+        res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
+        return void res.end();
+      }
+      return sendHtml(res, 503, notConfiguredHtml());
+    }
+  }
+
   if (core?.serves(method, pathname)) return core.handle(withoutInternalHeaders(req), res);
   return core ? core.shell(withoutInternalHeaders(req), res) : json(res, 404, { error: "not_found" });
+}
+
+async function hasClaudeCodeChatEntry(req: IncomingMessage): Promise<boolean> {
+  if (!req.headers.cookie || clientSurfaceOf(req.headers) !== "browser") return false;
+  try {
+    const response = await fetch(`${CORE}/me?chatEntry=1`, {
+      headers: { cookie: req.headers.cookie },
+      signal: AbortSignal.timeout(2_000),
+    });
+    return response.ok && ((await response.json()) as { claudeCodeChat?: unknown }).claudeCodeChat === true;
+  } catch (error) {
+    console.warn(`[portal] Claude Code chat entry check failed: ${errMessage(error)}`);
+    return false;
+  }
 }
 
 function withoutInternalHeaders(req: IncomingMessage): IncomingMessage {

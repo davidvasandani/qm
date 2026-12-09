@@ -4,12 +4,14 @@ export interface SurfaceConfig {
   accent?: string;
   selfLabel?: string;
   modelProviderConfigured?: boolean;
+  claudeCodeProfileConfigured?: true;
 }
 
 interface Entry {
   accent: string;
   selfLabel?: string | undefined;
   modelProviderConfigured: boolean | undefined;
+  claudeCodeProfileConfigured?: true;
   nextAt: number;
   inflight: Promise<void> | null;
 }
@@ -34,6 +36,7 @@ export function createSurfaceConfigs(
     e.accent = body.accent ?? neutralAccent;
     e.selfLabel = body.selfLabel;
     e.modelProviderConfigured = body.modelProviderConfigured;
+    e.claudeCodeProfileConfigured = body.claudeCodeProfileConfigured;
     e.nextAt = Date.now() + (e.modelProviderConfigured === false ? 5_000 : 30_000);
   }
   return {
@@ -49,6 +52,8 @@ export function createSurfaceConfigs(
     },
     accent: (tenant?: string): string => entries.get(tenant ?? "")?.accent ?? neutralAccent,
     selfLabel: (tenant?: string): string | undefined => entries.get(tenant ?? "")?.selfLabel,
+    claudeCodeProfileConfigured: (tenant?: string): boolean =>
+      entries.get(tenant ?? "")?.claudeCodeProfileConfigured === true,
     modelProviderConfigured: (tenant?: string): boolean | undefined =>
       entries.get(tenant ?? "")?.modelProviderConfigured,
   };
