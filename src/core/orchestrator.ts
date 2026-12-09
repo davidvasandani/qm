@@ -1,11 +1,15 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { handleClaudeCodeTurn } from "./orchestrator/claude-code-turn.ts";
+import {
+  applyClaudeCodeApprovalDecisions,
+  handleClaudeCodeTurn,
+  holdClaudeCodeInput,
+  recoveredClaudeCodeApproval,
+} from "./orchestrator/claude-code-turn.ts";
 import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
-  claudeCodeApprovalDigest,
   isPersonalClaudeCodeSession,
   isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
@@ -1083,23 +1087,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         ...new Set([...shownPeople.map((p) => p.name), ...unscreenedCredentials.map((c) => c.label)]),
       ].sort();
       const approvalSession = input.approval ? storedSession : null;
-      const recoveredClaudeApproval = !!(
-        claudeCode &&
-        approvalSession &&
-        !approvalRecord &&
-        input.runId &&
-        (input.attempt ?? 1) > 1 &&
-        input.approval?.approved &&
-        (await deps.sessions.getItems(approvalSession.id, { turnId: input.runId })).some(
-          (item) =>
-            item.kind === "ElicitationResponse" &&
-            item.approved === true &&
-            item.elicitId === input.approval?.requestId &&
-            item.body.command === "security-screen" &&
-            item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
-            samePerson(item.author, actor.id),
-        )
-      );
+      const recoveredClaudeApproval =
+        !!claudeCode && !approvalRecord && recoveredClaudeCodeApproval(input, actor.id, priorClaudeItems);
       const heldPeople = new Set(approvalRecord?.people);
       const approvalReplaysFlaggedRequest =
         !!approvalRecord?.request &&
@@ -1220,7 +1209,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         writer: SessionWriter,
         approvedChatInput?: ApprovedChatInput,
       ) => {
-        const turn: ApprovalDecisionTurn = {
+        return applyClaudeCodeApprovalDecisions({
           approvedChatInput,
           deps,
           input,
@@ -1233,12 +1222,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           audit,
           withManagedRosterVersion,
           mirrorRunActivity,
-          commandUses: new Map(),
-          approvedCalls: [],
-          turnEvents: [],
-          setReleasedToolOutput: () => undefined,
-        };
-        return applyTurnApprovals(turn, createApprovalDecisions(turn));
+        });
       };
       if (flaggedScreenedInput) {
         let type: SessionType = "channel";
@@ -1294,18 +1278,19 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               );
             let approval: PendingApproval | null;
             if (claudeCode && claudeSignal) {
-              approval = await withPrivateClaudeCodeSession(
-                deps,
-                tenant,
-                session.id,
-                scopeId,
-                actor.id,
-                claudeSignal,
-                async () => {
-                  if (input.declinePendingApprovals && !input.approval)
-                    await applyClaudeCodeApprovals(session, routeWriter);
-                  return holdInput(true);
+              approval = await holdClaudeCodeInput(
+                {
+                  deps,
+                  tenant,
+                  scopeId,
+                  actorId: actor.id,
+                  signal: claudeSignal,
+                  input,
+                  applyApprovals: applyClaudeCodeApprovals,
                 },
+                session,
+                routeWriter,
+                () => holdInput(true),
               );
               if (!approval)
                 return {

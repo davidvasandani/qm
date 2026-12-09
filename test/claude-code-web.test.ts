@@ -1379,6 +1379,9 @@ try {
   const heldWithoutHistory = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
   const approvalWithoutHistory = heldWithoutHistory.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalWithoutHistory);
+  const heldWithReplyCheck = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
+  const approvalWithReplyCheck = heldWithReplyCheck.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(approvalWithReplyCheck);
   await built.budget.record(testTenant, "alice", 2_000);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
@@ -1386,6 +1389,18 @@ try {
   const meteredScreenOverBudget = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.match(meteredScreenOverBudget.result?.reason ?? "", /could not screen/i);
   assert.equal(meteredScreenOverBudget.result?.refusalKind, "claude_code_unsent");
+  if (built.decisions) {
+    const decisionsBeforeBudgetCheck = checks;
+    const refusedReplyCheck = await post("alice", { approved: true }, `/api/approvals/${approvalWithReplyCheck}`).then(
+      waitFor,
+    );
+    assert.equal(refusedReplyCheck.result?.status, "refused");
+    assert.match(refusedReplyCheck.result?.reason ?? "", /reply check.*budget is exhausted/i);
+    assert.equal(checks, decisionsBeforeBudgetCheck);
+    const [rule] = await built.decisions.rules(testTenant, "turn_end");
+    assert.ok(rule);
+    await built.decisions.saveRule(testTenant, { ...rule, mode: "observe" }, { actorId: "alice" });
+  }
   const approvedWithoutScreening = await post(
     "alice",
     { approved: true },

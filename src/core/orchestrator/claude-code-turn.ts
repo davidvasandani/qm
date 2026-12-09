@@ -16,7 +16,8 @@ import {
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../../model/claude-code-history.ts";
-import { withPrivateClaudeCodeSession } from "../../model/claude-code-scope.ts";
+import { samePerson } from "../../directory/person.ts";
+import { claudeCodeApprovalDigest, withPrivateClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import {
   MAX_SCREEN_CHARS,
   type ResolvedSecurityPolicy,
@@ -32,13 +33,14 @@ import { countTokens } from "../../util/tokens.ts";
 import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
+import { applyTurnApprovals, createApprovalDecisions, type ApprovalDecisionTurn } from "./approvals.ts";
 import type { turnGuidance } from "./reply-check.ts";
 import type { OrchestratorDeps, OrchestratorInput } from "./types.ts";
 
 interface ClaudeCodeTurn {
   deps: Pick<
     OrchestratorDeps,
-    "sessions" | "advisoryLock" | "runs" | "securityScreener" | "securityScreenTimeoutMs" | "replyCheck"
+    "sessions" | "advisoryLock" | "runs" | "securityScreener" | "securityScreenTimeoutMs" | "replyCheck" | "budget"
   >;
   input: OrchestratorInput;
   claudeCode: NonNullable<ReturnType<typeof claudeCodeForTenant>>;
@@ -67,6 +69,57 @@ interface ClaudeCodeTurn {
   ) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
+}
+
+export function recoveredClaudeCodeApproval(input: OrchestratorInput, actorId: string, items: readonly Item[]) {
+  const approval = input.approval;
+  return (
+    !!approval?.approved &&
+    (input.attempt ?? 1) > 1 &&
+    items.some(
+      (item) =>
+        item.kind === "ElicitationResponse" &&
+        item.approved === true &&
+        item.elicitId === approval.requestId &&
+        item.body.command === "security-screen" &&
+        item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
+        samePerson(item.author, actorId),
+    )
+  );
+}
+
+export function applyClaudeCodeApprovalDecisions(
+  context: Omit<ApprovalDecisionTurn, "commandUses" | "approvedCalls" | "turnEvents" | "setReleasedToolOutput">,
+) {
+  const turn: ApprovalDecisionTurn = {
+    ...context,
+    commandUses: new Map(),
+    approvedCalls: [],
+    turnEvents: [],
+    setReleasedToolOutput: () => undefined,
+  };
+  return applyTurnApprovals(turn, createApprovalDecisions(turn));
+}
+
+export async function holdClaudeCodeInput<T>(
+  context: Pick<ClaudeCodeTurn, "deps" | "tenant" | "scopeId" | "actorId" | "signal" | "input" | "applyApprovals">,
+  session: Session,
+  writer: SessionWriter,
+  hold: () => Promise<T>,
+) {
+  return withPrivateClaudeCodeSession(
+    context.deps,
+    context.tenant,
+    session.id,
+    context.scopeId,
+    context.actorId,
+    context.signal,
+    async () => {
+      if (context.input.declinePendingApprovals && !context.input.approval)
+        await context.applyApprovals(session, writer);
+      return hold();
+    },
+  );
 }
 
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {
@@ -273,10 +326,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         }),
       signal,
     );
+    const replyCheckWithinBudget = async () => (await deps.budget?.check(tenant, actorId))?.allowed !== false;
+    const replyCheckBudgetRefusal: TurnResult = {
+      status: "refused",
+      sessionId: session.id,
+      reason: "QM's reply check requires metered model access. The user budget is exhausted.",
+    };
     let reply = pgTextSafe(await ask(prepared));
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
       for (;;) {
+        if (!(await withAbort(replyCheckWithinBudget, signal))) return replyCheckBudgetRefusal;
         const verdict = await withAbort(() => replyCheck.check(reply), signal);
         if (!verdict) break;
         const prompt =
@@ -296,7 +356,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       }
     }
     if (replyCheck && !replyCheck.enforce)
-      void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
+      void withAbort(async () => {
+        if (await replyCheckWithinBudget()) {
+          signal.throwIfAborted();
+          await replyCheck.check(reply);
+        }
+      }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
     const historyNotice = [
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
