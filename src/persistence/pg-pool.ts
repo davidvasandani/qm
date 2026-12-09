@@ -498,12 +498,20 @@ function sqlMigration(id: string, file: string, replaces?: string): PgMigration 
 }
 
 export function dbMigrations({ vector = false } = {}): PgMigration[] {
-  const files = readdirSync(new URL("migrations/", DB_DIR))
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
+  const filenames = readdirSync(new URL("migrations/", DB_DIR));
+  const files = filenames.filter((name) => name.endsWith(".sql")).sort();
+  const replacements = new Set(filenames.filter((name) => name.endsWith(".replaces")));
   return [
     { ...sqlMigration("schema", "schema.sql", "schema-replaces.txt"), checksum: "current" },
-    ...files.map((name) => sqlMigration(`migrations/${name.slice(0, -4)}`, `migrations/${name}`)),
+    ...files.map((name) => {
+      const id = name.slice(0, -4);
+      const replaces = `${id}.replaces`;
+      return sqlMigration(
+        `migrations/${id}`,
+        `migrations/${name}`,
+        replacements.has(replaces) ? `migrations/${replaces}` : undefined,
+      );
+    }),
     ...(vector ? [sqlMigration("vector", "vector.sql", "vector-replaces.txt")] : []),
   ];
 }

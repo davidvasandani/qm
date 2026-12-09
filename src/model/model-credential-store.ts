@@ -27,6 +27,7 @@ interface ModelCredentialStatus {
   provider: ModelProvider;
   configured: boolean;
   source: "admin" | "environment" | "absent";
+  anthropicKeyClassification?: "pending" | "metered" | "subscription";
   updatedAt?: number;
   updatedBy?: string;
 }
@@ -147,11 +148,17 @@ export function createModelCredentialStore(input: {
               ? saved.disabled !== true && saved.legacyClaudeSubscription === false
               : Boolean(usableAnthropicKey(input.fallback?.anthropic?.trim(), false));
           }
+          let anthropicKeyClassification: ModelCredentialStatus["anthropicKeyClassification"];
+          if (provider === "anthropic" && !saved?.disabled && saved?.secretEnc) {
+            if (saved.legacyClaudeSubscription === undefined) anthropicKeyClassification = "pending";
+            else anthropicKeyClassification = saved.legacyClaudeSubscription ? "subscription" : "metered";
+          }
           if (saved)
             return {
               provider,
               configured: configured ?? !saved.disabled,
               source: "admin",
+              ...(anthropicKeyClassification ? { anthropicKeyClassification } : {}),
               updatedAt: saved.updatedAt,
               updatedBy: saved.updatedBy,
             };

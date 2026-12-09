@@ -14,6 +14,10 @@ at startup.
 database that recorded all of them adopts `schema.sql` without running it. One that recorded
 only some must first be upgraded with the last release that shipped them.
 
+A migration can use a sibling `.replaces` file listing earlier migration IDs, one per line.
+A database with all of those IDs records the replacement without running its SQL. Any subsequent
+migrations must bring the earlier and replacement paths to the same final schema.
+
 ## Adding a change
 
 1. Add `db/migrations/NNNN-what-it-does.sql`, numbered after the last file.

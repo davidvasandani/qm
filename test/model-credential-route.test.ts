@@ -666,8 +666,16 @@ test("legacy credential classification backfills the marker after one secret rea
       async delete() {},
     }),
   });
+  assert.equal(
+    (await credentials.statuses()).find(({ provider }) => provider === "anthropic")?.anthropicKeyClassification,
+    "pending",
+  );
   await credentials.backfillLegacyAnthropicCredential();
   await credentials.backfillLegacyAnthropicCredential();
+  assert.equal(
+    (await credentials.statuses()).find(({ provider }) => provider === "anthropic")?.anthropicKeyClassification,
+    "subscription",
+  );
   assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, true);
   assert.equal((await credentials.availability()).anthropic, true);
   process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";

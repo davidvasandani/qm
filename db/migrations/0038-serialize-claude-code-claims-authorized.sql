@@ -163,7 +163,11 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
     AS $$
       WITH expired AS (
         SELECT pending.tenant_id, pending.id FROM runs pending
-        WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+        WHERE (SELECT has_table_privilege(
+          COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
+          'public.runs',
+          'UPDATE'
+        )) AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
           AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
         ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
         FOR UPDATE SKIP LOCKED LIMIT 100
@@ -177,6 +181,8 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
       SELECT settled.tenant_id, settled.id FROM settled
     $$;
 
+
+REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(bigint, bigint) FROM PUBLIC;
 
 CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
