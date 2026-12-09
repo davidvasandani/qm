@@ -1398,7 +1398,7 @@ function turnRequestBody(
     ...(desktopName ? { desktopName } : {}),
     text,
     threadRef,
-    ...(model === "claude-code" ? { automaticClaudeCode: true } : {}),
+    expectedChatRoute: model === "claude-code" ? "claude-code" : "regular",
     ...(thinkingLevel && model && model !== "claude-code" ? { model, thinkingLevel } : {}),
     ...(typeof turnOptions.fastMode === "boolean" ? { fastMode: turnOptions.fastMode } : {}),
     ...(timezone ? { timezone } : {}),
@@ -1758,6 +1758,8 @@ function applyRun(
   }
   if (!paused && !quiet && (run.status === "failed" || (res && res.status !== "ok"))) {
     if (res?.refusalKind === "project_version_changed") (partial as AssistantWork).sendBlocked = "resend";
+    if (res?.refusalKind === "claude_code_route_changed")
+      (partial as AssistantWork).sendBlocked = "claude_code_route_changed";
     fail(stream, partial, userFacingFailureText(res ?? { status: "failed" }));
     return "terminal";
   }

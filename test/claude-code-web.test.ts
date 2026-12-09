@@ -193,6 +193,9 @@ try {
     assert.equal(response.status, 200, await response.clone().text());
     return ((await response.json()) as { claudeCode?: string }).claudeCode;
   };
+  const mismatchedRegular = await post("alice", { expectedChatRoute: "regular" });
+  assert.equal(mismatchedRegular.status, 409);
+  assert.match(await mismatchedRegular.text(), /claude_code_route_changed/);
   const authChecks = join(home, "auth-checks");
   await built.config.setIndividualModelAuth(true);
   const owner = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
@@ -446,6 +449,7 @@ try {
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
   const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });
+  const queuedWithExpectation = await post("alice", { threadRef: newMixedThread, expectedChatRoute: "claude-code" });
   const pinnedFirstThread = claimThread();
   const firstCli = await post("alice", { threadRef: pinnedFirstThread });
   const secondRegularResponse = await post("alice", { threadRef: pinnedFirstThread, regularChat: true });
@@ -458,6 +462,8 @@ try {
   assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
   assert.equal(secondRegular.result?.status, "ok");
   assert.notEqual(secondRegular.result?.reply, "reply from CLI");
+  const lostRoute = await waitFor(queuedWithExpectation);
+  assert.equal(lostRoute.result?.refusalKind, "claude_code_route_changed");
   const [pinnedFirst, refusedRegular] = await Promise.all([waitFor(firstCli), waitFor(secondRegularResponse)]);
   assert.equal(pinnedFirst.result?.reply, "reply from CLI");
   assert.equal(refusedRegular.result?.status, "refused");
@@ -633,7 +639,7 @@ try {
   assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
   assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);
   assert.equal((await post("alice", staleSelection)).status, 403);
-  const staleAutomatic = await post("alice", { threadRef: legacyThread, automaticClaudeCode: true });
+  const staleAutomatic = await post("alice", { threadRef: legacyThread, expectedChatRoute: "claude-code" });
   assert.equal(staleAutomatic.status, 409);
   assert.match(await staleAutomatic.text(), /claude_code_route_changed/);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);

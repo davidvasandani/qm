@@ -5,7 +5,7 @@ import { harness, runtimeConfig, SESSION, settle } from "./deep-link-boot-fixtur
 for (const regularModels of [false, true]) {
   test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
     let routeUnavailable = true;
-    let submitted: { model?: string; automaticClaudeCode?: boolean } | undefined;
+    let submitted: { model?: string; expectedChatRoute?: string } | undefined;
     const h = await harness({
       path: "/",
       listSessions: [],
@@ -69,7 +69,7 @@ for (const regularModels of [false, true]) {
       assert.ok(h.requests.includes("/api/turn"));
       assert.ok(submitted);
       assert.equal(submitted.model, undefined);
-      assert.equal(submitted.automaticClaudeCode, true);
+      assert.equal(submitted.expectedChatRoute, "claude-code");
       await settle(() => composer.state.agent?.state.isStreaming === false);
     } finally {
       await h.close();

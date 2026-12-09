@@ -289,7 +289,9 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
   const browser = turn.clientSurface === "browser" && usesBrowserSession(ctx.req, { browser: "embed" });
-  const automaticClaudeCode = p.automaticClaudeCode === true && !turn.model;
+  const expectedChatRoute =
+    p.expectedChatRoute === "claude-code" || p.expectedChatRoute === "regular" ? p.expectedChatRoute : undefined;
+  const automaticClaudeCode = expectedChatRoute === "claude-code" && !turn.model;
   if (
     turn.model === AUTOMATIC_CLAUDE_CODE_MODEL ||
     (!browser && (automaticClaudeCode || isClaudeCodeModel(turn.model)))
@@ -322,17 +324,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       message: "Claude Code is unavailable for this chat.",
     });
   const ownerClaudeCode = claudeRoute === "configured";
+  if ((expectedChatRoute === "regular" && ownerClaudeCode) || (expectedChatRoute === "claude-code" && !ownerClaudeCode))
+    return sendJson(ctx.res, 409, {
+      error: "claude_code_route_changed",
+      message: "This chat’s model changed. Review the current model before sending again.",
+    });
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
-  if (!ownerClaudeCode) {
-    if (automaticClaudeCode) {
-      return sendJson(ctx.res, 409, {
-        error: "claude_code_route_changed",
-        message: "This chat’s model changed. Review the current model before sending again.",
-      });
-    }
-    return submitTurn(ctx, turn);
-  }
+  if (!ownerClaudeCode) return submitTurn(ctx, turn);
   return submitTurn(
     ctx,
     {

@@ -693,7 +693,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         storedSession &&
         isPinnedPrivateClaudeCodeChat(storedSession, storedSession.scopeId)
       )
-        return { status: "refused", reason: "Start a new chat for this request. This chat uses Claude Code." };
+        return {
+          status: "refused",
+          refusalKind: "claude_code_route_changed",
+          reason: "Start a new chat for this request. This chat uses Claude Code.",
+        };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
       const priorClaudeItems =
         wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat && input.runId
@@ -761,7 +765,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           !storedSession ||
           !isPersonalClaudeCodeSession(storedSession, scopeId))
       )
-        return { status: "refused", reason: "This conversation already uses its original chat model." };
+        return {
+          status: "refused",
+          refusalKind: "claude_code_route_changed",
+          reason: "This chat’s model changed. Review the current model before sending again.",
+        };
       const admissionRefusal = await admitAudienceAndBudget(
         tenant,
         deps,
