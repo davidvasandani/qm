@@ -2625,7 +2625,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     },
     restoreQueuedSend: (texts, refs, reason, routeChanged) => {
       const { kept, note } = mergeStagedAttachments(composerState.attachments, refs.map(recoveredAttachment));
-      if (note) return false;
+      if (note) {
+        composerState.error = "A refused message has files waiting. Make room in this draft to recover them.";
+        ctx.chat.drawActiveChat();
+        return false;
+      }
       const draft = composerState.draft;
       const included = `\n${draft}\n`;
       const missing = texts.filter((text) => !included.includes(`\n${text}\n`));

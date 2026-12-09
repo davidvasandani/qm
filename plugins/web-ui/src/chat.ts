@@ -238,6 +238,7 @@ import {
   isRegularDraft,
   markRegularDraft,
   queuedRecoveryIds,
+  forgottenQueuedRecoveryIds,
   updateQueuedRecovery,
   newChatDraftKey,
   saveDraft,
@@ -1359,7 +1360,10 @@ export function createChatSurface(
       updateQueuedRecovery(
         threadRef,
         active.queued.map((run) => run.runId),
-        active.recovery?.settled.filter((id) => !unsaved.has(id)),
+        [
+          ...(active.recovery?.settled.filter((id) => !unsaved.has(id)) ?? []),
+          ...forgottenQueuedRecoveryIds(threadRef, active.recovery?.missing ?? []),
+        ],
       );
     ctx.composer.setQueuedRuns(threadRef, active.queued);
   }

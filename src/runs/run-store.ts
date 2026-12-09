@@ -10,6 +10,7 @@ import { sleep } from "../util/async.ts";
 type RunStatus = "pending" | "running" | "done" | "failed";
 
 export interface QueuedRunRecovery {
+  missing: string[];
   settled: string[];
   drafts: Array<{
     id: string;

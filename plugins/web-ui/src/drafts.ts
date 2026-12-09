@@ -1,6 +1,7 @@
 import type { CoreAttachment } from "./core-bridge.ts";
 
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
+const UNMATCHED_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
@@ -27,12 +28,12 @@ export function clearAllDrafts(): void {
   }
 }
 
-function queuedRecoveryEntries(): Array<[string, string]> {
+function queuedRecoveryEntries(): Array<[string, string, number?]> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(QUEUED_RECOVERY_KEY) ?? "[]");
     if (Array.isArray(saved))
       return saved.filter(
-        (entry): entry is [string, string] =>
+        (entry): entry is [string, string, number?] =>
           Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string",
       );
   } catch {
@@ -52,12 +53,24 @@ export function updateQueuedRecovery(threadRef: string, add: readonly string[], 
   const entries = queuedRecoveryEntries();
   const changed = new Set([...add, ...remove]);
   const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
-  for (const id of add) next.push([threadRef, id]);
+  for (const id of add) {
+    const existing = entries.find(([thread, token]) => thread === threadRef && token === id);
+    next.push(existing ?? [threadRef, id, Date.now()]);
+  }
   try {
     localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next));
   } catch {
     void 0;
   }
+}
+
+export function forgottenQueuedRecoveryIds(threadRef: string, missing: readonly string[]): string[] {
+  if (!missing.length) return [];
+  const absent = new Set(missing);
+  const cutoff = Date.now() - UNMATCHED_SEND_RETENTION_MS;
+  return queuedRecoveryEntries().flatMap(([thread, id, createdAt]) =>
+    thread === threadRef && absent.has(id) && typeof createdAt === "number" && createdAt <= cutoff ? [id] : [],
+  );
 }
 
 function loadDrafts(): Map<string, Draft> {

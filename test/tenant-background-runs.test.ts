@@ -257,6 +257,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       assert.equal(expired?.result?.refusalKind, undefined);
       assert.match(expired?.result?.reason ?? "", /saved turn expired/);
       assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [saved.id]), {
+        missing: [],
         settled: [saved.id],
         drafts: [],
       });

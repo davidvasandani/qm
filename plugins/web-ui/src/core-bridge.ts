@@ -678,6 +678,7 @@ export interface ActiveRun {
   run: RunPoll | null;
   queued: QueuedRun[];
   recovery?: {
+    missing: string[];
     settled: string[];
     drafts: Array<{ id: string; text: string; attachments?: CoreAttachment[]; reason?: string; routeChanged: boolean }>;
   };
@@ -1221,6 +1222,7 @@ export async function activeRunForThread(threadRef: string, recover: readonly st
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
   const recovery = r.recovery && {
     settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),
+    missing: [r, ...later].flatMap((part) => part.recovery?.missing ?? []),
     drafts: [r, ...later].flatMap((part) => part.recovery?.drafts ?? []),
   };
   return { ...live, queued: r.queued ?? [], recovery };

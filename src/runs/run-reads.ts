@@ -106,14 +106,14 @@ export function createRunReads(
         ),
       );
       const rows = await pg.forTenant(tenant).q(
-        `SELECT id, status, request::jsonb->>'idempotencyKey' AS key,
+        `SELECT id, status, idempotency_key AS key,
            CASE WHEN NOT qm_run_saved_chat_input(runs) AND result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
              THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
            request::jsonb->'attachments' AS attachments,
            result::jsonb->>'reason' AS reason,
            result::jsonb->>'refusalKind' AS "refusalKind"
          FROM runs WHERE tenant_id = $1 AND session_id = $2
-           AND (id = ANY($3::text[]) OR request::jsonb->>'idempotencyKey' = ANY($5::text[]))
+           AND (id = ANY($3::text[]) OR idempotency_key = ANY($5::text[]))
            AND request::jsonb#>>'{actor,id}' = ANY($4::text[])`,
         [tenant.id, threadRef, ids, actorIds, [...keys.keys()]],
       );
@@ -141,7 +141,7 @@ export function createRunReads(
           routeChanged: refusalKind === "claude_code_route_changed",
         });
       }
-      return { settled, drafts: [...drafts.values()] };
+      return { settled, missing: nonces.filter((nonce) => !matched.has(nonce)), drafts: [...drafts.values()] };
     },
 
     async list({
