@@ -179,6 +179,24 @@ test("a full storage quota never erases an earlier persisted generated draft", (
   assert.equal(store.get("web-ui:drafts"), original);
 });
 
+test("an oversized edit keeps the previous saved draft and lets other drafts persist", () => {
+  const saved = "Previously saved generated content";
+  saveDraft("generated", saved, true);
+  flushDrafts();
+  quota = 512;
+  const edited = saved.repeat(100);
+  saveDraft("generated", edited, true);
+  saveDraft("unrelated", "This draft still saves");
+  flushDrafts();
+
+  assert.equal(storedDraft("generated"), edited);
+  assert.equal(draftFullyPersisted("generated", edited), false);
+  assert.equal(draftFullyPersisted("unrelated", "This draft still saves"), true);
+  store.set("web-ui:drafts", store.get("web-ui:drafts") + " ");
+  assert.equal(storedDraft("generated"), saved);
+  assert.equal(storedDraft("unrelated"), "This draft still saves");
+});
+
 test("a recovered run identifier remains with the draft across reload and editing", () => {
   saveDraft("recover", "same text", false, true, [], ["run-one"]);
   assert.equal(draftFullyPersisted("recover", "same text", [], ["run-one"]), true);

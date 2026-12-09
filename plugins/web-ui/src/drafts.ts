@@ -131,19 +131,18 @@ function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
   const entries = [...cache];
-  const omitted = new Set<string>();
+  const fallback = new Map<string, unknown[]>();
+  const serialize = (key: string, draft: Draft, text = draft.text) => [
+    key,
+    text,
+    draft.regular,
+    draft.generated,
+    draft.attachments,
+    draft.recoveredIds,
+    draft.submission,
+  ];
   const save = () => {
-    const raw = JSON.stringify(
-      entries.map(([key, draft]) => [
-        key,
-        omitted.has(key) ? "" : draft.text,
-        draft.regular,
-        draft.generated,
-        draft.attachments,
-        draft.recoveredIds,
-        draft.submission,
-      ]),
-    );
+    const raw = JSON.stringify(entries.map(([key, draft]) => fallback.get(key) ?? serialize(key, draft)));
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
   };
@@ -153,18 +152,31 @@ function persistNow(): void {
   } catch (error) {
     if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
   }
-  let savedText = new Map<string, string>();
+  const saved = new Map<string, unknown[]>();
   try {
-    savedText = new Map(JSON.parse(cachedRaw ?? "[]") as Array<[string, string]>);
+    const previous: unknown = JSON.parse(cachedRaw ?? "[]");
+    if (Array.isArray(previous))
+      for (const entry of previous)
+        if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string")
+          saved.set(entry[0], entry);
   } catch {
     void 0;
   }
   const candidates = entries
-    .filter(([key, draft]) => draft.generated && draft.text && !savedText.get(key))
-    .map(([key, draft]) => ({ key, size: draft.text.length }))
-    .sort((a, b) => b.size - a.size);
-  for (const { key } of candidates) {
-    omitted.add(key);
+    .filter(([, draft]) => draft.generated && draft.text)
+    .map(([key, draft]) => {
+      const last = saved.get(key);
+      const savedText = last?.[1];
+      return {
+        key,
+        entry: last ?? serialize(key, draft, ""),
+        growth: draft.text.length - (typeof savedText === "string" ? savedText.length : 0),
+      };
+    })
+    .filter(({ growth }) => growth > 0)
+    .sort((a, b) => b.growth - a.growth);
+  for (const { key, entry } of candidates) {
+    fallback.set(key, entry);
     try {
       save();
       return;
