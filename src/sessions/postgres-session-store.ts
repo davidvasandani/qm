@@ -6,7 +6,6 @@ import {
   ChatRouteConflict,
   EphemeralChatDiscarded,
   ephemeralDiscardLockKey,
-  ephemeralDiscardOverflowKey,
   sessionPrivacyLockKey,
 } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
@@ -536,28 +535,22 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
             JSON.stringify(["unstarted-ephemeral-discard", tenant.id, unstartedOwner]),
           ]);
-        const result = await client.query(
+        await client.query(
           `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
-           SELECT $1, $2, $3, $4::text
-           WHERE $4::text IS NULL
-             OR EXISTS (SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2)
-             OR NOT EXISTS (
-               SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND unstarted_owner = $4
-               OFFSET 99 LIMIT 1
-             )
+           VALUES ($1, $2, $3, $4)
            ON CONFLICT (tenant_id, thread_ref) DO UPDATE
-             SET discarded_at = CASE WHEN excluded.unstarted_owner IS NULL
-               THEN excluded.discarded_at ELSE ephemeral_chat_discards.discarded_at END
-           RETURNING thread_ref`,
+             SET discarded_at = excluded.discarded_at, unstarted_owner = excluded.unstarted_owner`,
           [tenant.id, threadRef, now(), unstartedOwner ?? null],
         );
-        if (!result.rowCount && unstartedOwner)
+        if (unstartedOwner)
           await client.query(
-            `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at)
-             VALUES ($1, $2, $3) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
-            [tenant.id, ephemeralDiscardOverflowKey(unstartedOwner), now()],
+            `DELETE FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref IN (
+               SELECT thread_ref FROM ephemeral_chat_discards
+               WHERE tenant_id = $1 AND unstarted_owner = $3 AND thread_ref <> $2
+               ORDER BY discarded_at DESC, thread_ref DESC OFFSET 99
+             )`,
+            [tenant.id, threadRef, unstartedOwner],
           );
-        return Boolean(result.rowCount);
       });
     },
 

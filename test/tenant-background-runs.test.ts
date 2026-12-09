@@ -342,7 +342,11 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [queued.id]);
     assert.deepEqual(
       (
-        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,2)", [Date.now() + 60_000, "without-profile", Date.now()])
+        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,2,NULL::uuid)", [
+          Date.now() + 60_000,
+          "without-profile",
+          Date.now(),
+        ])
       ).map((row) => row.id),
       [decline.id],
     );

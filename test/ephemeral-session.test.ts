@@ -147,25 +147,19 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     await pool.query(
       `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
        SELECT $1, 'web:unstarted-quota:prior-' || n, $2, $3 FROM generate_series(1, 99) n`,
-      [ambientTenant().id, Date.now(), quotaOwner],
+      [ambientTenant().id, Date.now() - 1000, quotaOwner],
     );
     const requests = ["web:unstarted-quota:first", "web:unstarted-quota:second"];
     const results = await Promise.all(
       requests.map((ref) => app.deleteEphemeralSession(ambientTenant(), ref, quotaOwner)),
     );
-    assert.equal(results.filter((result) => result.deleted).length, 1);
-    assert.deepEqual(
-      results.find((result) => !result.deleted),
-      { deleted: false, reason: "rate_limited" },
+    assert.deepEqual(results, [{ deleted: true }, { deleted: true }]);
+    const bounded = await pool.query(
+      "SELECT count(*)::int AS count FROM ephemeral_chat_discards WHERE unstarted_owner = $1",
+      [quotaOwner],
     );
-    assert.deepEqual(
-      await app.deleteEphemeralSession(
-        ambientTenant(),
-        requests[results.findIndex((result) => result.deleted)]!,
-        quotaOwner,
-      ),
-      { deleted: true },
-    );
+    assert.equal(bounded.rows[0]?.count, 100);
+    for (const ref of requests) assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), ref), true);
 
     const terminalAtQuotaRef = "web:unstarted-quota:finished-without-session";
     const terminalAtQuota = await runs.enqueue({

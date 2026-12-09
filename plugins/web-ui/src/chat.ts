@@ -930,13 +930,17 @@ export function createChatSurface(
   function currentTurnOptions(): TurnOptions {
     const selected = ctx.composer.currentModelOption();
     if (!selected) throw new Error("No model is available");
+    const agent = chatState.agent;
+    const threadRef = chatState.threadRef;
     const target = {
       recoverRouteConflict:
         !!appState.me?.claudeCodeOwner && (!chatState.scopeId || chatState.scopeId === appState.me.personalScope),
       scopeId: chatState.scopeId,
       channelName: chatState.contextName,
       ...(regularChat ? { regularChat: true } : {}),
-      ...(chatState.ephemeral ? { ephemeral: true } : {}),
+      ...(chatState.ephemeral
+        ? { ephemeral: true, discardIfDetached: () => agent !== chatState.agent || threadRef !== chatState.threadRef }
+        : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };
     if (selected.model.id === "claude-code" || ctx.composer.followsDefault()) return target;

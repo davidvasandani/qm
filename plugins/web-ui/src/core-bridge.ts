@@ -662,6 +662,7 @@ export interface TurnOptions {
   scopeId?: string | null;
   channelName?: string | null;
   ephemeral?: boolean;
+  discardIfDetached?: () => boolean;
   declinePendingApprovals?: boolean;
 }
 
@@ -1539,6 +1540,7 @@ async function drive(
     }
     if (issues.length) onSendIssues?.(issues, retryable);
 
+    if (options.discardIfDetached?.()) return abortStream(stream, partial);
     const turn = turnRequestBody(threadRef, text, model?.id, () => options, { idempotencyKey, attachments });
     if (
       (turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) &&
@@ -1561,6 +1563,10 @@ async function drive(
     });
 
     if (submit.runId) {
+      if (options.discardIfDetached?.()) {
+        await deleteEphemeralSession(threadRef);
+        return abortStream(stream, partial);
+      }
       admitted?.();
       if (recoveryNonce) updateQueuedRecovery(threadRef, [submit.runId], [recoveryNonce]);
       const followed = partial as AssistantWork;

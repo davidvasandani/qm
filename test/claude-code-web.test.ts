@@ -1568,11 +1568,13 @@ try {
       method: "DELETE",
       headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
     });
-    assert.equal(limited.status, 429);
+    assert.equal(limited.status, 200);
     const delayed = await post("alice", { threadRef: delayedHidden, ephemeral: true });
     assert.equal(delayed.status, 403);
-    assert.match(await delayed.text(), /New Hidden Chats are paused/);
+    assert.match(await delayed.text(), /Hidden Chat was discarded/);
     assert.equal(await built.runs.activeForThread(delayedHidden), null);
+    const unrelated = await post("alice", { threadRef: claimThread(), ephemeral: true }).then(waitFor);
+    assert.equal(unrelated.result?.status, "ok");
   } finally {
     await discardQuotaDb.close();
   }

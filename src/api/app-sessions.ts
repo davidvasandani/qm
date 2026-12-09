@@ -1633,7 +1633,7 @@ export function createSessionMethods(
           active.length ||
           (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)));
         const unstartedOwner = hasStarted ? undefined : canonicalPerson(principalId);
-        if (!(await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner))) return "rate_limited";
+        await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner);
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id, { purgeSignals: true }))) continue;
@@ -1642,7 +1642,6 @@ export function createSessionMethods(
         return active.length > 0;
       });
       if (stopping == null) return { deleted: false, reason: "not_found" };
-      if (stopping === "rate_limited") return { deleted: false, reason: "rate_limited" };
       if (stopping)
         await waitForNoRunningRun(deps.runs, threadRef, 5_000).catch((err: unknown) =>
           reportFailure("ephemeral.delete.wait", err),
