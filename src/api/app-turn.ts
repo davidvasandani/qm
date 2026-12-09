@@ -1015,6 +1015,8 @@ export function createTurnMethods(
         )
           return { accepted: false, reason: "conversation_mismatch" };
         if (queued.id === run.id || queued.status !== "pending") return { accepted: false, reason: "queued_started" };
+        if (isClaudeCodeModel(queued.request.model) !== isClaudeCodeModel(run.request.model))
+          return { accepted: false, reason: "not_steerable", why: "The queued message uses a different chat model." };
         const text = queued.request.displayText ?? queued.request.text;
         signal = {
           ...signal,

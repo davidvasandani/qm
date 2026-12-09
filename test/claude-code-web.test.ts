@@ -439,6 +439,19 @@ try {
   const blocked = await post("alice", { threadRef: blockedThread });
   assert.equal(blocked.status, 202);
   const blockedId = ((await blocked.json()) as { runId: string }).runId;
+  const crossModelSteer = await post(
+    "alice",
+    {
+      kind: "steer",
+      threadRef: blockedThread,
+      text: "queue on Claude Code",
+      queuedRunId: blockedId,
+    },
+    `/api/runs/${desktopId}/signal`,
+  );
+  assert.equal(crossModelSteer.status, 409);
+  assert.match(await crossModelSteer.text(), /different chat model/);
+  assert.equal((await built.runs.get(blockedId))?.status, "pending");
   const ready = await post("alice", { threadRef: claimThread() });
   assert.equal(ready.status, 202);
   const readyId = ((await ready.json()) as { runId: string }).runId;
@@ -1451,6 +1464,20 @@ try {
   assert.equal(screeningCalls, beforeRetry + 1);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const fallback = await built.runs.enqueue({
+    sessionId: sharedThread,
+    request: {
+      ...sharedBrowserTurn.request,
+      model: undefined,
+      claudeCodeFallbackModel: null,
+      text: "unsent fallback text",
+      displayText: undefined,
+    },
+  });
+  const refusedFallback = await built.runs.waitFor(fallback.run.id, 20_000);
+  assert.equal(refusedFallback.result?.refusalKind, "claude_code_unsent");
+  const fallbackDraft = await built.app.queuedRunRecovery(testTenant, sharedThread, "alice", [fallback.run.id]);
+  assert.equal(fallbackDraft.drafts[0]?.text, "unsent fallback text");
   const callsBeforeBudgetCheck = screeningCalls;
   const meteredScreenOverBudget = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.match(meteredScreenOverBudget.result?.reason ?? "", /could not screen/i);

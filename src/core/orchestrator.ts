@@ -861,6 +861,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       )
         return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
       if (!claudeCode && !claudeCodeDeclined) await deps.refreshModels?.();
+      const usesRegularFallback =
+        (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
+        (!wantsClaudeCode &&
+          input.claudeCodeFallbackModel !== undefined &&
+          input.model === (input.claudeCodeFallbackModel ?? undefined));
       const admissionRefusal = await withClaudeSetupDeadline(() =>
         admitAudienceAndBudget(
           tenant,
@@ -872,12 +877,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           !claudeCode && !claudeCodeDeclined,
         ),
       );
-      if (admissionRefusal) return admissionRefusal;
-      const usesRegularFallback =
-        (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
-        (!wantsClaudeCode &&
-          input.claudeCodeFallbackModel !== undefined &&
-          input.model === (input.claudeCodeFallbackModel ?? undefined));
+      if (admissionRefusal)
+        return usesRegularFallback && !priorClaudeUser && !input.approval
+          ? { ...admissionRefusal, refusalKind: "claude_code_unsent" }
+          : admissionRefusal;
       if (wantsClaudeCode && !claudeCodeDeclined)
         input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : (input.claudeCodeFallbackModel ?? undefined) };
       const delegatingRequest =
