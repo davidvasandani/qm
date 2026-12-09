@@ -29,6 +29,7 @@ export async function moveGatewayDefaultsToProvider(
   const onGatewayFlags = await Promise.all(
     uniqueIds.map(async (id) => {
       const model = resolveModel(routes.servedId(id));
+      // A pending Claude credential can move the model off the gateway once classified.
       return !!model && !!(await routes.companyGateway(model, model.provider === "anthropic"))?.models[model.id];
     }),
   );

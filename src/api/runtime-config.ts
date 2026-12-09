@@ -364,8 +364,7 @@ export async function turnModelRefusal(
     });
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
-      availability: async () => providers!,
-      classifyPendingAnthropic: async () => (await checkedProviders)?.anthropic === true,
+      availability: async () => (await checkedProviders)!,
     };
     const picker = runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope);
     [runtime, { models: pickerModels }, providers] = await Promise.all([resolved, picker, checkedProviders]);
