@@ -936,9 +936,18 @@ test("browser Back retries a failed Hidden Chat discard before replacing the cha
     await h.boot();
     const conversation = h.visibleConversation();
     const hidden = { ...SESSION, type: "dm" as const, createdAt: Date.now(), ephemeral: true, claudeCodeChat: true };
-    conversation.mountContinuable(hidden.threadRef, hidden.id, hidden.scopeId, [], null, hidden);
+    conversation.mountContinuable(
+      hidden.threadRef,
+      null,
+      hidden.scopeId,
+      [{ role: "user", content: "A pending first send", timestamp: Date.now() }],
+      null,
+      hidden,
+    );
     window.dispatchEvent(new Event("pagehide"));
     assert.equal(keepalive, 1);
+    assert.ok(conversation.state.agent);
+    conversation.state.agent.state.messages = [];
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     assert.equal(normal, 1);
     assert.equal(conversation.state.threadRef, hidden.threadRef);

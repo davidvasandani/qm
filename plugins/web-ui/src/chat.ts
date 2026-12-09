@@ -600,7 +600,7 @@ export function createChatSurface(
     if (!ephemeral || !threadRef) return false;
     if (agent && confirmedHiddenDiscards.has(agent)) return true;
     const hasSent = (agent?.state.messages.length ?? 0) > 0 || sessionId !== null;
-    if (!hasSent) return false;
+    if (!hasSent && (!agent || !discardedHiddenAgents.has(agent))) return false;
     if (agent) {
       discardedHiddenAgents.add(agent);
       ctx.composer.clearHiddenQueuedRuns(agent);

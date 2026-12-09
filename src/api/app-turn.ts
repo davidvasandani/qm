@@ -717,7 +717,7 @@ export function createTurnMethods(
       const enqueueTenant = options.tenant;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
-          (access.existingSessionId || request.ephemeral || request.approval || replay) && enqueueTenant
+          (access.guardSessionDeletion || request.ephemeral || request.approval || replay) && enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
                 async () => {

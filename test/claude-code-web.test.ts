@@ -24,6 +24,8 @@ import { allowsClaudeCode, claudeCodeApprovalDigest } from "../src/model/claude-
 import { installPrincipalLinks } from "../src/directory/person.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { createPgPool } from "../src/persistence/pg-pool.ts";
+import { createPostgresAdvisoryLock } from "../src/persistence/advisory-lock.ts";
+import { ephemeralDiscardLockKey } from "../src/sessions/session-store.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { createSecurityClassifier, screenChunks } from "../src/core/orchestrator/security-screen.ts";
@@ -859,9 +861,21 @@ try {
   assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
   assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
   assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
-  const sharedBrowserTurn = await post("alice", { threadRef: sharedThread, text: "Continue the shared chat" }).then(
-    waitFor,
-  );
+  const lockProbe = createPgPool(config.databaseUrl!);
+  let sharedResponse: Response;
+  try {
+    sharedResponse = await createPostgresAdvisoryLock(lockProbe).withLock(
+      ephemeralDiscardLockKey(testTenant.id, sharedThread),
+      () =>
+        Promise.race([
+          post("alice", { threadRef: sharedThread, text: "Continue the shared chat" }),
+          delay(3_000, undefined, { ref: false }).then(() => assert.fail("shared send waited for the discard lock")),
+        ]),
+    );
+  } finally {
+    await lockProbe.close();
+  }
+  const sharedBrowserTurn = await waitFor(sharedResponse);
   assert.equal(sharedBrowserTurn.request.conversation.kind, "group");
   assert.equal(sharedBrowserTurn.request.conversation.channelRef, sharedThread);
   assert.equal(isClaudeCodeModel(sharedBrowserTurn.request.model), false);

@@ -1,5 +1,5 @@
 import type { Principal, TurnRequest } from "../types.ts";
-import { isSystemActor, scopeId } from "../types.ts";
+import { isSystemActor, parseScopeId, scopeId } from "../types.ts";
 import { orgId as orgIdOf } from "../config.ts";
 import { ownsWebThread } from "../directory/person.ts";
 import { rosterAdmits, rosterAudience } from "../resolution/scope-membership.ts";
@@ -19,7 +19,8 @@ interface RosterAccess {
 }
 
 export type WriteAccess =
-  { ok: true; roster?: RosterAccess; existingSessionId?: string } | { ok: false; reason: string };
+  | { ok: true; roster?: RosterAccess; existingSessionId?: string; guardSessionDeletion?: boolean }
+  | { ok: false; reason: string };
 
 const NOT_A_MEMBER: WriteAccess = { ok: false, reason: "you're not a member of that context" };
 
@@ -88,7 +89,10 @@ export async function conversationWriteAccess(
     if (existing.scopeId !== claimed && !entering) return elsewhere;
     if (!(await h.mayWriteSession(actor.id, existing)))
       return { ok: false, reason: "you can't continue that conversation from the web" };
-    return { ...access, existingSessionId: existing.id };
+    const guardSessionDeletion =
+      parseScopeId(existing.scopeId).kind === "personal" ||
+      Boolean(existing.parentSessionId || (existing.forkedFrom && existing.sideChat && !existing.sideChat.expanded));
+    return { ...access, existingSessionId: existing.id, guardSessionDeletion };
   } else if (threadRef.startsWith("web:") && !ownsWebThread(threadRef, actor.id)) {
     return { ok: false, reason: "you can only start a new conversation on your own thread" };
   }
