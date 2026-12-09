@@ -548,10 +548,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       ctx.chat.state.forkSession?.claudeCodeChat
     ) {
       const { draft, attachments } = composerState;
+      const ephemeral = ctx.chat.state.ephemeral;
       ctx.chat.newChat();
-      composerState.draft = [...new Set([draft, composerState.draft].filter(Boolean))].join("\n");
-      composerState.attachments = mergeStagedAttachments(attachments, composerState.attachments).kept;
-      persistDraft(true);
+      if (!ephemeral) {
+        composerState.draft = [...new Set([draft, composerState.draft].filter(Boolean))].join("\n");
+        composerState.attachments = mergeStagedAttachments(attachments, composerState.attachments).kept;
+        persistDraft(true);
+      }
     }
     ctx.chat.useRegularChat();
   }
