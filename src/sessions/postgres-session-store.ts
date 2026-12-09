@@ -565,9 +565,8 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
         const inserted = await client.query(
           `INSERT INTO ephemeral_chat_admissions(tenant_id, thread_ref, principal_id, expires_at)
            SELECT $1, $2, $3, $4
-           WHERE NOT EXISTS (
-             SELECT 1 FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND principal_id = $3 OFFSET 99 LIMIT 1
-           ) ON CONFLICT (tenant_id, thread_ref) DO NOTHING
+           WHERE (SELECT count(*) FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND principal_id = $3) < 100
+           ON CONFLICT (tenant_id, thread_ref) DO NOTHING
            RETURNING thread_ref`,
           [tenant.id, threadRef, principalId, issuedAt + 60_000],
         );
