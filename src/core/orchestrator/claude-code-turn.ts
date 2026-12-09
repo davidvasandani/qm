@@ -107,7 +107,14 @@ export function startClaudeCodeLifecycle(
 interface ClaudeCodeTurn {
   deps: Pick<
     OrchestratorDeps,
-    "sessions" | "advisoryLock" | "runs" | "securityScreener" | "securityScreenTimeoutMs" | "replyCheck" | "budget"
+    | "sessions"
+    | "advisoryLock"
+    | "runs"
+    | "securityScreener"
+    | "securityScreenTimeoutMs"
+    | "replyCheck"
+    | "budget"
+    | "turnStream"
   >;
   input: OrchestratorInput;
   claudeCode: NonNullable<ReturnType<typeof claudeCodeForTenant>>;
@@ -503,16 +510,21 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       .filter(Boolean)
       .join("\n\n");
     signal.throwIfAborted();
-    const answer = await whilePrivate(() =>
-      deps.sessions.append(
+    const answer = await whilePrivate(async () => {
+      const saved = await deps.sessions.append(
         { ...writer, claudeCodeReplySaved: true },
         {
           kind: "AgentMessage",
           text: reply,
           body: { model: CLAUDE_CODE_MODEL, ...(historyNotice ? { claudeCodeHistoryNotice: historyNotice } : {}) },
         },
-      ),
-    );
+      );
+      if (input.runId) {
+        deps.turnStream.publish(input.runId, claudeCodeDisplayReply(saved));
+        deps.turnStream.markReplyDone(input.runId);
+      }
+      return saved;
+    });
     audit({ action: "model.claude-code", resource: session.id, status: answer ? "ok" : "refused" });
     if (!answer)
       return {
@@ -564,5 +576,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   } finally {
     historyObservation.abort();
     await observingHistory;
+    if (input.runId) deps.turnStream.end(input.runId);
   }
 }

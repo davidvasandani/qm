@@ -46,6 +46,22 @@ after(async () => {
   await owner?.end();
 });
 
+test("Claude Code queue probes require run update authority", { skip }, async () => {
+  const id = randomUUID();
+  await owner.query(
+    `INSERT INTO runs (tenant_id, id, session_id, request, status, created_at, claim_priority, seq)
+       VALUES ($1, $2, 'protected-probe', '{}', 'pending', 0, 0, 1)`,
+    [a, id],
+  );
+  for (const query of [
+    "SELECT * FROM claim_waiting_runs(1, 1, NULL, NULL)",
+    "SELECT * FROM claim_available_runs(1, NULL, NULL)",
+  ]) {
+    assert.ok((await owner.query(query)).rows.some((row) => row.id === id));
+    assert.deepEqual((await app.query(query)).rows, []);
+  }
+});
+
 test("qm_bound_tenant raises when no tenant is bound and returns the bound one", { skip }, async () => {
   await assert.rejects(owner.query("SELECT qm_bound_tenant()"), { code: "42501", message: /No tenant is bound/ });
   const client = await owner.connect();

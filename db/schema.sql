@@ -168,6 +168,9 @@ CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid, clau
       WITH eligible AS NOT MATERIALIZED (
         SELECT candidate.* FROM runs candidate
         WHERE candidate.status='pending' AND candidate.retry_after <= $1
+          AND (SELECT has_table_privilege(
+            COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'UPDATE'
+          ))
           AND candidate.tenant_id IN (SELECT qm_serving_tenants())
           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
       )
@@ -1458,6 +1461,9 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, cla
     SET search_path TO 'public', 'pg_temp'
     AS $_$ WITH eligible AS NOT MATERIALIZED (
       SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
+         AND (SELECT has_table_privilege(
+           COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'UPDATE'
+         ))
          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false))
          AND candidate.tenant_id IN (SELECT qm_serving_tenants())
          AND candidate.claim_priority=0 AND candidate.created_at <= $1
@@ -6279,3 +6285,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0093-e
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0094-prune-expired-discard-receipts-for-parked-tenants', '267876c496d991d49269369beab53d8b0d10f2dfdc72e84823e97ce10f1916e2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0095-expire-aged-hidden-transcripts-with-recent-discards', '51af2610ad409aa43c80cdb2e149b35c4d9aa84a48aede3569e6ce4cb50627b3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0096-reap-expired-admissions-for-parked-tenants', '719a691217d558a65f4ca2f51eaaec634e5c45856cb6eef5e516d424fff4168d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0097-authorize-claude-code-queue-probes', '9537bbeb5a7a2f1da8cd0b6dcc4f07e5abd216005d589e1b9eb612c057db305c');

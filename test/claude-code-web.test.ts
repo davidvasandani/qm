@@ -1828,9 +1828,14 @@ try {
       };
       subscriptionScreening = true;
       const priorSpend = await scopeSpend();
-      const observationRun = post("alice", { threadRef: claimThread() }).then(waitFor);
+      const observationResponse = await post("alice", { threadRef: claimThread() });
+      const { runId: observingRunId } = (await observationResponse.clone().json()) as { runId: string };
+      const observationRun = waitFor(observationResponse);
       try {
         await observing.promise;
+        const visible = await built.app.getRun(observingRunId, "alice");
+        assert.equal(visible?.partial, "reply from CLI");
+        assert.equal(visible?.replyComplete, true);
         assert.equal(await Promise.race([observationRun.then(() => true), delay(250).then(() => false)]), false);
       } finally {
         release.resolve();
