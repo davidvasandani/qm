@@ -42,8 +42,9 @@ const CLAUDE_CODE_SUPERVISOR = `
     child.on("error", error => {
       process.send?.({ spawnError: error.code });
     });
-    child.on("close", code => {
+    child.on("close", (code, signal) => {
       finished = true;
+      if (signal) process.send?.({ signal });
       process.exitCode = code ?? 1;
       if (process.connected) process.disconnect();
     });
@@ -126,9 +127,11 @@ async function invoke(
         let stderr = "";
         let spawnError: NodeJS.ErrnoException | undefined;
         let cliSpawnError: string | undefined;
+        let cliSignal: string | undefined;
         child.on("message", (message) => {
-          const code = (message as { spawnError?: unknown } | null)?.spawnError;
-          cliSpawnError = validatedErrorCode(code);
+          const diagnostic = message as { spawnError?: unknown; signal?: unknown } | null;
+          cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
+          cliSignal ??= validatedErrorCode(diagnostic?.signal);
         });
         function recordLine(part: string, end: boolean) {
           lineBytes += Buffer.byteLength(part);
@@ -171,7 +174,7 @@ async function invoke(
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
               code: spawnCode ?? code,
-              signal: killedBy,
+              signal: cliSignal ?? killedBy,
               diagnostic: diagnostic ?? "unclassified CLI failure",
               ...(!diagnostic && stderr
                 ? {

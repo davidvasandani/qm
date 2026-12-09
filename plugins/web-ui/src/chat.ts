@@ -843,14 +843,14 @@ export function createChatSurface(
     consumeBackgroundPanelRequest();
   }
 
-  function useRegularChat(): void {
+  function useRegularChat({ carryDraft = true }: { carryDraft?: boolean } = {}): void {
     if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
     regularChat = true;
     if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral) {
       markRegularDraft(chatState.threadRef);
       const carriedKey = newChatDraftKey(appState.me?.user);
       const draft = ctx.composer.state.draft;
-      if (draft && storedDraft(carriedKey) === draft) markRegularDraft(carriedKey);
+      if (carryDraft && draft && storedDraft(carriedKey) === draft) markRegularDraft(carriedKey);
     }
     claudeCodeLookup = undefined;
     chatState.claudeCodeRoute = "standard";

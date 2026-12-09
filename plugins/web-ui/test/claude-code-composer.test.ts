@@ -144,6 +144,8 @@ test("a generated regular prompt stays in the draft behind the model connection 
     const other = h.visibleConversation();
     other.newChat();
     assert.equal(other.composer.state.draft, "Unrelated unsent draft");
+    await settle(() => other.state.claudeCodeRoute === "claude-code");
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
     const unstarted = {
       ...SESSION,
       createdAt: Date.now(),

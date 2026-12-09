@@ -32,7 +32,7 @@ export async function sendInStartedChat(
   const conversation = await openStartedChat(session, draft, options.regular);
   const agent = conversation?.state.agent;
   if (!conversation || !agent) return;
-  if (options.regular) conversation.useRegularChat();
+  if (options.regular) conversation.useRegularChat({ carryDraft: false });
   if (attachments.length) conversation.composer.restageAttachments(attachments, "");
   await conversation.refreshClaudeCodeRoute();
   if (conversation.state.claudeCodeRoute === "standard")

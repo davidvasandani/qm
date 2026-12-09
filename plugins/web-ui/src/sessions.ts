@@ -718,7 +718,7 @@ function stageRegularDraft(
 ): Conversation | null {
   const conversation = startNewChat(scopeId, name);
   if (!conversation) return null;
-  conversation.useRegularChat();
+  conversation.useRegularChat({ carryDraft: false });
   conversation.composer.stageGeneratedDraft(text);
   return conversation;
 }
