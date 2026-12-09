@@ -222,6 +222,25 @@ export function validateRuntimeChoice(choice: RuntimeChoice): string | null {
   return null;
 }
 
+function runtimeValidationContext(ctx: { deps: RuntimeDeps }, modelId?: string) {
+  const credentials = ctx.deps.modelCredentials;
+  if (!credentials?.classifyPendingAnthropic) return ctx;
+  let classification: Promise<boolean> | undefined;
+  return {
+    deps: {
+      ...ctx.deps,
+      modelCredentials: {
+        ...credentials,
+        classifyPendingAnthropic: () =>
+          (classification ??=
+            modelId && resolveModel(modelId)?.provider !== "anthropic"
+              ? Promise.resolve(false)
+              : credentials.classifyPendingAnthropic!()),
+      },
+    },
+  };
+}
+
 export async function availableRuntimeError(
   ctx: { deps: RuntimeDeps },
   scope: ScopeId,
@@ -229,6 +248,7 @@ export async function availableRuntimeError(
   purpose?: TurnRuntimePurpose,
   authorizeChoice?: (choice: RuntimeChoice) => Promise<string | null>,
 ): Promise<string | null> {
+  ctx = runtimeValidationContext(ctx, choice.modelId);
   await ctx.deps.refreshModels?.();
   let reason: string;
   try {
@@ -260,6 +280,7 @@ export async function requestedRuntimeError(
   purpose?: TurnRuntimePurpose,
   authorizeChoice?: (choice: RuntimeChoice) => Promise<string | null>,
 ): Promise<string | null> {
+  ctx = runtimeValidationContext(ctx, requested.modelId);
   const { effective } = await runtimeConfigBody(ctx, scope, authorizeChoice, purpose, requested).catch(
     (error: unknown) => {
       if (!(error instanceof NonRetryableTurnError)) throw error;

@@ -488,9 +488,10 @@ export async function claudeCodePrompt(
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
-  let tokens = countFullTokens(required);
   let bytes = Buffer.byteLength(required);
-  if (tokens > maxTokens || bytes > maxBytes) return null;
+  if (bytes > maxBytes) return null;
+  let tokens = countFullTokens(required);
+  if (tokens > maxTokens) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
   for await (const item of history) {
@@ -502,10 +503,14 @@ export async function claudeCodePrompt(
         break;
       }
     }
-    tokens += countFullTokens(`${message},`);
     bytes += Buffer.byteLength(message) + 1;
-    if (tokens > maxTokens || bytes > maxBytes) {
-      onHistoryLimit?.(tokens > maxTokens ? "context" : "stdin");
+    if (bytes > maxBytes) {
+      onHistoryLimit?.("stdin");
+      break;
+    }
+    tokens += countFullTokens(`${message},`);
+    if (tokens > maxTokens) {
+      onHistoryLimit?.("context");
       break;
     }
     candidates.push(message);
