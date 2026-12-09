@@ -675,11 +675,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           if (step) deps.turnStream.settleReasoning(input.runId, step.id, step.index);
         }
       };
+      const wantsClaudeCode = isClaudeCodeModel(input.model);
+      const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
+      const priorClaudeItems =
+        wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat && input.runId
+          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
+          : [];
+      const priorClaudeUser = priorClaudeItems.find(isUserItem);
+      const mayRestoreClaudeDraft = wantsClaudeCode && !input.approval && !priorClaudeUser;
       const sharedRefusal = admitSharedChat(conversation, storedSession);
-      if (sharedRefusal) return sharedRefusal;
+      if (sharedRefusal)
+        return mayRestoreClaudeDraft ? { ...sharedRefusal, refusalKind: "claude_code_route_changed" } : sharedRefusal;
       if (!(await managedRosterIsCurrent())) {
         const refusal = rosterChanged();
-        return input.claudeCodeFallbackModel !== undefined
+        return mayRestoreClaudeDraft || input.claudeCodeFallbackModel !== undefined
           ? { ...refusal, refusalKind: "claude_code_route_changed" }
           : refusal;
       }
@@ -688,7 +697,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const liveReplies = capabilities?.liveReplies === true;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
-      const wantsClaudeCode = isClaudeCodeModel(input.model);
       const [approvalRecord, additionalApprovals] = await Promise.all([
         input.approval ? pending.get(input.approval.requestId) : undefined,
         !wantsClaudeCode && input.approval?.also?.length ? pending.getMany(input.approval.also) : [],
@@ -711,12 +719,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           refusalKind: "claude_code_route_changed",
           reason: "Start a new chat for this request. This chat uses Claude Code.",
         };
-      const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
-      const priorClaudeItems =
-        wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat && input.runId
-          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
-          : [];
-      const priorClaudeUser = priorClaudeItems.find(isUserItem);
       const priorClaudeReply = priorClaudeItems.find(isAgentReply);
       if (storedSession && priorClaudeItems.some((item) => item.kind === "Stop"))
         return { status: "silent", sessionId: storedSession.id, stopped: true };

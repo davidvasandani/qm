@@ -656,6 +656,18 @@ try {
   assert.equal(sharedBrowserTurn.request.conversation.kind, "group");
   assert.equal(sharedBrowserTurn.request.conversation.channelRef, sharedThread);
   assert.equal(isClaudeCodeModel(sharedBrowserTurn.request.model), false);
+  const stalePrivateTurn = await built.runs.enqueue({
+    sessionId: sharedThread,
+    request: {
+      ...sharedBrowserTurn.request,
+      model: AUTOMATIC_CLAUDE_CODE_MODEL,
+      text: "queued as private, raced with sharing",
+      displayText: undefined,
+      conversation: { kind: "dm", threadRef: sharedThread, audience: [] },
+    },
+  });
+  const stalePrivateResult = await built.runs.waitFor(stalePrivateTurn.run.id, 20_000);
+  assert.equal(stalePrivateResult.result?.refusalKind, "claude_code_route_changed");
   const recoveredOnReload = (user: string, token = strictRefusal.id) =>
     fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${encodeURIComponent(token)}`, {
       headers: { cookie: browserSessionCookie(user) },
