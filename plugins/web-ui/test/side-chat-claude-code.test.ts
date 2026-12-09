@@ -42,10 +42,14 @@ test("side-chat creation is absent while a Claude Code transcript is personal an
     selectPassage();
     assert.equal(document.querySelector(".side-chat-discuss"), null);
     const conversation = h.visibleConversation();
-    const messages = conversation.state.agent?.state.messages;
-    assert.ok(messages?.length);
     const shared: CoreSession = { ...source, type: "group", scopeId: "group:shared" };
-    conversation.mountContinuable(shared.threadRef, shared.id, shared.scopeId, messages, null, shared);
+    await conversation.applyTranscript(
+      source,
+      { session: shared, items: [item("UserMessage", { seq: 0, createdAt: Date.now(), text: "Shared chat" })] },
+      null,
+      conversation.transcriptAnchor(),
+    );
+    assert.equal(conversation.state.scopeId, shared.scopeId);
     await settle(() => Boolean(document.querySelector(".message-row p")));
     selectPassage();
     assert.ok(document.querySelector(".side-chat-discuss"));

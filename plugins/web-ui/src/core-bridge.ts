@@ -21,7 +21,7 @@ import type {
   TextContent,
 } from "@earendil-works/pi-ai";
 import type { Agent, AgentMessage, StreamFn } from "@earendil-works/pi-agent-core";
-import { errChain, errMessage, swallow } from "../../chassis/src/errors.ts";
+import { errChain, errMessage, swallow, swallowAs } from "../../chassis/src/errors.ts";
 import { userFacingFailureText } from "../../chassis/src/failure-copy.ts";
 import { groupDmText } from "./group-dm-label.ts";
 import { base64ToBytes } from "./paste-text.ts";
@@ -1224,29 +1224,32 @@ export function makeCoreStreamFn(
   return fn as unknown as StreamFn;
 }
 
+type RunRecovery = NonNullable<ActiveRun["recovery"]>;
+
 export async function activeRunForThread(
   threadRef: string,
   recover: readonly string[] = [],
   hidden = false,
-): Promise<ActiveRun> {
+): Promise<ActiveRun & { laterRecovery?: Array<Promise<RunRecovery | undefined>> }> {
   const batchSize = 120;
-  const batches: Array<readonly string[]> = [recover.slice(0, batchSize)];
+  const lookup = (ids: readonly string[], recoverOnly = false) => {
+    const q = new URLSearchParams({ threadRef });
+    if (recoverOnly) q.set("recoverOnly", "1");
+    if (hidden) q.set("hidden", "1");
+    for (const id of ids) q.append("recover", id);
+    return api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`, {
+      signal: AbortSignal.timeout(RUN_REQUEST_TIMEOUT_MS),
+    });
+  };
+  const r = await lookup(recover.slice(0, batchSize));
+  const laterRecovery: Array<Promise<RunRecovery | undefined>> = [];
   for (let start = batchSize; start < recover.length; start += batchSize) {
-    batches.push(recover.slice(start, start + batchSize));
+    laterRecovery.push(
+      lookup(recover.slice(start, start + batchSize), true)
+        .then(({ recovery }) => recovery)
+        .catch(swallowAs("web-ui: recover queued run batch", undefined)),
+    );
   }
-  const [r, ...later] = await Promise.all(
-    batches.map((batch, index) => {
-      const q = new URLSearchParams({ threadRef });
-      if (index > 0) q.set("recoverOnly", "1");
-      if (hidden) q.set("hidden", "1");
-      for (const id of batch) q.append("recover", id);
-      return api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`).catch((error: unknown) => {
-        if (index === 0) throw error;
-        swallow("web-ui: recover queued run batch", error);
-        return {} as Partial<ActiveRun>;
-      });
-    }),
-  );
   if (!hidden) {
     void pruneInactiveQueuedRecovery(threadRef, async (thread, ids) => {
       const q = new URLSearchParams({ threadRef: thread, recoverOnly: "1" });
@@ -1258,13 +1261,7 @@ export async function activeRunForThread(
     }).catch((error: unknown) => swallow("web-ui: check inactive queued sends", error));
   }
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
-  const recovery = r.recovery && {
-    settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),
-    missing: [r, ...later].flatMap((part) => part.recovery?.missing ?? []),
-    drafts: [r, ...later].flatMap((part) => part.recovery?.drafts ?? []),
-    ...(hidden ? { hiddenUnsent: [r, ...later].flatMap((part) => part.recovery?.hiddenUnsent ?? []) } : {}),
-  };
-  return { ...live, queued: r.queued ?? [], recovery };
+  return { ...live, queued: r.queued ?? [], recovery: r.recovery, ...(laterRecovery.length ? { laterRecovery } : {}) };
 }
 
 export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([

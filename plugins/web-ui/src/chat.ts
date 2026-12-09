@@ -1286,6 +1286,16 @@ export function createChatSurface(
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
     if (page.session && page.session.id === chatState.sessionId) {
+      chatState.forkSession = page.session;
+      if (chatState.scopeId !== page.session.scopeId) {
+        chatState.scopeId = page.session.scopeId;
+        chatState.contextName = page.session.channelName ?? null;
+        if (!chatState.ephemeral) {
+          chatState.rememberedScopeId = chatState.scopeId;
+          chatState.rememberedContextName = chatState.contextName;
+        }
+        void ctx.composer.refreshRuntimeSelection(chatState.scopeId, agent);
+      }
       if (page.session.claudeCodeChat !== undefined && chatState.threadRef) {
         forgetRegularDraftRoute(chatState.threadRef);
         regularChat = false;
@@ -1428,9 +1438,16 @@ export function createChatSurface(
   function reconcileQueuedRuns(
     agent: Agent,
     threadRef: string,
-    active: Awaited<ReturnType<typeof activeRunForThread>>,
+    active: Partial<Pick<Awaited<ReturnType<typeof activeRunForThread>>, "queued" | "recovery" | "laterRecovery">>,
   ): void {
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+    for (const pending of active.laterRecovery ?? []) {
+      void pending
+        .then((recovery) => {
+          if (recovery) reconcileQueuedRuns(agent, threadRef, { recovery });
+        })
+        .catch((error: unknown) => reportHandledError("web:recover_queued_batch", error));
+    }
     if (chatState.ephemeral) {
       if (discardedHiddenAgents.has(agent)) return;
       const hidden = ctx.composer.hiddenQueuedRuns(agent);
@@ -1440,7 +1457,7 @@ export function createChatSurface(
           ctx.composer.restoreQueuedSend(id, text, [], "A queued message was not sent.", routeChanged);
       }
       for (const id of active.recovery?.settled ?? []) ctx.composer.settleQueuedSend(id);
-      ctx.composer.setQueuedRuns(threadRef, active.queued);
+      if (active.queued) ctx.composer.setQueuedRuns(threadRef, active.queued);
       return;
     }
     const tracked = new Set(trackedQueueIds(threadRef));
@@ -1470,12 +1487,11 @@ export function createChatSurface(
     const forgotten = forgottenQueuedRecoveryIds(threadRef, missing);
     for (const id of missing) ctx.composer.restoreUnmatchedSend(id, forgotten.includes(id));
     if (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")
-      updateQueuedRecovery(
-        threadRef,
-        active.queued.map((run) => run.runId),
-        [...(active.recovery?.settled.filter((id) => !unsaved.has(id)) ?? []), ...forgotten],
-      );
-    ctx.composer.setQueuedRuns(threadRef, active.queued);
+      updateQueuedRecovery(threadRef, active.queued?.map((run) => run.runId) ?? [], [
+        ...(active.recovery?.settled.filter((id) => !unsaved.has(id)) ?? []),
+        ...forgotten,
+      ]);
+    if (active.queued) ctx.composer.setQueuedRuns(threadRef, active.queued);
   }
 
   async function followNextQueuedRun(

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
 import {
+  activeRunForThread,
   makeRunResumeStreamFn,
   pollRun,
   queueTurn,
@@ -14,6 +15,25 @@ import {
   type Acc,
   type AssistantWork,
 } from "../src/core-bridge.ts";
+
+test("live reattachment returns while a later draft-recovery batch is waiting", async () => {
+  const late = Promise.withResolvers<Response>();
+  const ids = Array.from({ length: 121 }, (_, i) => String(i));
+  globalThis.fetch = (async (input) => {
+    const params = new URL(String(input), "http://test").searchParams;
+    if (params.has("recoverOnly")) return late.promise;
+    return Response.json({
+      runId: "active-run",
+      run: { status: "running" },
+      recovery: { settled: [], missing: [], drafts: [] },
+    });
+  }) as typeof fetch;
+  const lookup = await activeRunForThread("web:me:thread", ids);
+  assert.equal(lookup.runId, "active-run");
+  const recovery = { settled: [ids.at(-1)], missing: [], drafts: [] };
+  late.resolve(Response.json({ recovery }));
+  assert.deepEqual(await lookup.laterRecovery?.[0], recovery);
+});
 
 const MODEL = { id: "m", api: "anthropic", provider: "anthropic" } as unknown as Model<Api>;
 
