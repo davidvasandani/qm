@@ -1368,6 +1368,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           classifyHistory: (payload, sessionId, signal) =>
             classifySecurityData(tenant, payload, actor.id, scopeId, undefined, {
               ...screenTrace,
+              awaitObservation: true,
               signal,
               origin: input.origin.kind,
               hook: "user_input",

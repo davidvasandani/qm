@@ -275,6 +275,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     !approval &&
     !attachments.length &&
     !proactiveOpener &&
+    (p.stopOnly === true || clientSurfaceOf(ctx.req.headers) !== "browser" || !claudeCodeForTenant(tenantOf(ctx).id)) &&
     isHalt(text)
   ) {
     const turn = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);

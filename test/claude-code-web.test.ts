@@ -1514,6 +1514,9 @@ try {
   assert.equal(inboundTimeout.result?.status, "refused");
   assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
   assert.equal((await readFile(authChecks, "utf8")).slice(beforeScreenTimeout.length), "check\ncheck\n");
+  const literalStop = await post("alice", { threadRef: pairedThread, text: "stop" }).then(waitFor);
+  assert.equal(literalStop.result?.status, "ok");
+  assert.equal(literalStop.request.text, "stop");
   const declineThread = claimThread();
   const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);
   const declineId = beforeDisable.result?.pendingApprovals?.[0]?.requestId;
@@ -2420,6 +2423,48 @@ test("history screening can isolate clean text beyond the first six splits", asy
   );
   assert.deepEqual(result.allowed, ["0"]);
   assert.equal(result.unavailable, false);
+});
+
+test("canceling an observed history check prevents a delayed classifier dispatch", async () => {
+  const controller = new AbortController();
+  const resolving = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const prepared = Promise.withResolvers<void>();
+  let dispatches = 0;
+  const classify = createSecurityClassifier({
+    agent: {
+      screenSecurity: async () => ({ decision: "auto" }),
+      async prepareSecurityScreen() {
+        resolving.resolve();
+        await release.promise;
+        prepared.resolve();
+        return {
+          metered: true,
+          async classify() {
+            dispatches++;
+            return { decision: "auto" };
+          },
+        };
+      },
+    },
+    auditLog: { record() {} },
+    securityScreenTimeoutMs: 1_000,
+  } as unknown as OrchestratorDeps);
+  const result = classify(testTenant, "private history", "alice", personalScope("alice"), undefined, {
+    mode: "observe",
+    chargeMeteredScreening: true,
+    awaitObservation: true,
+    signal: controller.signal,
+  });
+  await resolving.promise;
+  try {
+    assert.equal(await Promise.race([result.then(() => true), delay(20).then(() => false)]), false);
+  } finally {
+    controller.abort();
+    release.resolve();
+  }
+  await Promise.all([result, prepared.promise]);
+  assert.equal(dispatches, 0);
 });
 
 test("a failed metered screen keeps its lock through the reported charge", async () => {

@@ -77,6 +77,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 
 export interface SecurityScreenContext {
   chargeMeteredScreening?: boolean;
+  awaitObservation?: boolean;
   meteredSpendBlock?: () => Promise<string | undefined>;
   serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
   recordMeteredScopeSpend?: (tokens: number, costUsd?: number, outputTokens?: number) => Promise<void> | undefined;
@@ -158,6 +159,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     };
 
     const screenOnce = async (requestId: string, signal: AbortSignal): Promise<Screened | undefined> => {
+      signal.throwIfAborted();
       if (screener) {
         return screener.classify({
           payload,
@@ -254,9 +256,11 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     };
 
     if (observe) {
-      void attempt()
+      const observation = attempt()
         .then((result) => settle(result, 1))
         .catch(swallowAs("orchestrator: observed security screen", undefined));
+      if (context.awaitObservation) await observation;
+      else void observation;
       return { decision: "auto" };
     }
 

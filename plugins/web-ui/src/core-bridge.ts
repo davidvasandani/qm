@@ -1337,7 +1337,7 @@ export async function stopUnavailableChat(threadRef: string, scopeId: string | n
   await api("/api/turn", {
     method: "POST",
     signal: AbortSignal.timeout(RUN_REQUEST_TIMEOUT_MS),
-    body: JSON.stringify({ threadRef, scopeId, text: "stop" }),
+    body: JSON.stringify({ threadRef, scopeId, text: "stop", stopOnly: true }),
   });
 }
 

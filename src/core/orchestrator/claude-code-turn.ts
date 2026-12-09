@@ -236,6 +236,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   };
   let userSaved = !!priorUser;
   let approvedInput: ApprovedChatInput | undefined;
+  const historyObservation = new AbortController();
+  let observingHistory: Promise<unknown> | undefined;
   try {
     if (!(await whilePrivate(async () => true))) {
       return {
@@ -271,7 +273,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 deps.securityScreener?.timeoutMs ??
                 CONFIG_DEFAULTS.securityScreenTimeoutMs,
             );
-            const screeningSignal = AbortSignal.any([signal, screeningDeadline]);
+            const screeningSignal = AbortSignal.any([signal, screeningDeadline, historyObservation.signal]);
             let screenedInitialHistory = false;
             const reviewHistory = () =>
               screenClaudeCodeHistory(
@@ -296,7 +298,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 !!deps.securityScreener,
               );
             if (!enforceScreen) {
-              void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));
+              observingHistory = reviewHistory().catch(
+                swallowAs("orchestrator: observed Claude Code history", undefined),
+              );
               return messages;
             }
             const screened = await reviewHistory();
@@ -557,5 +561,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         () => deps.sessions.append(writer, { kind: "Stop", body: { reason: USER_STOP } }),
       ).catch(swallowAs("Claude Code: record user stop", null));
     return lifecycle.result(session.id, userSaved, error);
+  } finally {
+    historyObservation.abort();
+    await observingHistory;
   }
 }

@@ -478,7 +478,7 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     assert.ok(button);
     button.click();
     await settle(() => stop !== undefined);
-    assert.deepEqual(stop, { threadRef: session.threadRef, scopeId: session.scopeId, text: "stop" });
+    assert.deepEqual(stop, { threadRef: session.threadRef, scopeId: session.scopeId, text: "stop", stopOnly: true });
     assert.ok(!h.requests.some((path) => path.startsWith("/api/turn?")));
   } finally {
     await h.close();
