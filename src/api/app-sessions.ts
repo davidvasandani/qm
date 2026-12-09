@@ -31,7 +31,7 @@ import { supportsProcessSessions } from "../sandbox/sandbox.ts";
 import { ProcessSessionGoneError } from "../sandbox/exec-process-session.ts";
 import { cronIsActive, cronTiedTo } from "../cron/cron-store.ts";
 import { cronRef, deployRef, encodeRef, fileRef, parseRef, skillRef } from "../acl/resource-ref.ts";
-import { personKey, samePerson } from "../directory/person.ts";
+import { personIds, personKey, samePerson } from "../directory/person.ts";
 import { AdminError } from "../admin/admin-service.ts";
 import { swallowAs } from "../util/errors.ts";
 import { waitForNoRunningRun, type Run } from "../runs/run-store.ts";
@@ -1626,7 +1626,6 @@ export function createSessionMethods(
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
-        if (!session && !active.length) return null;
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id))) continue;
@@ -1640,13 +1639,20 @@ export function createSessionMethods(
           reportFailure("ephemeral.delete.wait", err),
         );
       return deps.advisoryLock.withLock("session-tree-admission", async () => {
-        if ((await deps.runs.inFlightForThread(threadRef)).length) return { deleted: false, reason: "in_flight" };
         const session = await deps.sessions.getByThread(threadRef);
+        const active = (await deps.runs.inFlightForThread(threadRef)).filter(
+          (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
+        );
+        if (active.length) return { deleted: false, reason: "in_flight" };
         if (session) {
           if (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))
             return { deleted: false, reason: "not_found" };
           await purgeSession(tenant, session.id, threadRef);
-        } else await deps.runs.deleteByThread(tenant, threadRef);
+        } else {
+          const deleted = await deps.runs.deleteByThread(tenant, threadRef, personIds(principalId));
+          if (!deleted.length && !stopping) return { deleted: false, reason: "not_found" };
+          if (deleted.length) await deps.runActivity?.deleteForRuns(tenant, deleted);
+        }
         return { deleted: true };
       });
     },

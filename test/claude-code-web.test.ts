@@ -456,6 +456,23 @@ try {
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
   assert.equal(unavailable.result?.refusalKind, "claude_code_unsent");
+  const refusedHiddenThread = `web:alice:${randomUUID()}`;
+  const refusedHidden = await post("alice", {
+    threadRef: refusedHiddenThread,
+    text: "!security-screen-unavailable",
+    ephemeral: true,
+  }).then(waitFor);
+  assert.equal(refusedHidden.result?.status, "refused");
+  assert.equal(await built.sessions.getByThread(refusedHiddenThread), null);
+  const refusedHiddenCleanup = await fetch(
+    `${url}/api/ephemeral?threadRef=${encodeURIComponent(refusedHiddenThread)}`,
+    {
+      method: "DELETE",
+      headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+    },
+  );
+  assert.deepEqual(await refusedHiddenCleanup.json(), { deleted: true });
+  assert.equal(await built.runs.get(refusedHidden.id), null);
   const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);

@@ -1706,6 +1706,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const text = wired(typed);
     const staged = composerState.attachments;
     if ((!text && !staged.length) || !threadRef) return;
+    const modelId = currentModelOption()?.model.id;
     const turnOptions = ctx.chat.currentTurnOptions();
     const steer = willSteer(agent, flipSteer);
     const wasGenerated = generatedDraft;
@@ -1738,6 +1739,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       agent,
       threadRef,
       text,
+      modelId,
       turnOptions,
       uploaded,
       JSON.stringify(uploaded.map(({ blobId, name, mimetype, sizeBytes }) => [blobId, name, mimetype, sizeBytes])),
@@ -1767,14 +1769,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     agent: Agent,
     threadRef: string,
     text: string,
+    modelId: string | undefined,
     turnOptions: TurnOptions,
     attachments: CoreAttachment[] = [],
     filesKey = "",
     steer = false,
     staged: Attachment[] = [],
   ): Promise<string | null> {
-    const rememberQueued =
-      !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || agent.state.model?.id === "claude-code");
+    const rememberQueued = !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || modelId === "claude-code");
     const idempotencyKey = queueSendKey(threadRef, text, filesKey);
     const recoveryNonce = rememberQueued ? `send:${idempotencyKey}` : undefined;
     if (recoveryNonce) updateQueuedRecovery(threadRef, [recoveryNonce]);
@@ -1782,7 +1784,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       const { steered, steerTs, ...queued } = await queueTurn(
         threadRef,
         text,
-        agent,
+        modelId,
         () => turnOptions,
         idempotencyKey,
         attachments,

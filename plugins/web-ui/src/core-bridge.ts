@@ -1239,12 +1239,13 @@ export const PENDING_APPROVAL_REASON = "Approve or decline the pending call to c
 export async function queueTurn(
   threadRef: string,
   text: string,
-  agent: Agent,
+  model: Agent | string | undefined,
   getTurnOptions?: () => TurnOptions,
   idempotencyKey?: string,
   attachments: CoreAttachment[] = [],
   midTurn: "steer" | "queue" = "queue",
 ): Promise<QueuedRun & { steered?: boolean; steerTs?: string }> {
+  const modelId = typeof model === "string" ? model : model?.state.model?.id;
   const submit = await postTurn<{
     status?: string;
     runId?: string;
@@ -1252,7 +1253,7 @@ export async function queueTurn(
     steered?: boolean;
     steerTs?: string;
   }>({
-    ...turnRequestBody(threadRef, text, agent.state.model?.id, getTurnOptions, { idempotencyKey, attachments }),
+    ...turnRequestBody(threadRef, text, modelId, getTurnOptions, { idempotencyKey, attachments }),
     midTurn,
   });
   if (submit.status === "pending_approval") throw new Error(submit.reason ?? PENDING_APPROVAL_REASON);
@@ -1567,12 +1568,12 @@ async function drive(
     work.finishedAt = Date.now();
     notify();
     if (recoveryNonce && e instanceof ApiError && e.status < 500) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
-    const refusal = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : undefined;
-    if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal)) {
-      const blocked = partial as AssistantWork;
-      blocked.sendBlocked = "claude_code_route_changed";
-      if (uploadedReferences.length) blocked.recoveredAttachments = uploadedReferences;
-    }
+    const body = e instanceof ApiError ? (e.body as { error?: string; refusalKind?: string } | null) : null;
+    const kind = body?.refusalKind ?? body?.error;
+    const blocked = partial as AssistantWork;
+    if (kind === "claude_code_unsent" || kind === "claude_code_expired") blocked.sendBlocked = kind;
+    else if (kind && CLAUDE_CODE_ROUTE_REFUSALS.has(kind)) blocked.sendBlocked = "claude_code_route_changed";
+    if (blocked.sendBlocked && uploadedReferences.length) blocked.recoveredAttachments = uploadedReferences;
     if (e instanceof TypeError) {
       const errorMessage = "Message wasn’t sent. Check your connection and try again.";
       const message = latestUserMessage(agent);
