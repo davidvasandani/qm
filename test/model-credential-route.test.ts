@@ -711,9 +711,10 @@ test("a metered Anthropic route becomes available after the credential upgrade",
     }),
   });
   assert.equal(await credentials.resolve("anthropic"), null);
-  assert.equal(reads, 1);
+  assert.equal(reads, 0);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
-  assert.equal(reads, 1);
+  assert.equal(reads, 0);
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
   assert.equal(await credentials.backfillLegacyAnthropicCredential(), true);
   assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
   const { built, close } = start();
@@ -789,4 +790,10 @@ test("a disabled subscription token cannot replace a metered Anthropic credentia
   assert.equal((await put("metered-test-key")).status, 200);
   assert.equal((await put("sk-ant-oat-disabled-test")).status, 400);
   assert.equal(await srv.built.modelCredentials.resolve("anthropic"), "metered-test-key");
+  const endpoint = `${srv.base}/v1/admin/model-providers/anthropic/classify`;
+  const classified = await fetch(endpoint, { method: "POST", headers: ADMIN });
+  assert.equal(classified.status, 200);
+  assert.deepEqual(await classified.json(), { anthropicKeyClassification: "metered" });
+  const denied = await fetch(endpoint, { method: "POST", headers: { "x-admin-actor": "nobody@default-org" } });
+  assert.equal(denied.status, 403);
 });

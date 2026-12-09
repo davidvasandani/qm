@@ -79,6 +79,16 @@ export async function getModelProviders(ctx: ApiCtx): Promise<void> {
   });
 }
 
+export async function classifyAnthropicCredential(ctx: ApiCtx): Promise<void> {
+  if (!(await actor(ctx))) return;
+  const upgraded = await ctx.deps.modelCredentials.backfillLegacyAnthropicCredential();
+  if (upgraded) await ctx.deps.refreshModels();
+  const anthropic = (await ctx.deps.modelCredentials.statuses()).find((status) => status.provider === "anthropic");
+  if (anthropic?.anthropicKeyClassification === "pending")
+    return sendJson(ctx.res, 409, { error: "credential_classification_pending" });
+  return sendJson(ctx.res, 200, { anthropicKeyClassification: anthropic?.anthropicKeyClassification ?? null });
+}
+
 export async function putModelProvider(ctx: ApiCtx): Promise<void> {
   const authorized = await actor(ctx);
   if (!authorized) return;

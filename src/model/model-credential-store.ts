@@ -33,6 +33,7 @@ interface ModelCredentialStatus {
 
 export interface ModelCredentialStore {
   resolve(provider: ModelProvider): Promise<string | null>;
+  backfillLegacyAnthropicCredential(): Promise<boolean>;
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
   statuses(): Promise<ModelCredentialStatus[]>;
@@ -63,7 +64,7 @@ export function createModelCredentialStore(input: {
   secrets?: SecretStoreFactory;
   fallback?: Partial<Record<ModelProvider, string>>;
   classificationTenant?: () => { id: string };
-}): ModelCredentialStore & { backfillLegacyAnthropicCredential(): Promise<boolean> } {
+}): ModelCredentialStore {
   const secrets = (input.secrets ?? createEncryptedSecretStore)(
     deriveConnectorKey(input.keyMaterial, "model-credentials"),
   );
@@ -98,7 +99,7 @@ export function createModelCredentialStore(input: {
           ? { ...record, legacyClaudeSubscription }
           : record,
       );
-      return { key, current };
+      return current;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       console.warn("[model] Could not save the Anthropic credential classification", {
@@ -128,17 +129,10 @@ export function createModelCredentialStore(input: {
     async backfillLegacyAnthropicCredential() {
       const saved = await record("anthropic");
       const classified = await classify(saved);
-      return !!classified?.current && classified.current.secretEnc === saved?.secretEnc;
+      return !!classified && classified.secretEnc === saved?.secretEnc;
     },
     async resolve(provider) {
-      const saved = await record(provider);
-      const classified = provider === "anthropic" && !legacyClaudeOAuthEnabled() ? await classify(saved) : null;
-      if (!classified) return resolve(provider, saved);
-      const { key, current } = classified;
-      if (current?.secretEnc !== saved?.secretEnc) return resolve(provider, current);
-      return current?.disabled || current?.legacyClaudeSubscription !== false
-        ? null
-        : (usableAnthropicKey(key ?? undefined, false) ?? null);
+      return resolve(provider, await record(provider));
     },
 
     async set(provider, apiKey, updatedBy) {

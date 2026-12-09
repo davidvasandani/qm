@@ -100,6 +100,7 @@ async function invoke(
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-")).catch(cliSetupFailure);
   const auth = args[0] === "auth";
   const outputLimit = 4 * 1024 * 1024;
+  let launchedClosed: Promise<void> | undefined;
   try {
     let stopLaunched: ((reason: unknown) => void) | undefined;
     let pendingDispatch: Promise<void> | undefined;
@@ -115,9 +116,12 @@ async function invoke(
           stdio: ["pipe", "pipe", "pipe", "ipc", process.stderr],
         });
         const { stdin, stdout, stderr: stderrStream } = child;
-        let stopped = false;
+        const closed = Promise.withResolvers<void>();
+        launchedClosed = closed.promise;
+        let stopped: { reason: unknown } | undefined;
         const stop = (reason: unknown) => {
-          stopped = true;
+          if (stopped) return;
+          stopped = { reason };
           cleanup();
           try {
             if (processGroup && child.pid) process.kill(-child.pid, "SIGKILL");
@@ -129,7 +133,6 @@ async function invoke(
           stdout!.destroy();
           stderrStream!.destroy();
           started.resolve();
-          reject(reason);
         };
         stopLaunched = stop;
         const abort = () => stop(signal?.reason);
@@ -198,7 +201,8 @@ async function invoke(
           stopLaunched = undefined;
           cleanup();
           started.resolve();
-          if (stopped) return;
+          closed.resolve();
+          if (stopped) return reject(stopped.reason);
           if (setupError) {
             console.warn("[claude-code] could not prepare the temporary working directory", { code: setupError });
             return reject(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
@@ -256,6 +260,7 @@ async function invoke(
     const [output] = await Promise.all([response, pendingDispatch]);
     return output;
   } finally {
+    await launchedClosed;
     await rm(cwd, { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
       console.warn("[claude-code] could not remove the temporary working directory", {
         code: validatedErrorCode(error.code) ?? "UNKNOWN",

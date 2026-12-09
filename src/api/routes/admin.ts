@@ -64,7 +64,12 @@ import {
   managedSlackEvent,
   managedSlackRequest,
 } from "./admin/slack-installation.ts";
-import { deleteModelProvider, getModelProviders, putModelProvider } from "./admin/model-providers.ts";
+import {
+  classifyAnthropicCredential,
+  deleteModelProvider,
+  getModelProviders,
+  putModelProvider,
+} from "./admin/model-providers.ts";
 import { deleteCustomProvider, getCustomProviders, putCustomProvider } from "./admin/custom-providers.ts";
 import { deleteMcpServer, getMcpServers, putMcpServer } from "./admin/mcp-servers.ts";
 import {
@@ -186,6 +191,13 @@ const routes: Route<ApiCtx>[] = [
       auth: "either",
       admin: { owner: true },
       handle: getModelProviders,
+    },
+    {
+      method: "POST",
+      path: "/v1/admin/model-providers/anthropic/classify",
+      auth: "either",
+      admin: { owner: true },
+      handle: classifyAnthropicCredential,
     },
     {
       method: "PUT",
