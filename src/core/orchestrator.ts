@@ -827,7 +827,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           actor.id,
           modelAccount !== "company",
         );
-        if (refusal) return { status: "refused", reason: refusal };
+        if (refusal)
+          return {
+            status: "refused",
+            ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+            reason: refusal,
+          };
       }
       if (
         (usesRegularFallback || modelAccount !== (input.modelAccount ?? "company")) &&

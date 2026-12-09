@@ -652,6 +652,7 @@ export interface RunPoll {
   finishedAt?: number | null;
 }
 export interface TurnOptions {
+  recoverRouteConflict?: boolean;
   regularChat?: boolean;
   effortLevel?: string;
   fastMode?: boolean;
@@ -1481,6 +1482,7 @@ async function drive(
     stream.push({ type: "start", partial });
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
+    const options = getTurnOptions?.() ?? {};
     const { text, attachments, idempotencyKey, issues, droppedIds, retryable } = await latestUserTurn(agent);
     uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
@@ -1496,14 +1498,14 @@ async function drive(
     }
     if (issues.length) onSendIssues?.(issues, retryable);
 
-    const turn = turnRequestBody(threadRef, text, model?.id, getTurnOptions, { idempotencyKey, attachments });
+    const turn = turnRequestBody(threadRef, text, model?.id, () => options, { idempotencyKey, attachments });
     const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
       ...turn,
       midTurn: "queue",
     });
 
     if (submit.runId) {
-      if (turn.expectedChatRoute === "claude-code" && turn.ephemeral !== true)
+      if ((turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) && !options.ephemeral)
         updateQueuedRecovery(threadRef, [submit.runId]);
       (partial as AssistantWork).runId = submit.runId;
       const userMessages = agent.state.messages.filter(

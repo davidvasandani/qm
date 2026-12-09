@@ -914,6 +914,8 @@ export function createChatSurface(
     const selected = ctx.composer.currentModelOption();
     if (!selected) throw new Error("No model is available");
     const target = {
+      recoverRouteConflict:
+        !!appState.me?.claudeCodeOwner && (!chatState.scopeId || chatState.scopeId === appState.me.personalScope),
       scopeId: chatState.scopeId,
       channelName: chatState.contextName,
       ...(regularChat ? { regularChat: true } : {}),

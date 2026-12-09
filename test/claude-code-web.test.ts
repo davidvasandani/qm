@@ -564,6 +564,7 @@ try {
   const rerouted = await waitFor(queuedBeforeShare);
   assert.equal(isClaudeCodeModel(rerouted.request.model), false);
   assert.equal(rerouted.result?.status, "refused");
+  assert.equal(rerouted.result?.refusalKind, "claude_code_route_changed");
   assert.ok(queuedDefaultBeforeShare);
   const defaultFallback = await waitFor(queuedDefaultBeforeShare);
   assert.equal(defaultFallback.request.claudeCodeFallbackModel, null);
