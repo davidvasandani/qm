@@ -13,6 +13,7 @@ import {
   updateQueuedRecovery,
   saveDraft,
   storedDraft,
+  storedDraftAttachments,
 } from "../src/drafts.ts";
 
 const store = new Map<string, string>();
@@ -151,4 +152,13 @@ test("recovered long text can be saved without changing the draft route", () => 
   assert.equal(isRegularDraft("recover"), false);
   saveDraft("recover", text + "edited");
   assert.equal(draftFullyPersisted("recover", text + "edited"), true);
+});
+
+test("a file-only recovered draft persists its attachment reference", () => {
+  const attachment = { blobId: "blob", name: "draft.txt", mimetype: "text/plain", sizeBytes: 4 };
+  saveDraft("file", "", false, true, [attachment]);
+  assert.equal(draftFullyPersisted("file", "", [attachment]), true);
+  const snapshot = store.get("web-ui:drafts");
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.deepEqual(storedDraftAttachments("file"), [attachment]);
 });

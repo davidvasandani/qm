@@ -1,3 +1,4 @@
+import type { TurnRequest } from "../types.ts";
 import type { PgPool } from "../persistence/pg-pool.ts";
 import type { Run, RunStore } from "./run-store.ts";
 import { rowToRun, turnOrder } from "./run-rows.ts";
@@ -100,8 +101,9 @@ export function createRunReads(
     async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
       const rows = await pg.forTenant(tenant).q(
         `SELECT id, status,
-           CASE WHEN result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired')
-             THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text') END AS text,
+           CASE WHEN result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+             THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
+           request::jsonb->'attachments' AS attachments,
            result::jsonb->>'reason' AS reason,
            result::jsonb->>'refusalKind' AS "refusalKind"
          FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
@@ -112,14 +114,17 @@ export function createRunReads(
         rows.filter(({ status }) => status === "pending" || status === "running").map(({ id }) => id),
       );
       const drafts = new Map(
-        rows.flatMap(({ id, text, reason, refusalKind }) =>
-          typeof text === "string" && text
+        rows.flatMap(({ id, text, attachments, reason, refusalKind }) =>
+          typeof text === "string" && (text || (Array.isArray(attachments) && attachments.length))
             ? [
                 [
                   String(id),
                   {
                     id: String(id),
                     text,
+                    ...(Array.isArray(attachments) && attachments.length
+                      ? { attachments: attachments as NonNullable<TurnRequest["attachments"]> }
+                      : {}),
                     ...(typeof reason === "string" ? { reason } : {}),
                     routeChanged: refusalKind === "claude_code_route_changed",
                   },

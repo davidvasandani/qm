@@ -242,6 +242,7 @@ import {
   newChatDraftKey,
   saveDraft,
   storedDraft,
+  storedDraftAttachments,
 } from "./drafts";
 import { ephemeralEmptyTpl, ephemeralTopbarTpl } from "./ephemeral-chat";
 import { fireAndForgetHint } from "./fire-and-forget";
@@ -751,6 +752,7 @@ export function createChatSurface(
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
     ctx.composer.state.draft = ephemeral ? "" : storedDraft(threadRef);
+    if (!ephemeral) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));
     if (restoredGeneratedDraft && !ctx.composer.state.draft)
       ctx.composer.state.error =
         "This generated prompt could not be saved because browser storage was full. Open the original action to generate it again.";
@@ -1339,6 +1341,7 @@ export function createChatSurface(
       !recovered.length ||
       ctx.composer.restoreQueuedSend(
         recovered.map((run) => run.text),
+        recovered.flatMap((run) => run.attachments ?? []),
         [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
         recovered.some((run) => run.routeChanged),
       );

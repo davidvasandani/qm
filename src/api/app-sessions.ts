@@ -1510,15 +1510,17 @@ export function createSessionMethods(
       if (!(await sessionForViewer(sessionId, principalId))) return null;
       const source = await deps.sessions.get(sessionId);
       if (!source || source.ephemeral) return null;
-      const pinned = isPinnedPrivateClaudeCodeChat(source, personalScope(principalId));
-      const keepClaudeCode = pinned && isPersonalClaudeCodeSession(source, personalScope(principalId));
-      if (pinned && (opts?.sideChat || !keepClaudeCode))
-        throw new SideChatAnchorError(
-          "Start a regular chat before sharing content from this Claude Code conversation.",
-        );
       const parsed = parseScopeId(source.scopeId);
       const fork = async (projectMembers?: readonly string[]) => {
         const visible = (await transcripts.forViewer(sessionId, principalId)).items;
+        const routeSource = await deps.sessions.get(sessionId);
+        if (!routeSource || routeSource.scopeId !== source.scopeId) return null;
+        const pinned = isPinnedPrivateClaudeCodeChat(routeSource, personalScope(principalId));
+        const keepClaudeCode = pinned && isPersonalClaudeCodeSession(routeSource, personalScope(principalId));
+        if (pinned && (opts?.sideChat || !keepClaudeCode))
+          throw new SideChatAnchorError(
+            "Start a regular chat before sharing content from this Claude Code conversation.",
+          );
         const upToSeq = opts?.upToSeq;
         const copied = upToSeq === undefined ? visible : visible.filter((item) => placedSeq(item) <= upToSeq);
         if (

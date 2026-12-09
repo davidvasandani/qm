@@ -1,3 +1,5 @@
+import type { CoreAttachment } from "./core-bridge.ts";
+
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
 const QUEUED_RECOVERY_CAP = 120;
@@ -5,7 +7,7 @@ const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
 
-type Draft = { text: string; regular?: true; generated?: true };
+type Draft = { text: string; regular?: true; generated?: true; attachments?: CoreAttachment[] };
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,6 +80,7 @@ function loadDrafts(): Map<string, Draft> {
           text: entry[1],
           ...(entry[2] === true ? { regular: true } : {}),
           ...(entry[3] === true ? { generated: true } : {}),
+          ...(Array.isArray(entry[4]) ? { attachments: entry[4] as CoreAttachment[] } : {}),
         });
       }
       trimDrafts(cache);
@@ -95,7 +98,13 @@ function persistNow(): void {
   const omitted = new Set<string>();
   const save = () => {
     const raw = JSON.stringify(
-      entries.map(([key, draft]) => [key, omitted.has(key) ? "" : draft.text, draft.regular, draft.generated]),
+      entries.map(([key, draft]) => [
+        key,
+        omitted.has(key) ? "" : draft.text,
+        draft.regular,
+        draft.generated,
+        draft.attachments,
+      ]),
     );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
@@ -157,6 +166,10 @@ export function storedDraft(key: string): string {
   return loadDrafts().get(key)?.text ?? "";
 }
 
+export function storedDraftAttachments(key: string): CoreAttachment[] {
+  return loadDrafts().get(key)?.attachments ?? [];
+}
+
 export function isRegularDraft(key: string): boolean {
   return loadDrafts().get(key)?.regular === true;
 }
@@ -171,22 +184,34 @@ export function markRegularDraft(key: string): void {
 
 export function forgetRegularDraftRoute(key: string): void {
   const previous = loadDrafts().get(key);
-  if (previous?.regular) writeDraft(key, { text: previous.text, generated: previous.generated });
+  if (previous?.regular) writeDraft(key, { ...previous, regular: undefined });
 }
 
-export function saveDraft(key: string, text: string, generated = false, fullLength = false): void {
+export function saveDraft(
+  key: string,
+  text: string,
+  generated = false,
+  fullLength = false,
+  attachments?: CoreAttachment[],
+): void {
   writeDraft(key, {
     text: generated || fullLength || storedDraft(key).length > DRAFT_MAX_CHARS ? text : text.slice(0, DRAFT_MAX_CHARS),
     ...(generated || isRegularDraft(key) ? { regular: true } : {}),
     ...(generated && text.trim() ? { generated: true } : {}),
+    ...(attachments?.length ? { attachments } : {}),
   });
 }
 
-export function draftFullyPersisted(key: string, text: string): boolean {
+export function draftFullyPersisted(key: string, text: string, attachments?: CoreAttachment[]): boolean {
   flushDrafts();
   try {
-    const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<[string, string]>;
-    return entries.some((entry) => entry[0] === key && entry[1] === text);
+    const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<
+      [string, string, unknown, unknown, CoreAttachment[]?]
+    >;
+    return entries.some(
+      (entry) =>
+        entry[0] === key && entry[1] === text && JSON.stringify(entry[4] ?? []) === JSON.stringify(attachments ?? []),
+    );
   } catch {
     return false;
   }
@@ -195,7 +220,7 @@ export function draftFullyPersisted(key: string, text: string): boolean {
 function writeDraft(key: string, draft: Draft): void {
   const drafts = loadDrafts();
   drafts.delete(key);
-  if (draft.text.trim() || draft.regular) {
+  if (draft.text.trim() || draft.attachments?.length || draft.regular) {
     drafts.set(key, draft);
     trimDrafts(drafts);
   }
@@ -206,7 +231,7 @@ function trimDrafts(drafts: Map<string, Draft>): void {
   const withText: string[] = [];
   const withoutText: string[] = [];
   for (const [key, draft] of drafts) {
-    (draft.text.trim() ? withText : withoutText).push(key);
+    (draft.text.trim() || draft.attachments?.length ? withText : withoutText).push(key);
   }
   for (const group of [withText, withoutText]) {
     for (const key of group.slice(0, Math.max(0, group.length - DRAFTS_CAP))) drafts.delete(key);

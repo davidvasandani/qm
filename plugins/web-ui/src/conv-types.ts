@@ -1,3 +1,4 @@
+import type { CoreAttachment } from "./core-bridge.ts";
 import type { AssistantSidebarContext } from "./assistant-sidebar";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { TemplateResult, nothing } from "lit";
@@ -155,7 +156,8 @@ interface ComposerState {
 export type SteeringRun = QueuedRun & { attachments?: Attachment[] };
 
 export interface ComposerSurface {
-  restoreQueuedSend(texts: string[], reason: string, routeChanged: boolean): boolean;
+  restoreQueuedSend(texts: string[], attachments: CoreAttachment[], reason: string, routeChanged: boolean): boolean;
+  loadRecoveredAttachments(attachments: CoreAttachment[]): void;
   composerApprovalPanel(
     approvals: PendingApproval[],
     resolve?: (decision: ApprovalDecision) => void | Promise<void>,

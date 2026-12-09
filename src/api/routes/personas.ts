@@ -1,3 +1,4 @@
+import { ChatRouteConflict } from "../../sessions/session-store.ts";
 import { isPinnedPrivateClaudeCodeChat } from "../../model/claude-code-scope.ts";
 import { sendJson } from "../http.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
@@ -531,7 +532,12 @@ async function setSessionPersona(ctx: ApiCtx): Promise<void> {
     return sendJson(ctx.res, 400, { error: "bad_request", message: "personaId (string or null) required" });
   if (personaId && isPinnedPrivateClaudeCodeChat(viewed.session, personalScope(principalId)))
     return sendJson(ctx.res, 409, { error: "Start a regular chat to use a persona." });
-  respond(ctx, await personas.assign(principalId, viewed.session, personaId), "persona");
+  try {
+    respond(ctx, await personas.assign(principalId, viewed.session, personaId), "persona");
+  } catch (error) {
+    if (!(error instanceof ChatRouteConflict)) throw error;
+    return sendJson(ctx.res, 409, { error: error.message });
+  }
 }
 
 async function authorizePersonaSlack(

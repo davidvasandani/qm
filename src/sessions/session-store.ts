@@ -34,6 +34,12 @@ interface ContextWindow {
   totalItems: number;
 }
 
+export class ChatRouteConflict extends Error {
+  constructor() {
+    super("Start a regular chat to use a persona.");
+  }
+}
+
 export function sessionPrivacyLockKey(tenantId: string, sessionId: string): string {
   return `session-privacy:${tenantId}:${sessionId}`;
 }

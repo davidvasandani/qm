@@ -20,7 +20,7 @@ import {
 } from "../src/model/claude-code-history.ts";
 import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
-import { testPgPool } from "./support/test-database.ts";
+import { createPgPool } from "../src/persistence/pg-pool.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
@@ -127,24 +127,22 @@ try {
   const signingSecret = "claude-code-web-signing-secret-0123456";
   let claimRuns = true;
   let checks = 0;
-  const built = buildApp(
-    testConfig({
-      anthropicApiKey: undefined,
-      signingSecret,
-      turnWallClockMs: 3000,
-      budgetUsdPerWindow: 1_000,
-    }),
-    {
-      agent: { ...createMockAgent(), generateTitle: async () => "Shared conversation summary" },
-      canClaimRuns: () => claimRuns,
-      decisionBackend: {
-        async choose() {
-          const retry = checks++ === 0;
-          return { "cli-reply-check": { revise: retry ? 1 : 0, keep: retry ? 0 : 1 } };
-        },
+  const config = testConfig({
+    anthropicApiKey: undefined,
+    signingSecret,
+    turnWallClockMs: 3000,
+    budgetUsdPerWindow: 1_000,
+  });
+  const built = buildApp(config, {
+    agent: { ...createMockAgent(), generateTitle: async () => "Shared conversation summary" },
+    canClaimRuns: () => claimRuns,
+    decisionBackend: {
+      async choose() {
+        const retry = checks++ === 0;
+        return { "cli-reply-check": { revise: retry ? 1 : 0, keep: retry ? 0 : 1 } };
       },
     },
-  );
+  });
   built.runtime.start();
   const server = createServer(built.app, {
     ...built,
@@ -293,7 +291,15 @@ try {
   );
   assert.equal(nativeForkRoute.status, 200);
   assert.deepEqual(await nativeForkRoute.json(), { model: "claude-code", pinned: true, available: false });
-  await built.sessions.setPersona(privateFork.session.id, "test-persona");
+  await assert.rejects(built.sessions.setPersona(privateFork.session.id, "test-persona"), /Start a regular chat/);
+  const forkStore = createPgPool(config.databaseUrl!);
+  try {
+    await forkStore
+      .forTenant(testTenant)
+      .q("UPDATE sessions SET persona_id = $2 WHERE id = $1", [privateFork.session.id, "test-persona"]);
+  } finally {
+    await forkStore.close();
+  }
   const incompatiblePersona = await post("alice", { threadRef: privateFork.session.threadRef, regularChat: true });
   assert.equal(incompatiblePersona.status, 400);
   assert.match(await incompatiblePersona.text(), /Start a new chat/);
@@ -449,6 +455,7 @@ try {
   const unavailable = await send("!security-screen-unavailable");
   assert.equal(unavailable.result?.status, "refused");
   assert.match(unavailable.result.reason ?? "", /could not screen/);
+  assert.equal(unavailable.result?.refusalKind, "claude_code_unsent");
   const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
@@ -463,7 +470,14 @@ try {
   });
   const pinnedFirstThread = claimThread();
   const firstCli = await post("alice", { threadRef: pinnedFirstThread });
-  const secondRegularResponse = await post("alice", { threadRef: pinnedFirstThread, regularChat: true });
+  const { blobId, sizeBytes } = await built.blobTransfer.put(Buffer.from("file-only queued turn"));
+  const queuedAttachment = { name: "queued.txt", mimetype: "text/plain", blobId, sizeBytes };
+  const secondRegularResponse = await post("alice", {
+    threadRef: pinnedFirstThread,
+    text: "",
+    regularChat: true,
+    attachments: [queuedAttachment],
+  });
   assert.equal(secondRegularResponse.status, 202);
   claimRuns = true;
   const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
@@ -479,6 +493,8 @@ try {
   assert.equal(pinnedFirst.result?.reply, "reply from CLI");
   assert.equal(refusedRegular.result?.status, "refused");
   assert.match(refusedRegular.result?.reason ?? "", /Start a new chat/);
+  const recoveredFile = await built.app.queuedRunRecovery(testTenant, pinnedFirstThread, "alice", [refusedRegular.id]);
+  assert.deepEqual(recoveredFile.drafts[0]?.attachments, [queuedAttachment]);
   const sharedThread = `web:alice:${randomUUID()}`;
   const pauseFile = join(home, "pause-chat");
   await writeFile(pauseFile, "");
@@ -662,7 +678,7 @@ try {
   );
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
-  const pool = testPgPool();
+  const pool = createPgPool(config.databaseUrl!);
   try {
     await pool.forTenant(testTenant).transaction(async (client) => {
       await client.query("UPDATE sessions SET claude_code_chat = NULL, messages = 0 WHERE id = $1", [legacy.id]);

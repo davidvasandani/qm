@@ -1,7 +1,7 @@
 import { rowToRun } from "../runs/run-rows.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
-import { sessionPrivacyLockKey } from "./session-store.ts";
+import { ChatRouteConflict, sessionPrivacyLockKey } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
@@ -271,7 +271,20 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     },
 
     async setPersona(sessionId, personaId): Promise<void> {
-      await q("UPDATE sessions SET persona_id = $2 WHERE id = $1", [sessionId, personaId]);
+      const [result] = await q(
+        `WITH target AS MATERIALIZED (
+           SELECT id, claude_code_chat, type, surface FROM sessions WHERE id = $1 FOR NO KEY UPDATE
+         ), updated AS (
+           UPDATE sessions s SET persona_id = $2 FROM target
+           WHERE s.id = target.id AND
+             ($2::text IS NULL OR target.claude_code_chat IS DISTINCT FROM true
+               OR target.type <> 'dm' OR target.surface <> 'web')
+           RETURNING s.id
+         )
+         SELECT EXISTS(SELECT FROM target) AND NOT EXISTS(SELECT FROM updated) AS conflict`,
+        [sessionId, personaId],
+      );
+      if (result?.conflict) throw new ChatRouteConflict();
     },
 
     async personasOfThreads(threadRefs): Promise<Map<string, Set<string>>> {

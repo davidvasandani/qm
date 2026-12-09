@@ -1,7 +1,7 @@
 import type { Tenant } from "../tenants/context.ts";
 import type { SubscribeOptions } from "../util/event-bus.ts";
 import type { RunSignal, RunSignalStore } from "./run-signal-store.ts";
-import type { TurnOrigin, TurnResult } from "../types.ts";
+import type { TurnOrigin, TurnRequest, TurnResult } from "../types.ts";
 import type { OrchestratorInput } from "../core/orchestrator.ts";
 import { isPersonAuthored, spokenByPerson } from "../core/turn-origin.ts";
 import { traceCarrier } from "../../plugins/chassis/src/error-reporting.ts";
@@ -11,7 +11,13 @@ type RunStatus = "pending" | "running" | "done" | "failed";
 
 export interface QueuedRunRecovery {
   settled: string[];
-  drafts: Array<{ id: string; text: string; reason?: string; routeChanged: boolean }>;
+  drafts: Array<{
+    id: string;
+    text: string;
+    attachments?: TurnRequest["attachments"];
+    reason?: string;
+    routeChanged: boolean;
+  }>;
 }
 
 export type RunPriority = 0 | 1 | 2;

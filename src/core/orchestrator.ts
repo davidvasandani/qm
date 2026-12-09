@@ -124,7 +124,7 @@ import { turnDeliveryProvenance } from "../delivery/delivery-store.ts";
 import type { DirectoryStore, DirectoryMember } from "../directory/directory-store.ts";
 import { resolveEnvironmentId } from "../environments/environment-store.ts";
 import type { SessionWriter } from "../sessions/session-store.ts";
-import { contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
+import { ChatRouteConflict, contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
 import {
   recordPromptBody,
   type PromptSnapshot,
@@ -1124,6 +1124,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (claudeCode && enforceScreen && inputUnscreened)
         return {
           status: "refused",
+          refusalKind: "claude_code_unsent",
           reason: inputTooLarge
             ? "This message is too long for QM to screen. Shorten it and try again."
             : "QM could not screen this chat message. Try again when screening is available.",
@@ -1247,6 +1248,13 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           });
         } catch (err) {
           if (err instanceof ProjectRosterChanged) return rosterChanged(session.id);
+          if (err instanceof ChatRouteConflict)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              refusalKind: "claude_code_route_changed",
+              reason: err.message,
+            };
           if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
           throw err;
         }

@@ -75,6 +75,7 @@ interface PiAttachment {
   size: number;
   content: string;
   extractedText?: string;
+  coreAttachment?: CoreAttachment;
 }
 export interface CoreAttachment {
   name: string;
@@ -115,6 +116,10 @@ export async function uploadAttachments(attachments: readonly PiAttachment[]): P
   const uploaded: CoreAttachment[] = [];
   const skipped: SkippedAttachment[] = [];
   for (const a of attachments) {
+    if (a.coreAttachment) {
+      uploaded.push(a.coreAttachment);
+      continue;
+    }
     const skip = (note: string, permanent: boolean): void => {
       skipped.push({ ...(a.id ? { id: a.id } : {}), name: a.fileName, note, permanent });
     };
@@ -589,7 +594,8 @@ export type AssistantWork = AssistantMessage & {
   deliveredFiles?: DeliveredFile[];
   retryableSend?: boolean;
   interruptedRunId?: string;
-  sendBlocked?: "pending_approval" | "resend" | "claude_code_route_changed" | "claude_code_expired";
+  sendBlocked?:
+    "pending_approval" | "resend" | "claude_code_route_changed" | "claude_code_expired" | "claude_code_unsent";
   sendFailed?: "attachments";
   droppedAttachmentIds?: string[];
   continuing?: string;
@@ -670,7 +676,7 @@ export interface ActiveRun {
   queued: QueuedRun[];
   recovery?: {
     settled: string[];
-    drafts: Array<{ id: string; text: string; reason?: string; routeChanged: boolean }>;
+    drafts: Array<{ id: string; text: string; attachments?: CoreAttachment[]; reason?: string; routeChanged: boolean }>;
   };
 }
 
@@ -1199,7 +1205,7 @@ export async function activeRunForThread(threadRef: string, recover: readonly st
   return { ...live, queued: r.queued ?? [], recovery: r.recovery };
 }
 
-const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
+export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
   "claude_code_route_changed",
   "claude_code_unavailable",
   "claude_code_incompatible",
@@ -1768,7 +1774,11 @@ function applyRun(
   }
   if (!paused && !quiet && (run.status === "failed" || (res && res.status !== "ok"))) {
     if (res?.refusalKind === "project_version_changed") (partial as AssistantWork).sendBlocked = "resend";
-    if (res?.refusalKind === "claude_code_route_changed" || res?.refusalKind === "claude_code_expired")
+    if (
+      res?.refusalKind === "claude_code_route_changed" ||
+      res?.refusalKind === "claude_code_expired" ||
+      res?.refusalKind === "claude_code_unsent"
+    )
       (partial as AssistantWork).sendBlocked = res.refusalKind;
     fail(stream, partial, userFacingFailureText(res ?? { status: "failed" }));
     return "terminal";

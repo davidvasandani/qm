@@ -23,7 +23,7 @@ import {
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
 import type { Item } from "../../sessions/items.ts";
-import { sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
+import { ChatRouteConflict, sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
@@ -198,12 +198,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       return {
         status: "refused",
         sessionId: session.id,
+        refusalKind: "claude_code_unsent",
         reason: "This message exceeds the Claude Code context budget.",
       };
     if (historyUnavailable)
       return {
         status: "refused",
         sessionId: session.id,
+        refusalKind: "claude_code_unsent",
         reason: "QM could not screen earlier messages for Claude Code.",
       };
     let authChecked = !recoveredApproval && input.approval?.approved === true;
@@ -330,6 +332,13 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       sourceAssistantEntrySeq: answer.seq,
     };
   } catch (error) {
+    if (error instanceof ChatRouteConflict)
+      return {
+        status: "refused",
+        sessionId: session.id,
+        refusalKind: "claude_code_route_changed",
+        reason: error.message,
+      };
     if (!signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
     audit({ action: "model.claude-code", resource: session.id, status: "refused" });
     if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };

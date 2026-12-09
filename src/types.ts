@@ -614,7 +614,8 @@ export interface TurnResult {
     | "persona_access"
     | "project_version_changed"
     | "claude_code_route_changed"
-    | "claude_code_expired";
+    | "claude_code_expired"
+    | "claude_code_unsent";
   errorCode?: string;
   adminUrl?: string;
   runId?: string;

@@ -12,7 +12,7 @@ import type {
   SessionStore,
   SessionWriter,
 } from "./session-store.ts";
-import { DuplicateCallError, userMessagePreview } from "./session-store.ts";
+import { ChatRouteConflict, DuplicateCallError, userMessagePreview } from "./session-store.ts";
 import {
   authoredUserTurn,
   ITEM_COLUMNS,
@@ -174,6 +174,11 @@ export function createSessionItems(deps: {
       return fn(client);
     });
 
+  async function lockClaudeCodeRoute(client: PoolClient, sessionId: string): Promise<void> {
+    const result = await client.query("SELECT persona_id FROM sessions WHERE id = $1 FOR NO KEY UPDATE", [sessionId]);
+    if (result.rows[0]?.persona_id) throw new ChatRouteConflict();
+  }
+
   const nextSeq = async (client: PoolClient, sessionId: string): Promise<number> => {
     const max = await client.query(
       `SELECT GREATEST(
@@ -192,6 +197,7 @@ export function createSessionItems(deps: {
     claudeCodeChat = false,
   ): Promise<Item[]> => {
     if (!entries.length) return [];
+    if (claudeCodeChat) await lockClaudeCodeRoute(client, sessionId);
     const startSeq = await nextSeq(client, sessionId);
     const createdAt = now();
     const items = entries.map((entry, index) =>
@@ -270,6 +276,7 @@ export function createSessionItems(deps: {
 
     async saveHeldInput(writer, claudeCode, id, record) {
       await withSessionLock(writer, async (client) => {
+        if (claudeCode) await lockClaudeCodeRoute(client, writer.sessionId);
         await client.query("UPDATE sessions SET claude_code_chat = $2 WHERE id = $1 AND claude_code_chat IS NULL", [
           writer.sessionId,
           claudeCode,

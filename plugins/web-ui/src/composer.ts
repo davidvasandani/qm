@@ -29,6 +29,7 @@ import {
 import {
   api,
   ApiError,
+  CLAUDE_CODE_ROUTE_REFUSALS,
   editQueuedRun,
   MAX_ATTACHMENT_BYTES,
   MAX_FILES_PER_MESSAGE,
@@ -106,6 +107,24 @@ import { sendInStartedChat } from "./new-chat";
 import { nextPromptSuggestion } from "./next-prompt";
 import { createBotRoute } from "./bot-route";
 import { sendToNewChat } from "./bot-chat";
+
+type RecoveredAttachment = Attachment & { coreAttachment: CoreAttachment };
+
+function recoveredAttachment(coreAttachment: CoreAttachment): RecoveredAttachment {
+  return {
+    id: `recovered:${coreAttachment.blobId}:${coreAttachment.name}`,
+    type: "document",
+    fileName: coreAttachment.name,
+    mimeType: coreAttachment.mimetype,
+    size: coreAttachment.sizeBytes,
+    content: "",
+    coreAttachment,
+  };
+}
+
+function recoveredRefs(attachments: Attachment[]): CoreAttachment[] {
+  return attachments.flatMap((attachment) => (attachment as Partial<RecoveredAttachment>).coreAttachment ?? []);
+}
 
 export type ComposerMenu = "effort" | "model" | "settings" | "loadout";
 
@@ -332,7 +351,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   function persistDraft(fullLength = false): void {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
-    saveDraft(ctx.chat.state.threadRef, composerState.draft, generatedDraft, fullLength);
+    saveDraft(
+      ctx.chat.state.threadRef,
+      composerState.draft,
+      generatedDraft,
+      fullLength,
+      recoveredRefs(composerState.attachments),
+    );
     if (!generatedDraft && isUnsentNewChat()) {
       const carried = newChatDraftKey(appState.me?.user);
       saveDraft(carried, composerState.draft);
@@ -485,7 +510,17 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function openRegularChat(): void {
-    if (ctx.chat.state.sessionId || ctx.chat.state.agent?.state.messages.length) ctx.chat.newChat();
+    if (
+      ctx.chat.state.sessionId ||
+      ctx.chat.state.agent?.state.messages.length ||
+      ctx.chat.state.forkSession?.claudeCodeChat
+    ) {
+      const { draft, attachments } = composerState;
+      ctx.chat.newChat();
+      composerState.draft = [...new Set([draft, composerState.draft].filter(Boolean))].join("\n");
+      composerState.attachments = mergeStagedAttachments(attachments, composerState.attachments).kept;
+      persistDraft(true);
+    }
     ctx.chat.useRegularChat();
   }
 
@@ -1733,6 +1768,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     } catch (err) {
       failedQueueSend = { threadRef, text, filesKey, idempotencyKey };
       composerState.error = errMessage(err, "Could not queue the message.");
+      const refusal = err instanceof ApiError ? (err.body as { error?: unknown } | null)?.error : undefined;
+      if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal))
+        void ctx.chat.refreshClaudeCodeRoute(true, true);
       return false;
     }
   }
@@ -2112,7 +2150,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       { role?: string; sendBlocked?: string; errorMessage?: string } | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread) saveDraft(sentFromThread, text, wasGenerated);
+      if (sentFromThread) saveDraft(sentFromThread, text, wasGenerated, last.sendBlocked.startsWith("claude_code_"));
       return;
     }
     messages.pop();
@@ -2129,7 +2167,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
     if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);
     generatedDraft = wasGenerated;
-    persistDraft();
+    persistDraft(last.sendBlocked.startsWith("claude_code_"));
     ctx.chat.drawActiveChat(agent);
   }
 
@@ -2311,6 +2349,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   const stagedSources = new Map<string, string>();
 
   function stagedMedia(attachment: Attachment): MediaItem | null {
+    if (!attachment.content) return null;
     const kind = mediaKind(attachment.fileName, attachment.mimeType);
     if (kind !== "image" && kind !== "video") return null;
     let src = stagedSources.get(attachment.id);
@@ -2365,6 +2404,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function removeAttachment(id: string, agent: Agent): void {
     composerState.attachments = composerState.attachments.filter((a) => a.id !== id);
+    persistDraft();
     pastedTextIds.delete(id);
     if (composerState.pasteView?.id === id) composerState.pasteView = null;
     ctx.chat.drawActiveChat(agent);
@@ -2508,17 +2548,26 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       persistDraft();
       ctx.chat.drawActiveChat();
     },
-    restoreQueuedSend: (texts, reason, routeChanged) => {
+    loadRecoveredAttachments: (refs) => {
+      composerState.attachments = refs.map(recoveredAttachment);
+    },
+    restoreQueuedSend: (texts, refs, reason, routeChanged) => {
       const draft = composerState.draft;
       const included = `\n${draft}\n`;
       const missing = texts.filter((text) => !included.includes(`\n${text}\n`));
       composerState.draft = [...new Set(missing), draft].filter(Boolean).join("\n");
-      composerState.error = reason;
+      const { kept, note } = mergeStagedAttachments(refs.map(recoveredAttachment), composerState.attachments);
+      composerState.attachments = kept;
+      composerState.error = combineNote(reason, note);
       persistDraft(true);
       if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
       ctx.chat.drawActiveChat();
       const thread = ctx.chat.state.threadRef;
-      return !thread || ctx.chat.state.ephemeral || draftFullyPersisted(thread, composerState.draft);
+      return (
+        !thread ||
+        ctx.chat.state.ephemeral ||
+        (!note && draftFullyPersisted(thread, composerState.draft, recoveredRefs(kept)))
+      );
     },
     restageAttachments,
     composerForm,
