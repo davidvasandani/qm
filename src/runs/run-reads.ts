@@ -127,7 +127,11 @@ export function createRunReads(
            result::jsonb->>'refusalKind' AS "refusalKind"
          FROM runs WHERE tenant_id = $1 AND session_id = $2
            AND (id = ANY($3::text[]) OR idempotency_key = ANY($5::text[]))
-           AND request::jsonb#>>'{actor,id}' = ANY($4::text[])`,
+           AND request::jsonb#>>'{actor,id}' = ANY($4::text[])
+           AND request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
+           AND NOT EXISTS (
+             SELECT 1 FROM sessions s WHERE s.tenant_id = runs.tenant_id AND s.thread_ref = $2 AND s.ephemeral
+           )`,
         [tenant.id, threadRef, ids, actorIds, [...keys.keys()]],
       );
       const matched = new Map(

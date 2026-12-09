@@ -540,6 +540,11 @@ try {
   }).then(waitFor);
   assert.equal(refusedHidden.result?.status, "refused");
   assert.equal(await built.sessions.getByThread(refusedHiddenThread), null);
+  assert.equal(await built.sessions.hasEphemeralAdmission(testTenant, refusedHiddenThread, "alice"), false);
+  const hiddenRecovery = await built.app.queuedRunRecovery(testTenant, refusedHiddenThread, "alice", [
+    refusedHidden.id,
+  ]);
+  assert.deepEqual(hiddenRecovery.drafts, []);
   const refusedHiddenCleanup = await fetch(
     `${url}/api/ephemeral?threadRef=${encodeURIComponent(refusedHiddenThread)}`,
     {

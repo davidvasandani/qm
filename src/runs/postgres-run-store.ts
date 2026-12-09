@@ -156,22 +156,25 @@ export function createPostgresRunStore(
       const id = randomUUID();
       const delegating = request.delegatingRunId ? await getRun(request.delegatingRunId) : null;
       const priority = runPriority(request, delegating?.priority ?? null);
+      const insert = `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority)
+        VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7)
+        ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`;
+      const statement = request.ephemeral
+        ? `WITH inserted AS (${insert} RETURNING *), consumed AS (
+             DELETE FROM ephemeral_chat_admissions a USING inserted r
+             WHERE a.tenant_id = r.tenant_id AND a.thread_ref = r.session_id
+           ) SELECT *, ${NOTIFY_SESSION_AVAILABLE} FROM inserted`
+        : `${insert} RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`;
       for (;;) {
-        const { rows } = await q(
-          `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority)
-           VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7)
-           ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
-           RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`,
-          [
-            id,
-            sessionId,
-            jsonbStringify(withTraceCarrier(request)),
-            dedupKey ?? null,
-            maxAttempts,
-            Date.now(),
-            priority,
-          ],
-        );
+        const { rows } = await q(statement, [
+          id,
+          sessionId,
+          jsonbStringify(withTraceCarrier(request)),
+          dedupKey ?? null,
+          maxAttempts,
+          Date.now(),
+          priority,
+        ]);
         if (rows[0]) return { run: rowToRun(rows[0]), deduped: false };
         const existing = await runs.getByDedupKey(dedupKey!);
         if (existing) return { run: existing, deduped: true };

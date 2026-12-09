@@ -1633,6 +1633,7 @@ export function createSessionMethods(
         const session = await deps.sessions.getByThread(threadRef);
         if (await deps.sessions.wasEphemeralDiscarded(tenant, threadRef)) return false;
         if (session) return session.ephemeral === true && !!(await sessionForViewer(session.id, principalId));
+        if (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId))) return true;
         return deps.sessions.reserveEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId));
       });
     },
