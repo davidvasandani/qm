@@ -2120,7 +2120,7 @@ try {
   assert.ok(compactHistory.result?.sessionId);
   await built.sessions.append(
     { sessionId: compactHistory.result.sessionId },
-    { kind: "AgentMessage", text: " ".repeat(1_060_000) },
+    { kind: "AgentMessage", text: " ".repeat(480_000) },
   );
   const completeHistory = await post("alice", { threadRef: compactHistory.request.conversation.threadRef }).then(
     waitFor,
@@ -2249,12 +2249,12 @@ test("Claude Code reply revisions drop older history before dropping the require
   );
 });
 
-test("Claude Code accepts large prompts within the context budget", async () => {
+test("Claude Code rejects prompts within the token budget that exceed the broker limit", async () => {
   const text = "hello world ".repeat(45_000);
   const expected = JSON.stringify([{ role: "user", text }]);
   assert.ok(Buffer.byteLength(expected) > 512 * 1024);
   assert.ok(countTokens(expected) < 120_000);
-  assert.equal(await claudeCodePrompt([], text, 120_000), expected);
+  assert.equal(await claudeCodePrompt([], text, 120_000), null);
 });
 
 test("Claude Code counts dense text after a low-token prompt prefix", async () => {
