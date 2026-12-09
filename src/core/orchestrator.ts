@@ -690,9 +690,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (
         !wantsClaudeCode &&
         !input.approval &&
-        input.surface === "web" &&
         storedSession &&
-        isPinnedPrivateClaudeCodeChat(storedSession, scopeId)
+        isPinnedPrivateClaudeCodeChat(storedSession, storedSession.scopeId)
       )
         return { status: "refused", reason: "Start a new chat for this request. This chat uses Claude Code." };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;

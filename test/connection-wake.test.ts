@@ -8,6 +8,7 @@ import { personalScope, type Session, type TurnRequest } from "../src/types.ts";
 import { testMap } from "./support/test-database.ts";
 
 const known: Record<string, Partial<Session>> = {
+  pinned: { scopeId: personalScope("U1"), threadRef: "web:U1:pinned", surface: "web", claudeCodeChat: true },
   mine: { scopeId: personalScope("U1"), threadRef: "web:U1:mine", surface: "web" },
   shared: { scopeId: "channel:C1", threadRef: "C1:1", surface: "web" },
   slackDm: { scopeId: personalScope("U1"), threadRef: "D1", surface: "slack" },
@@ -27,8 +28,10 @@ function harness(recent: string[]) {
     },
     sessions: {
       getForParticipant: async (id: string) => (known[id] ?? null) as Session | null,
-      listParticipantPage: async () => ({
-        sessions: recent.map((threadRef) => ({ threadRef }) as Session),
+      listParticipantPage: async (_principal: string, query: { excludeClaudeCode?: boolean }) => ({
+        sessions: recent
+          .filter((threadRef) => !query.excludeClaudeCode || threadRef !== known.pinned.threadRef)
+          .map((threadRef) => ({ threadRef }) as Session),
         next: null,
       }),
       getOrCreateByThread: async (threadRef: string) => ({ id: "created", threadRef }) as Session,
@@ -63,4 +66,14 @@ test("a new connection wakes the person's own web conversation once, never a sha
 test("a person with no web conversation gets a new one for the wake", async () => {
   const turn = await harness([]).next({ principal: "U1", connector: "Google", linkId: "oauth:n1" });
   assert.match(turn.conversation.threadRef, /^web:U1:/);
+});
+
+test("a connector follow-up uses a regular thread even when it originated from a pinned chat", async () => {
+  const wake = await harness(["web:U1:pinned", "web:U1:regular"]).next({
+    principal: "U1",
+    connector: "Google",
+    linkId: "oauth:pinned",
+    sessionId: "pinned",
+  });
+  assert.equal(wake.conversation.threadRef, "web:U1:regular");
 });

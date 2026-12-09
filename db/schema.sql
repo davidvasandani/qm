@@ -1495,6 +1495,24 @@ CREATE FUNCTION public.pending_delivery_heads(text[]) RETURNS TABLE(tenant_id uu
              FROM deliveries
             WHERE delivered_at IS NULL AND expired_at IS NULL AND NOT shadow AND destination->>'type' = ANY($1) AND tenant_id IN (SELECT qm_serving_tenants()) $_$;
 
+CREATE FUNCTION public.pin_standard_web_chat_route() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM public.items i
+        WHERE i.tenant_id = NEW.tenant_id AND i.session_id = NEW.id
+          AND i.seq >= COALESCE(OLD.messages, 0) AND i.seq < NEW.messages AND i.variant IS NULL
+          AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
+      ) THEN
+        UPDATE public.sessions SET claude_code_chat = false
+          WHERE tenant_id = NEW.tenant_id AND id = NEW.id AND claude_code_chat IS NULL;
+      END IF;
+      RETURN NULL;
+    END;
+    $$;
+
 CREATE FUNCTION public.qm_app_host_label(settings jsonb, name text) RETURNS text
     LANGUAGE sql IMMUTABLE
     SET search_path TO 'public', 'pg_temp'
@@ -4634,6 +4652,8 @@ CREATE TRIGGER memory_facts_text_hash BEFORE INSERT OR UPDATE OF text ON public.
 
 CREATE TRIGGER session_llm_requests_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF created_at, session_id, model, usage_json ON public.session_llm_requests FOR EACH ROW EXECUTE FUNCTION public.invalidate_request_spend();
 
+CREATE TRIGGER sessions_pin_standard_web_chat_route AFTER UPDATE OF messages ON public.sessions FOR EACH ROW WHEN (((new.claude_code_chat IS NULL) AND (new.type = 'dm'::text) AND (new.surface = 'web'::text) AND (new.messages > COALESCE(old.messages, 0)))) EXECUTE FUNCTION public.pin_standard_web_chat_route();
+
 CREATE TRIGGER sessions_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF id, scope_id, origin, thread_ref, parent_session_id ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.invalidate_session_spend();
 
 ALTER TABLE ONLY public.ack_emoji_picks
@@ -5823,6 +5843,8 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
@@ -5873,3 +5895,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-backfill-standard-web-chat-route', 'e8783f69964008b05f22251059556dc7fcd3e11f0d510569a33ffed5ec75dfd7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-pin-routes-during-rolling-upgrades', 'c8390bc9ddf7d4cbce4f9804d70cb1678e5f24e7eb421cd88d7ef6a447ce0d73');

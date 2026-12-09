@@ -207,6 +207,7 @@ export interface DistinctScope {
 }
 
 export interface ParticipantPageQuery {
+  excludeClaudeCode?: boolean;
   limit: number;
   before?: { activity: number; id: string };
   archived?: boolean;

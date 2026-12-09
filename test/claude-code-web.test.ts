@@ -602,7 +602,10 @@ try {
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
   const pool = testPgPool();
   try {
-    await pool.forTenant(testTenant).q("UPDATE sessions SET claude_code_chat = NULL WHERE id = $1", [legacy.id]);
+    await pool.forTenant(testTenant).transaction(async (client) => {
+      await client.query("UPDATE sessions SET claude_code_chat = NULL, messages = 0 WHERE id = $1", [legacy.id]);
+      await client.query("UPDATE sessions SET messages = 1 WHERE id = $1", [legacy.id]);
+    });
   } finally {
     await pool.close();
   }
