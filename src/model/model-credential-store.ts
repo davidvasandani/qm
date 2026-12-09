@@ -156,7 +156,9 @@ export function createModelCredentialStore(input: {
       }
       if (saved.legacyClaudeSubscription) return { key: null, preferDirect: false };
     }
-    return { key: await resolve("anthropic", saved), preferDirect: !!saved && !saved.disabled };
+    const key = await resolve("anthropic", saved);
+    if (!saved) return { key, preferDirect: false };
+    return { key, preferDirect: !saved.disabled };
   }
 
   return {

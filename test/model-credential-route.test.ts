@@ -55,6 +55,7 @@ function start(
 test("admin model credentials are encrypted, write-only, live, and removable", async () => {
   const srv = start({ anthropicApiKey: "deployment-anthropic-key" });
   try {
+    assert.equal((await srv.built.modelCredentials.resolveAnthropicForRoute()).preferDirect, false);
     const initial = await fetch(`${srv.base}/v1/admin/model-providers`, { headers: ADMIN });
     assert.equal(initial.status, 200);
     assert.deepEqual(await initial.json(), {
