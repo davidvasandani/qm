@@ -151,13 +151,13 @@ export function createSessionItems(deps: {
       params.push(opts.turnId);
       sql += ` AND i.turn_id = $${params.length}::uuid`;
     }
-    sql += opts?.oldestFirst ? " ORDER BY i.seq ASC" : " ORDER BY i.seq DESC";
+    sql += " ORDER BY i.seq DESC";
     if (opts?.limit !== undefined) {
       params.push(opts.limit);
       sql += ` LIMIT $${params.length}`;
     }
     const items = (await q(sql, params)).map(rowToItem);
-    return opts?.oldestFirst ? items : items.reverse();
+    return items.reverse();
   };
 
   const withSessionLock = async <T>(writer: SessionWriter, fn: (client: PoolClient) => Promise<T>): Promise<T> =>

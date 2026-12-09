@@ -2119,6 +2119,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const { kept, note } = mergeStagedAttachments(attachments, composerState.attachments);
     composerState.attachments = kept;
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
+    if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true);
     generatedDraft = wasGenerated;
     persistDraft();
     ctx.chat.drawActiveChat(agent);

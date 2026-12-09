@@ -163,10 +163,14 @@ async function invoke(
           if (stopped) return;
           if (!auth && lineBytes) recordLine("", true);
           if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && output))) {
-            const diagnostic = cliDiagnostic(stderr) ?? resultDiagnostic(terminalResult(output));
+            const spawnCode = spawnError?.code ?? cliSpawnError;
+            const diagnostic =
+              (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
+              resultDiagnostic(terminalResult(output)) ??
+              cliDiagnostic(stderr);
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
-              code: spawnError?.code ?? cliSpawnError ?? code,
+              code: spawnCode ?? code,
               signal: killedBy,
               diagnostic: diagnostic ?? "unclassified CLI failure",
               ...(!diagnostic && stderr
@@ -229,21 +233,37 @@ function redactedCliDiagnostic(stderr: string): string {
     .join(" ");
 }
 
+const SPAWN_DIAGNOSTICS = new Map([
+  ["ENOENT", "CLI executable or input file missing"],
+  ["EACCES", "CLI local access denied"],
+  ["EPERM", "CLI local access denied"],
+  ["EISDIR", "CLI wrapper or input file could not be opened"],
+]);
+
 function cliDiagnostic(stderr: string): string | undefined {
   const message = stderr.slice(0, 1024).toLowerCase();
+  const includes = (...parts: string[]) => parts.some((part) => message.includes(part));
   if (message.includes("unknown option") || message.includes("unrecognized option")) return "unsupported CLI option";
   if (message.includes("not logged in") || message.includes("authentication") || message.includes("unauthorized"))
     return "CLI authentication failed";
   if (message.includes("rate limit") || message.includes("quota") || message.includes("usage limit"))
     return "CLI usage limit reached";
   if (message.includes("overloaded") || message.includes("service unavailable")) return "CLI service unavailable";
-  if (/invalid (configuration|settings)|failed to parse|malformed (configuration|settings)/.test(message))
+  if (
+    includes(
+      "invalid configuration",
+      "invalid settings",
+      "failed to parse",
+      "malformed configuration",
+      "malformed settings",
+    )
+  )
     return "CLI settings could not be parsed";
-  if (/permission denied|access denied|\beacces\b/.test(message)) return "CLI local access denied";
-  if (/cannot (open|read)|\beisdir\b/.test(message)) return "CLI wrapper or input file could not be opened";
-  if (/command not found|module not found|err_module_not_found|cannot find module/.test(message))
+  if (includes("permission denied", "access denied", "eacces")) return "CLI local access denied";
+  if (includes("cannot open", "cannot read", "eisdir")) return "CLI wrapper or input file could not be opened";
+  if (includes("command not found", "module not found", "err_module_not_found", "cannot find module"))
     return "CLI installation or dependency missing";
-  if (/no such file or directory|\benoent\b/.test(message)) return "CLI executable or input file missing";
+  if (includes("no such file or directory", "enoent")) return "CLI executable or input file missing";
   if (message.includes("connection") || message.includes("network")) return "CLI connection failed";
   return undefined;
 }

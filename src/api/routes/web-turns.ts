@@ -325,10 +325,10 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   if (!ownerClaudeCode) {
-    if (automaticClaudeCode && !samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user)) {
-      return sendJson(ctx.res, 503, {
-        error: "claude_code_unavailable",
-        message: "Claude Code is unavailable for this chat.",
+    if (automaticClaudeCode) {
+      return sendJson(ctx.res, 409, {
+        error: "claude_code_route_changed",
+        message: "This chat’s model changed. Review the current model before sending again.",
       });
     }
     return submitTurn(ctx, turn);
@@ -337,7 +337,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ctx,
     {
       ...turn,
-      model: turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+      model: automaticClaudeCode || turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
       ...(turn.model && !isClaudeCodeModel(turn.model) ? { claudeCodeFallbackModel: turn.model } : {}),
       midTurn: "queue",
     },

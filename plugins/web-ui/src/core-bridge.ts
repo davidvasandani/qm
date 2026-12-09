@@ -589,7 +589,7 @@ export type AssistantWork = AssistantMessage & {
   deliveredFiles?: DeliveredFile[];
   retryableSend?: boolean;
   interruptedRunId?: string;
-  sendBlocked?: "pending_approval" | "resend";
+  sendBlocked?: "pending_approval" | "resend" | "claude_code_route_changed";
   sendFailed?: "attachments";
   droppedAttachmentIds?: string[];
   continuing?: string;
@@ -1510,6 +1510,8 @@ async function drive(
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();
+    if (e instanceof ApiError && (e.body as { error?: unknown } | null)?.error === "claude_code_route_changed")
+      (partial as AssistantWork).sendBlocked = "claude_code_route_changed";
     if (e instanceof TypeError) {
       const errorMessage = "Message wasn’t sent. Check your connection and try again.";
       const message = latestUserMessage(agent);

@@ -633,9 +633,9 @@ try {
   assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
   assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);
   assert.equal((await post("alice", staleSelection)).status, 403);
-  const staleAutomatic = await post("alice", { threadRef: legacyThread, automaticClaudeCode: true }).then(waitFor);
-  assert.equal(isClaudeCodeModel(staleAutomatic.request.model), false);
-  assert.equal(staleAutomatic.result?.status, "ok");
+  const staleAutomatic = await post("alice", { threadRef: legacyThread, automaticClaudeCode: true });
+  assert.equal(staleAutomatic.status, 409);
+  assert.match(await staleAutomatic.text(), /claude_code_route_changed/);
   const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
   assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
   await unlink(join(home, "signed-out"));
