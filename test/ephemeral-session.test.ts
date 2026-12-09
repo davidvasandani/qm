@@ -167,6 +167,28 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       { deleted: true },
     );
 
+    const terminalAtQuotaRef = "web:unstarted-quota:finished-without-session";
+    const terminalAtQuota = await runs.enqueue({
+      sessionId: terminalAtQuotaRef,
+      request: {
+        ...enqueued.run.request,
+        actor: { id: quotaOwner, type: "internal" },
+        conversation: { ...enqueued.run.request.conversation, threadRef: terminalAtQuotaRef },
+      },
+    });
+    const claimedAtQuota = await runs.claimById(terminalAtQuota.run.id, "quota-terminal", 60_000);
+    assert.ok(claimedAtQuota?.leaseToken);
+    await runActivity.append(claimedAtQuota.id, { marker: "text_start", seq: 0, createdAt: Date.now() });
+    await runs.complete(claimedAtQuota.id, claimedAtQuota.leaseToken, {
+      status: "refused",
+      reason: "no session created",
+    });
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), terminalAtQuotaRef, quotaOwner), {
+      deleted: true,
+    });
+    assert.equal(await runs.get(claimedAtQuota.id), null);
+    assert.deepEqual(await runActivity.list(claimedAtQuota.id), []);
+
     const stuckRef = `web:${user}:eph-stuck`;
     const stuck = await sessions.getOrCreateByThread(
       stuckRef,

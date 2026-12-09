@@ -1628,7 +1628,11 @@ export function createSessionMethods(
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
-        const unstartedOwner = session || active.length ? undefined : canonicalPerson(principalId);
+        const hasStarted =
+          session ||
+          active.length ||
+          (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)));
+        const unstartedOwner = hasStarted ? undefined : canonicalPerson(principalId);
         if (!(await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner))) return "rate_limited";
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {

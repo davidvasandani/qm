@@ -204,6 +204,7 @@ export interface RunStore {
   activeForThread(sessionId: string): Promise<Run | null>;
 
   inFlightForThread(sessionId: string): Promise<Run[]>;
+  hasEphemeralRunForThread(tenant: Tenant, threadRef: string, actorIds: readonly string[]): Promise<boolean>;
 
   inFlight(tenant: Tenant, actorIds: string[]): Promise<Run[]>;
 

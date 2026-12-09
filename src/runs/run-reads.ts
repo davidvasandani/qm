@@ -12,6 +12,7 @@ export function createRunReads(
   | "activeForThreads"
   | "activeForThread"
   | "inFlightForThread"
+  | "hasEphemeralRunForThread"
   | "inFlight"
   | "activeSessionIds"
   | "queuedRunRecovery"
@@ -25,6 +26,7 @@ export function createRunReads(
     | "activeForThreads"
     | "activeForThread"
     | "inFlightForThread"
+    | "hasEphemeralRunForThread"
     | "inFlight"
     | "activeSessionIds"
     | "queuedRunRecovery"
@@ -74,6 +76,17 @@ export function createRunReads(
     },
     async activeForThread(sessionId: string): Promise<Run | null> {
       return (await reads.activeForThreads([sessionId])).get(sessionId) ?? null;
+    },
+
+    async hasEphemeralRunForThread(tenant, threadRef, actorIds) {
+      const [row] = await pg.forTenant(tenant).q(
+        `SELECT EXISTS (
+           SELECT 1 FROM runs WHERE tenant_id = $1 AND session_id = $2
+             AND request::jsonb->>'ephemeral' = 'true' AND request::jsonb#>>'{actor,id}' = ANY($3::text[])
+         ) AS present`,
+        [tenant.id, threadRef, actorIds],
+      );
+      return row?.present === true;
     },
 
     async inFlightForThread(sessionId: string): Promise<Run[]> {
