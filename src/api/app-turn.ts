@@ -379,7 +379,8 @@ export function createTurnMethods(
         const also = [...new Set(asked)].filter((requestId) => runnable.has(requestId));
         req = { ...req, approval: also.length ? { ...decision, also } : decision };
       }
-      const approvedRequest = req.approval ? (await deps.approvals?.get(req.approval.requestId))?.request : undefined;
+      const approvalRecord = req.approval ? await deps.approvals?.get(req.approval.requestId) : undefined;
+      const approvedRequest = approvalRecord?.request;
       const sameApprovedMessage =
         approvedRequest?.text === req.text &&
         samePerson(approvedRequest.actor.externalId, req.actor.externalId) &&
@@ -721,9 +722,14 @@ export function createTurnMethods(
                 async () => {
                   if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
                     return enqueue();
-                  if (replay && !request.ephemeral && !request.approval) {
+                  if (!request.ephemeral && (replay || request.approval)) {
                     const current = await deps.sessions.getByThread(conversation.threadRef);
-                    if (current && !current.ephemeral) return enqueue();
+                    if (
+                      current &&
+                      !current.ephemeral &&
+                      (!request.approval || approvalRecord?.sessionId === current.id)
+                    )
+                      return enqueue();
                   }
                   return false as const;
                 },

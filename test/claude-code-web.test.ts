@@ -1304,6 +1304,19 @@ try {
   const replayedRegular = await post("alice", { approved: true }, `/api/approvals/${heldRegularId}`).then(waitFor);
   assert.equal(replayedRegular.request.ephemeral, true);
   assert.equal(isClaudeCodeModel(replayedRegular.request.model), false);
+  const heldAfterDiscard = await post("alice", {
+    threadRef: discardedBeforeSend,
+    regularChat: true,
+    text: "hello",
+    attachments: [{ name: "notes.txt", mimetype: "text/plain", ...attachment }],
+  }).then(waitFor);
+  const heldAfterDiscardId = heldAfterDiscard.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldAfterDiscardId);
+  const declinedAfterDiscard = await post("alice", { approved: false }, `/api/approvals/${heldAfterDiscardId}`).then(
+    waitFor,
+  );
+  assert.equal(declinedAfterDiscard.request.ephemeral, undefined);
+  assert.equal(await built.app.getApproval(heldAfterDiscardId, "alice"), null);
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");
