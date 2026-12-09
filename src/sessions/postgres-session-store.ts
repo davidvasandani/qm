@@ -357,7 +357,8 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                    ))::text
                  WHERE tenant_id = $1 AND session_id = ANY($2::text[]) AND status = 'pending'
                    AND (request::jsonb->>'model' = 'claude-code' OR
-                     (request::jsonb->>'model' = 'claude-code:auto' AND request::jsonb->'approval' IS NOT NULL))
+                     (request::jsonb->>'model' = 'claude-code:auto' AND
+                       (request::jsonb->'approval' IS NOT NULL OR qm_run_saved_chat_input(runs))))
                  RETURNING *
                )
                SELECT refused.*, pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
