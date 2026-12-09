@@ -184,28 +184,38 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           return { verdict: unscreenedVerdict() };
         signal.throwIfAborted();
         const recordedCosts: Promise<boolean>[] = [];
-        const verdict = await classify({
-          payload: request ? JSON.stringify({ request, payload }) : payload,
-          signal,
-          recordModelCall: (rec) => {
-            const cost = estimateCostUsd(rec.inputTokens);
-            if (metered && (meteredBudget || context.recordMeteredScopeSpend))
-              recordedCosts.push(
-                Promise.allSettled([
-                  (meteredBudget?.recordRequired ?? meteredBudget?.record)?.call(meteredBudget, tenant, actorId, cost),
-                  context.recordMeteredScopeSpend?.(rec.inputTokens),
-                ]).then((charges) => {
-                  const failed = charges.find((charge) => charge.status === "rejected");
-                  if (failed) reportFailure("orchestrator: record screening budget", failed.reason);
-                  return !failed;
-                }),
-              );
-            else if (!observe && !context.chargeMeteredScreening) void deps.budget?.record(tenant, actorId, cost);
-          },
-          ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
-        });
-        if (recordedCosts.length && (await Promise.all(recordedCosts)).includes(false))
-          return { verdict: unscreenedVerdict() };
+        let verdict: SecurityScreenVerdict | undefined;
+        let chargeFailed: boolean;
+        try {
+          verdict = await classify({
+            payload: request ? JSON.stringify({ request, payload }) : payload,
+            signal,
+            recordModelCall: (rec) => {
+              const cost = estimateCostUsd(rec.inputTokens);
+              if (metered && (meteredBudget || context.recordMeteredScopeSpend))
+                recordedCosts.push(
+                  Promise.allSettled([
+                    (meteredBudget?.recordRequired ?? meteredBudget?.record)?.call(
+                      meteredBudget,
+                      tenant,
+                      actorId,
+                      cost,
+                    ),
+                    context.recordMeteredScopeSpend?.(rec.inputTokens),
+                  ]).then((charges) => {
+                    const failed = charges.find((charge) => charge.status === "rejected");
+                    if (failed) reportFailure("orchestrator: record screening budget", failed.reason);
+                    return !failed;
+                  }),
+                );
+              else if (!observe && !context.chargeMeteredScreening) void deps.budget?.record(tenant, actorId, cost);
+            },
+            ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
+          });
+        } finally {
+          chargeFailed = (await Promise.all(recordedCosts)).includes(false);
+        }
+        if (chargeFailed) return { verdict: unscreenedVerdict() };
         return verdict ? { verdict } : undefined;
       };
       return metered && context.serialMeteredCheck

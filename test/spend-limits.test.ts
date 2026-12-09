@@ -73,6 +73,12 @@ test("the org value is each person's default; a scope's own value overrides it, 
   assert.deepEqual(reads, [{ from: Date.UTC(2026, 10, 1), to: (TODAY + 1) * DAY }], "one month-to-date read, cached");
 });
 
+test("different floating-point summation orders count as reaching the same spend cap", async () => {
+  const scope = personalScope("rounding");
+  const { tracker } = limits({ [scope]: { dailyUsd: 0.1 + 0.2 } }, [row(scope, TODAY, 0.3)]);
+  assert.equal((await tracker.status(scope))?.over, "daily");
+});
+
 test("monthly caps count the whole UTC month, and shared scopes cap only when set on them", async () => {
   const rows = [row("group:proj", TODAY - 10, 70), row("group:proj", TODAY, 31)];
   const { tracker } = limits({ "group:proj": { dailyUsd: 40, monthlyUsd: 100 } }, rows);

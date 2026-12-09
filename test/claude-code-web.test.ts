@@ -26,7 +26,8 @@ import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { createPgPool } from "../src/persistence/pg-pool.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
-import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
+import { createSecurityClassifier, screenChunks } from "../src/core/orchestrator/security-screen.ts";
+import type { OrchestratorDeps } from "../src/core/orchestrator/types.ts";
 import {
   AUTOMATIC_CLAUDE_CODE_MODEL,
   isClaudeCodeModel,
@@ -1530,7 +1531,7 @@ try {
   const dayStart = Math.floor(Date.now() / dayMs) * dayMs;
   const scopeSpend = async (from = dayStart, to = dayStart + dayMs) =>
     (await built.sessions.spendReport!({ from, to })).rows
-      .filter(({ scopeId }) => scopeId === personalScope("alice"))
+      .filter(({ scopeId, model }) => scopeId === personalScope("alice") && model === null)
       .reduce((sum, { costUsd }) => sum + costUsd, 0);
   const spendBeforeScreen = await scopeSpend();
   if (built.decisions) assert.ok(spendBeforeScreen > 0);
@@ -1563,8 +1564,12 @@ try {
       text: "!scope-spend-screen",
     }).then(waitFor);
     assert.ok(screeningCalls > callsBeforeScopeCap);
+    assert.equal(
+      screenedWithSubscription.result?.status,
+      built.decisions ? "refused" : "ok",
+      JSON.stringify(screenedWithSubscription.result),
+    );
     assert.equal(await scopeSpend(), spendAfterScreen);
-    assert.equal(screenedWithSubscription.result?.status, built.decisions ? "refused" : "ok");
     subscriptionScreening = false;
     if (built.decisions) {
       const decisionsBeforeScopeCap = checks;
@@ -2036,6 +2041,52 @@ test("history screening can isolate clean text beyond the first six splits", asy
   );
   assert.deepEqual(result.allowed, ["0"]);
   assert.equal(result.unavailable, false);
+});
+
+test("a failed metered screen keeps its lock through the reported charge", async () => {
+  const chargeStarted = Promise.withResolvers<void>();
+  const charge = Promise.withResolvers<void>();
+  let charged = false;
+  let calls = 0;
+  let released = false;
+  const classify = createSecurityClassifier({
+    agent: {
+      async screenSecurity({ recordModelCall }) {
+        calls++;
+        recordModelCall({ model: "test", inputTokens: 10, entryCount: 1 });
+        throw new Error("stream interrupted after dispatch");
+      },
+    },
+    auditLog: { record() {} },
+    securityScreenTimeoutMs: 1_000,
+  } as unknown as OrchestratorDeps);
+  const result = classify(testTenant, "input", "alice", personalScope("alice"), undefined, {
+    mode: "enforce",
+    chargeMeteredScreening: true,
+    meteredSpendBlock: async () => (charged ? "cap reached" : undefined),
+    recordMeteredScopeSpend: async () => {
+      chargeStarted.resolve();
+      await charge.promise;
+      charged = true;
+    },
+    serialMeteredCheck: async (check) => {
+      try {
+        return await check();
+      } finally {
+        released = true;
+      }
+    },
+  });
+  try {
+    await chargeStarted.promise;
+    await delay(20);
+    assert.equal(released, false);
+  } finally {
+    charge.resolve();
+  }
+  await result;
+  assert.equal(released, true);
+  assert.equal(calls, 1);
 });
 
 test("metered history screening waits for the newest batch before it checks older messages", async () => {
