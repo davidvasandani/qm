@@ -1595,7 +1595,8 @@ export function buildApp(
   const judgeModelId = (): string => modelRoutes.utilityModelId(config.judgeModelId);
   const hydrateModelCatalog = async (): Promise<unknown> => {
     await refreshModels();
-    if (!(await modelCredentials.availability()).openrouter) return undefined;
+    const openrouter = (await directModelCredentials.statuses()).find((status) => status.provider === "openrouter");
+    if (!openrouter?.configured) return undefined;
     return selectableModelCatalog(overrides.modelCredentialFetch);
   };
   const resolveRequestedRuntime = (route: SessionRoute, requested: SessionRoute["runtime"]) =>
