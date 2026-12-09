@@ -662,6 +662,19 @@ try {
   const beforeResponse = await recoveredOnReload("alice", `send:${strictSendKey}`);
   assert.deepEqual(beforeResponse.recovery.settled, [`send:${strictSendKey}`]);
   assert.equal(beforeResponse.recovery.drafts[0]?.text, "private queued follow-up");
+  for (const ids of [
+    [strictRefusal.id, `send:${strictSendKey}`],
+    [`send:${strictSendKey}`, strictRefusal.id],
+  ]) {
+    const query = new URLSearchParams({ threadRef: sharedThread });
+    for (const id of ids) query.append("recover", id);
+    const response = await fetch(`${url}/api/runs/active?${query}`, {
+      headers: { cookie: browserSessionCookie("alice") },
+    });
+    assert.deepEqual(((await response.json()) as { recovery: QueuedRunRecovery }).recovery.drafts, [
+      { ...beforeResponse.recovery.drafts[0], id: `send:${strictSendKey}`, runId: strictRefusal.id },
+    ]);
+  }
   assert.deepEqual((await recoveredOnReload("bob")).recovery.drafts, []);
 
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);

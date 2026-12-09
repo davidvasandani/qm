@@ -133,6 +133,7 @@ export function createRunReads(
         const { id, text, attachments, reason, refusalKind } = row;
         const refs = Array.isArray(attachments) ? (attachments as NonNullable<TurnRequest["attachments"]>) : [];
         if (!text && !refs.length) continue;
+        if (drafts.has(String(id)) && !token.startsWith("send:")) continue;
         drafts.set(String(id), {
           id: token,
           ...(token !== String(id) ? { runId: String(id) } : {}),

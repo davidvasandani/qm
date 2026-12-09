@@ -444,16 +444,32 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$
-        WITH stale AS (
-            SELECT tenant_id, thread_ref FROM ephemeral_chat_discards
+        WITH requester AS (
+            SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
+        ), expired_runs AS (
+            SELECT r.tenant_id, r.id FROM ephemeral_chat_discards d
+            JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+            WHERE $3 = '' AND r.status IN ('done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
+              AND (SELECT has_table_privilege(name, 'public.runs', 'DELETE')
+                       AND has_table_privilege(name, 'public.run_activity', 'DELETE') FROM requester)
+            ORDER BY d.discarded_at, r.id LIMIT $2 FOR UPDATE OF r SKIP LOCKED
+        ), removed_runs AS (
+            DELETE FROM runs r USING expired_runs e
+            WHERE r.tenant_id = e.tenant_id AND r.id = e.id
+            RETURNING r.tenant_id, r.id
+        ), removed_activity AS (
+            DELETE FROM run_activity a USING removed_runs r
+            WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
+        ), stale AS (
+            SELECT d.tenant_id, d.thread_ref FROM ephemeral_chat_discards d
             WHERE $3 = ''
-              AND discarded_at < LEAST($1, EXTRACT(EPOCH FROM statement_timestamp()) * 1000 - 86400000)
-              AND (SELECT has_table_privilege(
-                COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
-                'public.ephemeral_chat_discards',
-                'DELETE'
-              ))
-            ORDER BY discarded_at LIMIT $2 FOR UPDATE SKIP LOCKED
+              AND d.discarded_at < LEAST($1, EXTRACT(EPOCH FROM statement_timestamp()) * 1000 - 86400000)
+              AND (SELECT has_table_privilege(name, 'public.ephemeral_chat_discards', 'DELETE') FROM requester)
+              AND NOT EXISTS (
+                SELECT 1 FROM runs r
+                WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref AND r.request::jsonb->>'ephemeral' = 'true'
+              )
+            ORDER BY d.discarded_at LIMIT $2 FOR UPDATE OF d SKIP LOCKED
         ), pruned AS (
             DELETE FROM ephemeral_chat_discards discarded USING stale
             WHERE discarded.tenant_id = stale.tenant_id AND discarded.thread_ref = stale.thread_ref
@@ -5975,3 +5991,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-authorize-cli-queue-expiry', '5323d692dbf18b4c277a558492eaebd6523a92e98c36a9d0d93ce4e4a099535d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-record-discarded-ephemeral-chats', 'c34018f0db6f190dabe38286c96177af63cd927755822af0b0b8a69c31c34bf1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-bound-ephemeral-discard-pruning', '179e16ce0d78124341a9c2d4de970775fc31133925cd7cb2fdeb34ae77dcc001');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-reap-discarded-ephemeral-runs', 'd0381f14c994604f4440eb124642046ff30754f33c39f130e2e32888c647cd5c');

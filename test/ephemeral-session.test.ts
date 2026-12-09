@@ -160,6 +160,27 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       },
       maxAttempts: 1,
     });
+    const orphanRef = `web:${user}:discarded-first-message`;
+    const orphan = await runs.enqueue({
+      sessionId: orphanRef,
+      request: {
+        ...enqueued.run.request,
+        conversation: { ...enqueued.run.request.conversation, threadRef: orphanRef },
+        text: "discarded first message",
+      },
+    });
+    await sessions.recordEphemeralDiscard(ambientTenant(), orphanRef);
+    const live = (await runs.claim("w-orphan", 60_000, 5)).find(({ id }) => id === orphan.run.id);
+    assert.ok(live);
+    assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
+    assert.ok(await runs.get(live.id));
+    await runActivity.append(live.id, { marker: "text_start", seq: 0, createdAt: Date.now() });
+    await runs.complete(live.id, live.leaseToken!, { status: "refused", reason: "discarded" });
+    assert.equal(await sessions.getByThread(orphanRef), null);
+    assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
+    assert.equal(await runs.get(live.id), null);
+    assert.deepEqual(await runActivity.list(live.id), []);
+
     const expiredRef = `web:${user}:eph-expired`;
     const expired = await sessions.getOrCreateByThread(
       expiredRef,
