@@ -519,10 +519,11 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     AS $_$
         SELECT sessions.tenant_id, sessions.id FROM sessions
         WHERE ephemeral = true AND sessions.id > $3
-          AND (COALESCE(last_activity, created_at) < $1 OR EXISTS (
+          AND CASE WHEN EXISTS (
             SELECT 1 FROM ephemeral_chat_discards d
             WHERE d.tenant_id = sessions.tenant_id AND d.thread_ref = sessions.thread_ref
-          ))
+          ) THEN sessions.tenant_id IN (SELECT qm_serving_tenants())
+          ELSE COALESCE(last_activity, created_at) < $1 END
         ORDER BY sessions.id LIMIT $2
     $_$;
 
@@ -6107,3 +6108,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0067-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0068-limit-discarded-run-sweep-to-serving-tenants', 'bdf01e7073bbb66a3b5bcdfade1b6b89df1f74209fc5ba25d5dcf405991ab37a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0069-respect-claude-code-queue-expiry', '54f97aa72709bef96b11cad5bc9f91444bb2324ad8ff8ad2045ba6a5147701db');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-ignore-expired-claude-code-probe-candidates', '97ec79564c933ed604fef98c11c225ed7fceeb7d36b129e1f58e88b80b758ccc');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0071-limit-hidden-transcript-discard-sweep-to-serving-tenants', '64fd944dd5b9f4b9fb5d16ea8ad115695265f2b3462b079a81002093ea462a25');

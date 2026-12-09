@@ -1004,3 +1004,65 @@ test("reloading while a submitted message is still pending keeps its retained dr
     await h.close();
   }
 });
+
+test("a queued steer retains its recovery token after acknowledgement", async () => {
+  const running = "eef1c066-f5bc-4b2c-ac5a-e4a2dda534f9";
+  const steerTs = "1712345.1";
+  const finish = Promise.withResolvers<Response>();
+  let steer: { midTurn?: string; idempotencyKey?: string } | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          claudeCodeOwner: true,
+        });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") {
+        const body = JSON.parse(String(init?.body));
+        if (body.text === "Steer this run") {
+          steer = body;
+          return Response.json({ runId: running, steered: true, steerTs });
+        }
+        return Response.json({ runId: running, status: "queued" });
+      }
+      if (path.startsWith(`/api/runs/${running}/events`)) return new Response(null, { status: 404 });
+      if (path === `/api/runs/${running}`) return finish.promise;
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    conversation.useRegularChat();
+    const sending = conversation.composer.submit("Start a regular turn");
+    await settle(() => conversation.hasLiveRun());
+    assert.ok(conversation.hasLiveRun());
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>(".composer-wrap textarea");
+    assert.ok(input);
+    input.value = "Steer this run";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    const agent = conversation.state.agent;
+    assert.ok(agent);
+    await settle(() => conversation.composer.waitingSteers(agent).some(({ ts }) => ts === steerTs));
+    assert.ok(conversation.composer.waitingSteers(agent).some(({ ts }) => ts === steerTs));
+    assert.equal(steer?.midTurn, "steer");
+    assert.ok(steer?.idempotencyKey);
+    const recovery = localStorage.getItem("web-ui:queued-run-recovery");
+    assert.ok(recovery?.includes(`send:${steer.idempotencyKey}`));
+    finish.resolve(Response.json({ status: "done", result: { status: "silent" } }));
+    await sending;
+  } finally {
+    finish.resolve(Response.json({ status: "done", result: { status: "silent" } }));
+    await h.close();
+  }
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import type { OrchestratorInput } from "../src/core/orchestrator.ts";
-import type { Principal } from "../src/types.ts";
+import { personalScope, type Principal } from "../src/types.ts";
 import { createPostgresRunStore, type PostgresRuntime } from "../src/runs/postgres-run-store.ts";
 import { createPostgresDeliveryStore } from "../src/delivery/postgres-delivery-store.ts";
 import { createPostgresMapFactory, type PostgresArtifactMaps } from "../src/persistence/durable-map.ts";
@@ -149,4 +149,40 @@ test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alon
     "SELECT tenant_id::text AS tenant_id FROM runs WHERE session_id LIKE 'discarded:%'",
   );
   assert.deepEqual(repaired.rows, [{ tenant_id: parked }]);
+});
+
+test("discarded Hidden Chat transcripts wait for their tenant to serve", { skip }, async () => {
+  const sessions = createPostgresSessionStore(url);
+  const parkedRun = await withTenant(parked, async (tenant) => {
+    const ref = `hidden:${parked}`;
+    const session = await sessions.getOrCreateByThread(
+      ref,
+      "dm",
+      personalScope(actor.id),
+      undefined,
+      "web",
+      { ephemeral: true },
+      tenant,
+    );
+    await sessions.recordEphemeralDiscard(tenant, ref);
+    await sessions.markEphemeralExpired(tenant, session.id);
+    return session;
+  });
+  const servingRun = await withTenant(serving, async (tenant) => {
+    const ref = `hidden:${serving}`;
+    const session = await sessions.getOrCreateByThread(
+      ref,
+      "dm",
+      personalScope(actor.id),
+      undefined,
+      "web",
+      { ephemeral: true },
+      tenant,
+    );
+    await sessions.recordEphemeralDiscard(tenant, ref);
+    return session;
+  });
+  const claimed = await sessions.claimExpiredEphemeral(Date.now());
+  assert.ok(claimed.some(({ id }) => id === servingRun.id));
+  assert.ok(!claimed.some(({ id }) => id === parkedRun.id));
 });

@@ -1880,7 +1880,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
           if (!agent.state.isStreaming) ctx.chat.catchUp();
         }
       }
-      if (recoveryNonce && steered) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
+      if (recoveryNonce && steered && !steerTs) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
       return null;
     } catch (err) {
       const body = err instanceof ApiError ? (err.body as { error?: string; refusalKind?: string } | null) : null;
