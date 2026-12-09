@@ -21,4 +21,3 @@ $$;
 CREATE TRIGGER session_scope_spend_sync
 AFTER INSERT OR UPDATE OF rows, tenant_id, day OR DELETE ON public.session_spend_days
 FOR EACH ROW EXECUTE FUNCTION public.sync_session_scope_spend_day();
-

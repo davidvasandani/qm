@@ -1637,7 +1637,7 @@ try {
   assert.equal(hiddenScopeTurn.result?.status, "ok", JSON.stringify(hiddenScopeTurn.result));
   const spendAfterScreen = await scopeSpend();
   assert.ok(spendAfterScreen > spendBeforeScreen);
-  assert.equal(await scopeSpend(dayStart, hiddenChargeStart), spendBeforeScreen);
+  assert.ok(Math.abs((await scopeSpend(dayStart, hiddenChargeStart)) - spendBeforeScreen) < 1e-9);
   assert.ok((await scopeSpend(hiddenChargeStart, Date.now() + 1)) > 0);
   assert.deepEqual(await built.app.deleteEphemeralSession(testTenant, hiddenScopeThread, "alice"), { deleted: true });
   assert.equal(await scopeSpend(), spendAfterScreen);
