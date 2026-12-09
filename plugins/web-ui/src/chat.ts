@@ -83,6 +83,7 @@ import {
   userItemMessage,
   appendConsumedSteers,
   withBase,
+  webFetch,
   type SessionPin,
   activeRunForThread,
   stopThreadRun,
@@ -115,6 +116,7 @@ import {
   resolveApproval,
   unresolvedApprovals,
   type RunPoll,
+  type QueuedRun,
   TAIL_TURNS,
   type ApprovalDecision,
   type AssistantWork,
@@ -130,6 +132,7 @@ import {
   type TurnOptions,
   type TurnRuntime,
   type WorkBlock,
+  CLAUDE_CODE_ROUTE_REFUSALS,
   deleteEphemeralSession,
   reserveEphemeralSession,
   fileContentUrl,
@@ -1422,6 +1425,25 @@ export function createChatSurface(
     ctx.composer.setQueuedRuns(threadRef, active.queued);
   }
 
+  async function restoreUnsentHiddenRun(agent: Agent, queued: QueuedRun): Promise<void> {
+    const isOpen = () => agent === chatState.agent && chatState.ephemeral && !discardedHiddenAgents.has(agent);
+    if (!isOpen()) return;
+    const response = await webFetch(withBase(`/api/runs/${encodeURIComponent(queued.runId)}`));
+    if (!response.ok) return;
+    const run = (await response.json()) as RunPoll;
+    if (!isOpen() || run.input?.seq != null || !run.result) return;
+    const kind = run.result.refusalKind ?? "";
+    if (!CLAUDE_CODE_ROUTE_REFUSALS.has(kind) && kind !== "claude_code_unsent" && kind !== "claude_code_expired")
+      return;
+    ctx.composer.restoreQueuedSend(
+      queued.runId,
+      queued.text,
+      [],
+      run.result.reason ?? "A queued message was not sent.",
+      run.result.refusalKind === "claude_code_route_changed",
+    );
+  }
+
   async function followNextQueuedRun(
     agent: Agent,
     threadRef: string,
@@ -1436,7 +1458,17 @@ export function createChatSurface(
       return;
     }
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
-    const next = ctx.composer.queuedRunsFor(threadRef).find((r) => r.runId === active.runId);
+    const previouslyQueued = ctx.composer.queuedRunsFor(threadRef);
+    const next = previouslyQueued.find((r) => r.runId === active.runId);
+    if (chatState.ephemeral) {
+      const stillQueued = new Set(active.queued.map((r) => r.runId));
+      for (const run of previouslyQueued) {
+        if (run.runId === active.runId || stillQueued.has(run.runId)) continue;
+        await restoreUnsentHiddenRun(agent, run).catch((error: unknown) =>
+          reportHandledError("web:hidden_queue", error),
+        );
+      }
+    }
     reconcileQueuedRuns(agent, threadRef, active);
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     if (!active.runId || !active.run || runIsTerminal(active.run)) return drawActiveChat(agent);
@@ -1452,6 +1484,10 @@ export function createChatSurface(
       if (agent === chatState.agent) {
         agent.streamFn = normalStreamFn;
         await refreshTranscriptFromItems(agent);
+        if (next)
+          await restoreUnsentHiddenRun(agent, next).catch((error: unknown) =>
+            reportHandledError("web:hidden_queue", error),
+          );
       }
     }
   }
