@@ -249,6 +249,33 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "QM could not screen earlier messages for Claude Code.",
       };
+    const replyCheck = await withAbort(
+      async () =>
+        deps.replyCheck?.({
+          surfaceName: "web",
+          guidance: async () => standingGuidance,
+          input: input.text,
+          turn: {
+            tenant,
+            actorId: actorId,
+            scopeLabel: scopeId,
+            sessionId: session.id,
+            runId: input.runId,
+            cancel: signal,
+          },
+        }),
+      signal,
+    );
+    const replyCheckWithinBudget = async () => (await deps.budget?.check(tenant, actorId))?.allowed !== false;
+    const replyCheckBudgetRefusal: TurnResult = {
+      status: "refused",
+      sessionId: session.id,
+      reason: "QM's reply check requires metered model access. The user budget is exhausted.",
+    };
+    if (replyCheck?.enforce && !(await withAbort(replyCheckWithinBudget, signal)))
+      return !priorUser && !input.approval
+        ? { ...replyCheckBudgetRefusal, refusalKind: "claude_code_unsent" }
+        : replyCheckBudgetRefusal;
     const establishedChat = storedSession?.claudeCodeChat === true && !input.approval;
     await withAbort(() => checkClaudeCodeAuth(claudeCode, establishedChat), signal);
     approvedInput = {
@@ -309,29 +336,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         },
         signal,
       );
-    const replyCheck = await withAbort(
-      async () =>
-        deps.replyCheck?.({
-          surfaceName: "web",
-          guidance: async () => standingGuidance,
-          input: input.text,
-          turn: {
-            tenant,
-            actorId: actorId,
-            scopeLabel: scopeId,
-            sessionId: session.id,
-            runId: input.runId,
-            cancel: signal,
-          },
-        }),
-      signal,
-    );
-    const replyCheckWithinBudget = async () => (await deps.budget?.check(tenant, actorId))?.allowed !== false;
-    const replyCheckBudgetRefusal: TurnResult = {
-      status: "refused",
-      sessionId: session.id,
-      reason: "QM's reply check requires metered model access. The user budget is exhausted.",
-    };
     let reply = pgTextSafe(await ask(prepared));
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };

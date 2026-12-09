@@ -1397,6 +1397,7 @@ try {
     assert.equal(refusedReplyCheck.result?.status, "refused");
     assert.match(refusedReplyCheck.result?.reason ?? "", /reply check.*budget is exhausted/i);
     assert.equal(checks, decisionsBeforeBudgetCheck);
+    assert.ok(await built.app.getApproval(approvalWithReplyCheck, "alice"));
     const [rule] = await built.decisions.rules(testTenant, "turn_end");
     assert.ok(rule);
     await built.decisions.saveRule(testTenant, { ...rule, mode: "observe" }, { actorId: "alice" });
