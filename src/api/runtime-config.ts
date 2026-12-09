@@ -330,7 +330,8 @@ export async function turnModelRefusal(
   try {
     const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
     const checkedProviders = resolved.then(async (choice) =>
-      resolveModel(choice.modelId)?.provider === "anthropic" && !providers?.anthropic
+      resolveModel(choice.modelId)?.provider === "anthropic" &&
+      (!providers || !modelServiceable(choice.modelId, providers))
         ? ((await deps.modelCredentials?.availability(true)) ?? providers)
         : providers,
     );

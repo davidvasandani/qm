@@ -84,6 +84,10 @@ assert.ok(args.includes("--no-session-persistence"));
 let stdin = "";
 for await (const chunk of process.stdin) stdin += chunk;
 const messages = JSON.parse(stdin);
+if (existsSync(process.env.HOME + "/expect-broker-stdin")) {
+  assert.ok(Buffer.byteLength(stdin) <= 512 * 1024);
+  assert.ok(!messages.some(message => message.text === " ".repeat(1_060_000)));
+}
 const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
 const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
 if (existsSync(process.env.HOME + "/expect-guidance")) {
@@ -2120,7 +2124,7 @@ try {
   assert.ok(compactHistory.result?.sessionId);
   await built.sessions.append(
     { sessionId: compactHistory.result.sessionId },
-    { kind: "AgentMessage", text: " ".repeat(480_000) },
+    { kind: "AgentMessage", text: " ".repeat(1_060_000) },
   );
   const completeHistory = await post("alice", { threadRef: compactHistory.request.conversation.threadRef }).then(
     waitFor,
@@ -2128,6 +2132,19 @@ try {
   assert.equal(completeHistory.result?.status, "ok");
   assert.doesNotMatch(completeHistory.result.reply ?? "", /omitted some earlier messages/);
   assert.equal((await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").at(-1), "4");
+  const brokerMarker = join(home, "expect-broker-stdin");
+  const priorBroker = process.env.CLAUDE_CODE_BROKER_STDIN;
+  await writeFile(brokerMarker, "");
+  process.env.CLAUDE_CODE_BROKER_STDIN = "true";
+  try {
+    const trimmed = await post("alice", { threadRef: compactHistory.request.conversation.threadRef }).then(waitFor);
+    assert.equal(trimmed.result?.status, "ok");
+    assert.match(trimmed.result?.reply ?? "", /omitted some earlier messages to fit the Claude Code stdin limit/);
+  } finally {
+    if (priorBroker === undefined) delete process.env.CLAUDE_CODE_BROKER_STDIN;
+    else process.env.CLAUDE_CODE_BROKER_STDIN = priorBroker;
+    await unlink(brokerMarker);
+  }
 
   if (built.decisions) {
     const by = { actorId: "alice" };
