@@ -137,8 +137,9 @@ export function createModelCredentialStore(input: {
   return {
     async classifyPendingAnthropic() {
       if (legacyClaudeOAuthEnabled()) return false;
-      const classified = await classify(await record("anthropic"));
-      return classified?.current.disabled !== true && classified?.current.legacyClaudeSubscription === false;
+      const saved = await record("anthropic");
+      const current = (await classify(saved))?.current ?? saved;
+      return current?.disabled !== true && current?.legacyClaudeSubscription === false;
     },
     async backfillLegacyAnthropicCredential() {
       const saved = await record("anthropic");
