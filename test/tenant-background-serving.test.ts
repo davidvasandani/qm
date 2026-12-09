@@ -135,7 +135,7 @@ test("the reaper leaves an expired lease of a tenant that is not serving alone",
   assert.ok(!reaped.includes(`thread:${parked}`));
 });
 
-test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alone", { skip }, async () => {
+test("the Hidden Chat reaper removes parked discarded runs past retention", { skip }, async () => {
   const sessions = createPostgresSessionStore(url);
   for (const tenantId of [serving, parked]) {
     const ref = `discarded:${tenantId}`;
@@ -144,11 +144,29 @@ test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alon
       await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     });
   }
-  assert.equal(await sessions.reapDiscardedEphemeralRuns(10), 1);
+  assert.equal(await sessions.reapDiscardedEphemeralRuns(0, 10), 1);
   const repaired = await owner.query(
     "SELECT tenant_id::text AS tenant_id FROM runs WHERE session_id LIKE 'discarded:%'",
   );
   assert.deepEqual(repaired.rows, [{ tenant_id: parked }]);
+  const parkedRef = `discarded:${parked}`;
+  const expiredRef = `discarded:expired:${parked}`;
+  const leasedRef = `discarded:leased:${parked}`;
+  await withTenant(parked, async (tenant) => {
+    for (const ref of [expiredRef, leasedRef]) {
+      await runtime.runs.enqueue({ sessionId: ref, request: { ...turn(ref), ephemeral: true } });
+      await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
+    }
+    assert.equal(await sessions.getByThread(parkedRef), null);
+  });
+  await owner.query(
+    "UPDATE runs SET status = 'running', lease_token = 'lease', lease_expires_at = CASE WHEN session_id = $1 THEN 1 ELSE $3::bigint END WHERE session_id IN ($1, $2)",
+    [expiredRef, leasedRef, Date.now() + 60_000],
+  );
+  await owner.query("UPDATE ephemeral_chat_discards SET discarded_at = 1 WHERE tenant_id = $1", [parked]);
+  assert.equal(await sessions.reapDiscardedEphemeralRuns(2, 10), 2);
+  const remaining = await owner.query("SELECT session_id FROM runs WHERE session_id LIKE 'discarded:%'");
+  assert.deepEqual(remaining.rows, [{ session_id: leasedRef }]);
 });
 
 test("discarded Hidden Chat transcripts wait for serving or the retention cutoff", { skip }, async () => {

@@ -442,6 +442,26 @@ CREATE FUNCTION public.claim_discarded_ephemeral_run_candidates(lim integer) RET
       ORDER BY d.discarded_at, r.id LIMIT $1
     $_$;
 
+CREATE FUNCTION public.claim_discarded_ephemeral_run_candidates(cutoff bigint, now_ms bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+  SELECT r.tenant_id, r.id
+  FROM ephemeral_chat_discards d
+  JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+  WHERE (SELECT has_table_privilege(
+    COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'SELECT'
+  ))
+    AND r.request::jsonb->>'ephemeral' = 'true'
+    AND (
+      (r.status IN ('pending', 'done', 'failed')
+        AND (d.discarded_at < $1 OR d.tenant_id IN (SELECT qm_serving_tenants())))
+      OR (d.discarded_at < $1 AND r.status = 'running' AND r.lease_expires_at <= $2)
+    )
+  ORDER BY d.discarded_at, r.id
+  LIMIT $3
+$_$;
+
 CREATE FUNCTION public.claim_do_managed_agents_sandbox_bodies() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -6249,3 +6269,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0089-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0090-index-ephemeral-session-expiry', '83b807e5b523e98a7b0cbe804f45dc120d90a746d9d33761045630e3ca15a614');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0091-select-hidden-chat-expiry-and-discards-separately', '784a814223108d9253d6f30c6e66c7f0bb2275fe241e8a15b780b1703ce4b159');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0092-expire-old-discards-for-parked-tenants', '51524568de6a9cb17ebb23eaefa15767082f33d1ad9394c05eca7358a06cf1f4');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0093-expire-discarded-ephemeral-runs-for-parked-tenants', '8c2631196d9d0ec79dab7f43d10093662ce95d50361852439c63fc314de7ad00');

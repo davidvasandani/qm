@@ -58,28 +58,40 @@ test("an allowlisted origin's preflight for a chat route is answered without a s
   assert.equal(r.headers.get("access-control-allow-origin"), EMBEDDER);
   assert.equal(r.headers.get("access-control-allow-credentials"), "true");
   assert.match(r.headers.get("access-control-allow-methods") ?? "", /POST/);
-  assert.equal(r.headers.get("access-control-allow-headers"), "content-type");
+  assert.match(r.headers.get("access-control-allow-headers") ?? "", /\bcontent-type\b/);
   assert.equal(r.headers.get("vary"), "Origin");
 });
 
-test("an allowlisted origin can reserve and discard Hidden Chat with its session", async () => {
+test("an allowlisted chat client can look up its route and reserve or discard Hidden Chat", async () => {
   const cookie = sessionCookie("U1");
-  for (const method of ["POST", "DELETE"]) {
-    const path = "/api/ephemeral";
-    const grant = await preflight(path, EMBEDDER, method);
+  for (const [method, path] of [
+    ["GET", "/api/turn"],
+    ["POST", "/api/ephemeral"],
+    ["DELETE", "/api/ephemeral"],
+  ]) {
+    const grant = await fetch(`${base}${path}`, {
+      method: "OPTIONS",
+      headers: {
+        origin: EMBEDDER,
+        "access-control-request-method": method,
+        "access-control-request-headers": "content-type, x-qm-client",
+      },
+    });
     assert.equal(grant.status, 204);
     assert.equal(grant.headers.get("access-control-allow-origin"), EMBEDDER);
     assert.equal(grant.headers.get("access-control-allow-credentials"), "true");
     assert.equal(grant.headers.get("access-control-allow-methods"), method);
+    assert.match(grant.headers.get("access-control-allow-headers") ?? "", /\bx-qm-client\b/);
     const response = await fetch(`${base}${path}`, {
       method,
-      headers: { cookie, origin: EMBEDDER, "content-type": "application/json" },
+      headers: { cookie, origin: EMBEDDER, "content-type": "application/json", "x-qm-client": "browser" },
     });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("access-control-allow-origin"), EMBEDDER);
     const hit = (await response.json()) as CoreHit;
     assert.equal(hit.url, path);
     assert.equal(hit.cookie, cookie);
+    assert.equal(hit.headers["x-qm-client"], "browser");
   }
 });
 

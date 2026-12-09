@@ -478,17 +478,20 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       });
     },
 
-    async reapDiscardedEphemeralRuns(limit) {
+    async reapDiscardedEphemeralRuns(cutoffMs, limit) {
+      const now = Date.now();
       const removed = await claimThenLoad(
-        () => claimRows(db, "claim_discarded_ephemeral_run_candidates", [limit]),
+        () => claimRows(db, "claim_discarded_ephemeral_run_candidates", [cutoffMs, now, limit]),
         async (ids, tenant) =>
           (
             await db.forTenant(tenant).q(
               `WITH removed AS (
                  DELETE FROM runs r USING ephemeral_chat_discards d
-                 WHERE r.tenant_id = $1 AND r.id = ANY($2::text[]) AND r.status IN ('pending', 'done', 'failed')
+                 WHERE r.tenant_id = $1 AND r.id = ANY($2::text[])
                    AND r.request::jsonb->>'ephemeral' = 'true'
                    AND d.tenant_id = r.tenant_id AND d.thread_ref = r.session_id
+                   AND (r.status IN ('pending', 'done', 'failed') OR
+                     (d.discarded_at < $3 AND r.status = 'running' AND r.lease_expires_at <= $4))
                  RETURNING r.tenant_id, r.id
                ), signals AS (
                  DELETE FROM run_signals s USING removed r WHERE s.tenant_id = r.tenant_id AND s.run_id = r.id
@@ -497,7 +500,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                  WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
                )
                SELECT id FROM removed`,
-              [tenant.id, ids],
+              [tenant.id, ids, cutoffMs, now],
             )
           ).map((row) => ({ id: String(row.id) })),
       );

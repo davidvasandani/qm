@@ -1694,7 +1694,7 @@ export function createSessionMethods(
         if ((await deps.sessions.reapExpiredEphemeralAdmissions(batchSize)) < batchSize) break;
       }
       while (Date.now() < deadline && !opts?.stop?.()) {
-        if ((await deps.sessions.reapDiscardedEphemeralRuns(batchSize)) < batchSize) break;
+        if ((await deps.sessions.reapDiscardedEphemeralRuns(cutoffMs, batchSize)) < batchSize) break;
       }
       let afterId = "";
       let purged = 0;
