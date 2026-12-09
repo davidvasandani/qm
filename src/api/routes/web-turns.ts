@@ -301,6 +301,13 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       error: "forbidden",
       message: "Claude Code is reserved for the owner’s personal web chat.",
     });
+  const rejectChatRoute = async (status: number, error: string, message: string) => {
+    if (browser && !ctx.actor?.imp && !approval && idempotencyKey) {
+      const runId = await ctx.app.admittedWebRun(tenantOf(ctx), threadRef, user, idempotencyKey);
+      if (runId) return sendJson(ctx.res, 202, { status: "queued", runId });
+    }
+    return sendJson(ctx.res, status, { error, message });
+  };
   const claudeRoute = approval
     ? "regular"
     : claudeCodeRoute(
@@ -316,23 +323,22 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       );
   if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
   if (claudeRoute === "incompatible")
-    return sendJson(ctx.res, 400, {
-      error: "claude_code_incompatible",
-      message: "Start a new chat for this request. This chat uses Claude Code.",
-    });
+    return rejectChatRoute(
+      400,
+      "claude_code_incompatible",
+      "Start a new chat for this request. This chat uses Claude Code.",
+    );
   if (claudeRoute === "unavailable")
-    return sendJson(ctx.res, 503, {
-      error: "claude_code_unavailable",
-      message: "Claude Code is unavailable for this chat.",
-    });
+    return rejectChatRoute(503, "claude_code_unavailable", "Claude Code is unavailable for this chat.");
   const ownerClaudeCode = claudeRoute === "configured";
   if ((expectedChatRoute === "regular" && ownerClaudeCode) || (expectedChatRoute === "claude-code" && !ownerClaudeCode))
-    return sendJson(ctx.res, 409, {
-      error: "claude_code_route_changed",
-      message: "This chat’s model changed. Review the current model before sending again.",
-    });
+    return rejectChatRoute(
+      409,
+      "claude_code_route_changed",
+      "This chat’s model changed. Review the current model before sending again.",
+    );
   if (ownerClaudeCode && attachments.length)
-    return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
+    return rejectChatRoute(400, "text_only", "Claude Code personal chat supports text only.");
   const reserveEphemeral = ephemeral && p.ephemeralReservation === true && !approval;
   if (!ownerClaudeCode) return submitTurn(ctx, turn, false, reserveEphemeral);
   return submitTurn(

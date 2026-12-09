@@ -85,6 +85,7 @@ export function createTurnMethods(
   | "activeRunForThread"
   | "withdrawRun"
   | "queuedRunRecovery"
+  | "admittedWebRun"
   | "editQueuedRun"
   | "signalRun"
   | "replayOrphanedRunSignals"
@@ -954,6 +955,16 @@ export function createTurnMethods(
           ...(run.request.attachments?.length ? { hasAttachments: true } : {}),
         }));
       return { runId: live.id, ...(queued.length ? { queued } : {}) };
+    },
+
+    async admittedWebRun(tenant, threadRef, principalId, key) {
+      const run = await deps.runs.getByDedupKey(key);
+      return run?.tenantId === tenant.id &&
+        run.sessionId === threadRef &&
+        run.request.surface === "web" &&
+        samePerson(run.request.actor.id, principalId)
+        ? run.id
+        : undefined;
     },
 
     queuedRunRecovery(tenant, threadRef, viewer, ids, hidden) {

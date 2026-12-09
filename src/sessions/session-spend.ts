@@ -86,6 +86,13 @@ export function createSessionSpend(deps: {
     WHERE tenant_id = qm_bound_tenant() AND recorded_at >= ${from} AND recorded_at < ${to}
     GROUP BY recorded_at / 86400000, scope_id`;
 
+  const completedMeteredSql = `
+    SELECT day, scope_id, 'conversation' AS origin, NULL::text AS cron_id,
+           NULL::text AS model, calls, cost_usd::text, input_tokens AS input, output_tokens AS output,
+           0::bigint AS cache_read, 0::bigint AS cache_write
+    FROM scope_metered_check_spend_days
+    WHERE tenant_id = qm_bound_tenant() AND day >= $1 AND day < LEAST($2, $5::bigint / 86400000)`;
+
   async function spendRollup(range: { from: number; to: number }): Promise<SpendRow[]> {
     const rows = await q(
       `${spendSql}
@@ -188,8 +195,12 @@ export function createSessionSpend(deps: {
             AND r.created_at < LEAST($5, (d.day + 1) * 86400000)
           WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.usage_json IS NOT NULL
           UNION ALL
+          SELECT false, cost_usd FROM scope_metered_check_spend_days
+          WHERE tenant_id = $1 AND scope_id = $2 AND day >= ($3 + 86399999) / 86400000 AND day < $4 / 86400000
+          UNION ALL
           SELECT recorded_at >= $4, cost_usd FROM scope_metered_check_spend
           WHERE tenant_id = $1 AND scope_id = $2 AND recorded_at >= $3 AND recorded_at < $5
+            AND (recorded_at < (($3 + 86399999) / 86400000) * 86400000 OR recorded_at >= $4)
         )
         SELECT COALESCE(sum(cost_usd) FILTER (WHERE today), 0) AS today, COALESCE(sum(cost_usd), 0) AS month
         FROM charges`,
@@ -213,9 +224,14 @@ export function createSessionSpend(deps: {
            FROM (SELECT * FROM session_spend_days WHERE day >= $1 AND day < $2) c
            FULL JOIN pending p ON p.day = c.day
          UNION ALL
-         SELECT day, jsonb_agg(to_jsonb(m)), NULL::bigint, false FROM (${meteredSql("$3", "$4")}) m GROUP BY day
+         SELECT day, jsonb_agg(to_jsonb(m)), NULL::bigint, false
+         FROM (
+           ${completedMeteredSql}
+           UNION ALL
+           ${meteredSql("GREATEST($3, $5)", "$4")}
+         ) m GROUP BY day
          ORDER BY day`,
-        [range.from / dayMs, range.to / dayMs, range.from, range.to],
+        [range.from / dayMs, range.to / dayMs, range.from, range.to, Math.floor(asOf / dayMs) * dayMs],
       );
       const rows: SpendRow[] = [];
       for (const day of days) {

@@ -2246,6 +2246,34 @@ CREATE FUNCTION public.spend_usage_json(t text) RETURNS jsonb
              END
              $$;
 
+CREATE FUNCTION public.sync_metered_check_spend_day() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    UPDATE scope_metered_check_spend_days SET
+      calls = calls - OLD.calls,
+      input_tokens = input_tokens - OLD.input_tokens,
+      output_tokens = output_tokens - OLD.output_tokens,
+      cost_usd = cost_usd - OLD.cost_usd
+    WHERE tenant_id = OLD.tenant_id AND scope_id = OLD.scope_id AND day = OLD.recorded_at / 86400000;
+    DELETE FROM scope_metered_check_spend_days
+    WHERE tenant_id = OLD.tenant_id AND scope_id = OLD.scope_id AND day = OLD.recorded_at / 86400000 AND calls = 0;
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    INSERT INTO scope_metered_check_spend_days (tenant_id, scope_id, day, calls, input_tokens, output_tokens, cost_usd)
+    VALUES (NEW.tenant_id, NEW.scope_id, NEW.recorded_at / 86400000, NEW.calls, NEW.input_tokens, NEW.output_tokens, NEW.cost_usd)
+    ON CONFLICT (tenant_id, scope_id, day) DO UPDATE SET
+      calls = scope_metered_check_spend_days.calls + EXCLUDED.calls,
+      input_tokens = scope_metered_check_spend_days.input_tokens + EXCLUDED.input_tokens,
+      output_tokens = scope_metered_check_spend_days.output_tokens + EXCLUDED.output_tokens,
+      cost_usd = scope_metered_check_spend_days.cost_usd + EXCLUDED.cost_usd;
+  END IF;
+  RETURN NULL;
+END
+$$;
+
 CREATE FUNCTION public.sync_session_scope_spend_day() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
@@ -3523,6 +3551,16 @@ CREATE TABLE public.scope_metered_check_spend (
     output_tokens bigint DEFAULT 0 NOT NULL
 );
 
+CREATE TABLE public.scope_metered_check_spend_days (
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    scope_id text NOT NULL,
+    day bigint NOT NULL,
+    calls bigint NOT NULL,
+    input_tokens bigint NOT NULL,
+    output_tokens bigint NOT NULL,
+    cost_usd double precision NOT NULL
+);
+
 CREATE TABLE public.secret_drops (
     id text NOT NULL,
     json jsonb NOT NULL,
@@ -4303,6 +4341,9 @@ ALTER TABLE ONLY public.sandbox_resources
 ALTER TABLE ONLY public.sandbox_routing
     ADD CONSTRAINT sandbox_routing_pkey PRIMARY KEY (tenant_id, id);
 
+ALTER TABLE ONLY public.scope_metered_check_spend_days
+    ADD CONSTRAINT scope_metered_check_spend_days_pkey PRIMARY KEY (tenant_id, scope_id, day);
+
 ALTER TABLE ONLY public.scope_metered_check_spend
     ADD CONSTRAINT scope_metered_check_spend_pkey PRIMARY KEY (tenant_id, recorded_at, scope_id);
 
@@ -4728,6 +4769,8 @@ CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (te
 
 CREATE INDEX scope_metered_check_spend_by_scope_time ON public.scope_metered_check_spend USING btree (tenant_id, scope_id, recorded_at);
 
+CREATE INDEX scope_metered_check_spend_days_by_tenant_day ON public.scope_metered_check_spend_days USING btree (tenant_id, day);
+
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
 CREATE INDEX session_llm_requests_by_session ON public.session_llm_requests USING btree (session_id, created_at, step);
@@ -4855,6 +4898,8 @@ CREATE TRIGGER items_delete_through_session BEFORE DELETE ON public.items FOR EA
 CREATE TRIGGER items_no_truncate BEFORE TRUNCATE ON public.items FOR EACH STATEMENT EXECUTE FUNCTION public.forbid_mutation();
 
 CREATE TRIGGER memory_facts_text_hash BEFORE INSERT OR UPDATE OF text ON public.memory_facts FOR EACH ROW EXECUTE FUNCTION public.memory_facts_text_hash();
+
+CREATE TRIGGER scope_metered_check_spend_sync AFTER INSERT OR DELETE OR UPDATE ON public.scope_metered_check_spend FOR EACH ROW EXECUTE FUNCTION public.sync_metered_check_spend_day();
 
 CREATE TRIGGER session_llm_requests_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF created_at, session_id, model, usage_json ON public.session_llm_requests FOR EACH ROW EXECUTE FUNCTION public.invalidate_request_spend();
 
@@ -5655,6 +5700,8 @@ ALTER TABLE public.sandbox_routing ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.scope_metered_check_spend ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE public.scope_metered_check_spend_days ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.secret_drops ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.security_postures ENABLE ROW LEVEL SECURITY;
@@ -5967,6 +6014,8 @@ CREATE POLICY tenant_isolation ON public.sandbox_routing USING ((tenant_id = pub
 
 CREATE POLICY tenant_isolation ON public.scope_metered_check_spend USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
+CREATE POLICY tenant_isolation ON public.scope_metered_check_spend_days USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
+
 CREATE POLICY tenant_isolation ON public.secret_drops USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
 CREATE POLICY tenant_isolation ON public.security_postures USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
@@ -6161,3 +6210,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-index-completed-spend-by-scope', '311149ee50f63c6465cf12814012797a09d9d1b36cb81ddcdde1e9dcddb47441');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-sync-scope-spend-on-rollup-writes', 'e4b67c0aa9a6e7ea5fe41fe8dafe16b505f9a31eae572cf4880a8db11eec9fb7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-deduplicate-moved-session-spend-days', '6ae3bb3d4f0c18a68a7645ef2dec26a2e9d4000899c33125c92b57746e763fb1');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0081-roll-up-metered-check-spend-days', 'd095e9b283b5a3cc7f392e0ce0502c14942ff2c355fe2f27c458d6d205005b82');

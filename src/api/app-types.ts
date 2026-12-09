@@ -409,6 +409,7 @@ export interface App {
     threadRef: string,
     viewer?: string,
   ): Promise<{ runId: string; queued?: Array<{ runId: string; text: string; hasAttachments?: boolean }> } | null>;
+  admittedWebRun(tenant: Tenant, threadRef: string, principalId: string, key: string): Promise<string | undefined>;
   queuedRunRecovery(
     tenant: Tenant,
     threadRef: string,

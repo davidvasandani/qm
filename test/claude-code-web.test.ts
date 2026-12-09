@@ -816,6 +816,17 @@ try {
         [sharedThread, { conversation: { ...active.request.conversation, kind: "group", channelRef: sharedThread } }],
       ]),
     );
+    const prior = (await queuedStrictBeforeShare.clone().json()) as { runId: string };
+    const sameSend = {
+      threadRef: sharedThread,
+      text: "private queued follow-up",
+      idempotencyKey: strictSendKey,
+      expectedChatRoute: "claude-code",
+    };
+    const retryAfterShare = await post("alice", sameSend);
+    assert.equal(retryAfterShare.status, 202);
+    assert.deepEqual(await retryAfterShare.json(), { status: "queued", runId: prior.runId });
+    assert.equal((await post("bob", sameSend)).status, 409);
     const sent = await post(
       "alice",
       { kind: "steer", threadRef: sharedThread, text: "Shared follow-up" },
