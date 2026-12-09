@@ -144,10 +144,15 @@ export async function runtimeConfigBody(
   const effective = purpose
     ? await resolveRuntimeChoice(config, org, scope, fallback, requested, undefined, purpose)
     : (scopeOverride ?? orgDefault);
-  const managedKeys = (await ctx.deps.modelCredentials?.availability()) ?? configuredKeys;
   const purposeDefault = purpose ? await config.getPurposeRuntimeDurable(purpose) : undefined;
   const selected = [orgDefault, scopeOverride, effective, purposeDefault].filter((choice) => choice != null);
   const allowlist = await config.getWebuiModelsDurable(org);
+  const needsAnthropic =
+    allowlist == null ||
+    [...allowlist, ...selected.map((choice) => choice.modelId)].some(
+      (id) => resolveModel(id)?.provider === "anthropic",
+    );
+  const managedKeys = (await ctx.deps.modelCredentials?.availability(needsAnthropic)) ?? configuredKeys;
   const offered =
     allowlist != null
       ? allowlist.filter((id) => modelSupported(id))
@@ -316,7 +321,10 @@ export async function turnModelRefusal(
     return validateWebTurnModelOptions(req, available.models);
   }
   const fallback = deps.runtimeFallback ?? { modelId: defaultModel() };
-  const providers = (await deps.modelCredentials?.availability()) ?? deps.providerKeys;
+  const providers =
+    (await deps.modelCredentials?.availability(
+      !requested.modelId || resolveModel(requested.modelId)?.provider === "anthropic",
+    )) ?? deps.providerKeys;
   const hydrate = async () =>
     deps.modelCredentials && providers?.openrouter ? selectableModelCatalog(deps.modelCredentialFetch) : undefined;
   const modelCredentials = deps.modelCredentials && { ...deps.modelCredentials, availability: async () => providers! };

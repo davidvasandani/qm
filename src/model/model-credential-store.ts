@@ -37,7 +37,7 @@ export interface ModelCredentialStore {
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
   statuses(classifyAnthropic?: boolean): Promise<ModelCredentialStatus[]>;
-  availability(): Promise<ModelProviderAvailability>;
+  availability(classifyAnthropic?: boolean): Promise<ModelProviderAvailability>;
 }
 
 function credentialReadFailure(error: unknown): string {
@@ -205,8 +205,10 @@ export function createModelCredentialStore(input: {
       );
     },
 
-    async availability() {
-      const configured = new Map((await this.statuses(true)).map((status) => [status.provider, status.configured]));
+    async availability(classifyAnthropic = false) {
+      const configured = new Map(
+        (await this.statuses(classifyAnthropic)).map((status) => [status.provider, status.configured]),
+      );
       return {
         anthropic: configured.get("anthropic") === true,
         openai: configured.get("openai") === true,
