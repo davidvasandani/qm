@@ -91,7 +91,7 @@ export function createModelCredentialStore(input: {
 
   async function classifiedRecord(provider: ModelProvider): Promise<StoredModelCredential | null> {
     const saved = await record(provider);
-    if (provider === "anthropic" && !legacyClaudeOAuthEnabled() && await classify(saved)) return record(provider);
+    if (provider === "anthropic" && !legacyClaudeOAuthEnabled() && (await classify(saved))) return record(provider);
     return saved;
   }
 
