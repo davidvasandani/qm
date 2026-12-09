@@ -137,9 +137,10 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
       !personalKeys &&
       model.provider === "anthropic" &&
       !keys.anthropic &&
+      !companyTransport &&
       opts.modelGateway?.models[model.id] &&
       !isGatewayModelId(model.id)
-        ? opts.modelGateway
+        ? await companyGateway(model, true)
         : companyTransport;
     return {
       modelId,

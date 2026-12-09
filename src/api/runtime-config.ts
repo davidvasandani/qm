@@ -394,6 +394,12 @@ export async function turnModelRefusal(
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;
   }
+  if (
+    providers?.anthropicClassificationPending &&
+    resolveModel(runtime.modelId)?.provider === "anthropic" &&
+    prefersDirectProvider(runtime.modelId, true)
+  )
+    return "QM could not establish the Anthropic credential’s billing route.";
   if (providers && !modelServiceable(runtime.modelId, providers))
     return "that model isn't available on this deployment (its provider isn't configured)";
   return validateWebTurnModelOptions(req, pickerModels, providers);
