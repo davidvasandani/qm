@@ -252,7 +252,7 @@ test("decision dispatch checks a gateway budget against the selected endpoint", 
   const backend = createDecisionBackend({
     providers: () => [provider],
     gateway: { url: "http://gateway:8080/", apiKey: "gk", apiKeyHeader: "api-key", actorKey: "test-actor-key" },
-    credential: async () => ({ host: "decision.example", headers: { authorization: "Bearer stub" } }),
+    credential: async () => ({ host: "decision.example", enabled: true, headers: { authorization: "Bearer stub" } }),
     fetch: fetchImpl,
   });
   const block = async () => {
