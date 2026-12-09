@@ -291,11 +291,8 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const browser = turn.clientSurface === "browser" && usesBrowserSession(ctx.req, { browser: "embed" });
   const expectedChatRoute =
     p.expectedChatRoute === "claude-code" || p.expectedChatRoute === "regular" ? p.expectedChatRoute : undefined;
-  const automaticClaudeCode = expectedChatRoute === "claude-code" && !turn.model;
-  if (
-    turn.model === AUTOMATIC_CLAUDE_CODE_MODEL ||
-    (!browser && (automaticClaudeCode || isClaudeCodeModel(turn.model)))
-  )
+  const expectsClaudeCode = expectedChatRoute === "claude-code";
+  if (turn.model === AUTOMATIC_CLAUDE_CODE_MODEL || (!browser && (expectsClaudeCode || isClaudeCodeModel(turn.model))))
     return sendJson(ctx.res, 403, {
       error: "forbidden",
       message: "Claude Code is reserved for the owner’s personal web chat.",
@@ -336,8 +333,10 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ctx,
     {
       ...turn,
-      model: automaticClaudeCode || turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
-      ...(turn.model && !isClaudeCodeModel(turn.model) ? { claudeCodeFallbackModel: turn.model } : {}),
+      model: expectsClaudeCode || turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+      ...(!expectsClaudeCode && turn.model && !isClaudeCodeModel(turn.model)
+        ? { claudeCodeFallbackModel: turn.model }
+        : {}),
       midTurn: "queue",
     },
     true,

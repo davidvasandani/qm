@@ -175,7 +175,7 @@ async function invoke(
               operation: auth ? "auth-status" : "chat",
               code: spawnCode ?? code,
               signal: cliSignal ?? killedBy,
-              diagnostic: diagnostic ?? "unclassified CLI failure",
+              diagnostic: diagnostic ?? (output && !auth ? "CLI returned an error result" : "unclassified CLI failure"),
               ...(!diagnostic && stderr
                 ? {
                     redactedDiagnostic: redactedCliDiagnostic(stderr),
@@ -290,8 +290,7 @@ function resultDiagnostic(result: CliResult | undefined): string | undefined {
   if (result.subtype === "error_max_budget_usd" || result.subtype === "error_max_turns")
     return "CLI usage limit reached";
   const message = Array.isArray(result.errors) ? result.errors.find((text) => typeof text === "string") : result.result;
-  if (typeof message === "string") return cliDiagnostic(message) ?? "CLI returned an error result";
-  return result.is_error ? "CLI returned an error result" : undefined;
+  return typeof message === "string" ? cliDiagnostic(message) : undefined;
 }
 
 const authChecks = new Map<string, Promise<void>>();
@@ -463,7 +462,7 @@ export async function runClaudeCode(
   )
     return result.result;
   console.warn("[claude-code] chat returned no reply", {
-    diagnostic: resultDiagnostic(result) ?? "missing terminal result",
+    diagnostic: resultDiagnostic(result) ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
   });
   throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
 }
