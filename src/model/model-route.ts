@@ -84,7 +84,10 @@ export interface ModelRoutes {
   utilityModelId(override?: string): string;
   servedId(id: string, personalKeys?: ProviderKeys): string;
   route(modelId: string, personalKeys?: ProviderKeys): Promise<ModelRoute>;
-  companyGateway(model: { id: string; provider: unknown }): Promise<ModelGatewayTransportConfig | undefined>;
+  companyGateway(
+    model: { id: string; provider: unknown },
+    includePending?: boolean,
+  ): Promise<ModelGatewayTransportConfig | undefined>;
   servable(route: ModelRoute): ModelRoute | undefined;
   session(session: { runtime?: { modelId?: string }; providerKeys?: ProviderKeys }): Promise<ModelRoute>;
   utility(modelId?: string, personalKeys?: ProviderKeys): Promise<ModelRoute | undefined>;

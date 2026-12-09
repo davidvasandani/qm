@@ -170,9 +170,11 @@ export async function runtimeConfigBody(
     )
       offered.push(choice.modelId);
   }
+  const selectedModelId = requested?.modelId ?? effective.modelId;
   if (
-    !managedKeys.anthropic &&
-    offered.some((id) => resolveModel(id)?.provider === "anthropic" && !modelServiceable(id, managedKeys))
+    offered.includes(selectedModelId) &&
+    resolveModel(selectedModelId)?.provider === "anthropic" &&
+    !modelServiceable(selectedModelId, managedKeys)
   ) {
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
     if (anthropic) managedKeys = { ...managedKeys, anthropic };
