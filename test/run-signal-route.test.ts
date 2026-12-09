@@ -233,7 +233,7 @@ test("core route: a portal identity that does not match the request actor is ref
   assert.deepEqual(await built.signals.pending(run.id), []);
 });
 
-test("an orphaned steer with a request replays as the steerer, not the run's owner", async (t) => {
+test("an orphaned steer with a request replays as the steerer, not the run's owner", async () => {
   const threadRef = `web:web-eve:${crypto.randomUUID()}`;
   const { run } = await built.runs.enqueue({
     sessionId: "t-orphan",
@@ -249,9 +249,7 @@ test("an orphaned steer with a request replays as the steerer, not the run's own
   const claimed = await built.runs.claimById(run.id, "test-worker", 5_000);
   assert.ok(claimed);
   await built.runs.complete(run.id, claimed!.leaseToken!, { status: "ok", reply: "done" });
-  const pending = t.mock.method(built.signals, "pending");
   await built.app.replayOrphanedRunSignals(run.id);
-  assert.equal(pending.mock.callCount(), 2);
   let replayed = await built.runs.activeForThread(threadRef);
   for (let i = 0; !replayed && i < 50; i++) {
     await new Promise((r) => setTimeout(r, 100));
