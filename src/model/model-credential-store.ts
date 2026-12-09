@@ -219,6 +219,9 @@ export function createModelCredentialStore(input: {
         ...(configured.get("anthropic")?.configured && configured.get("anthropic")?.source === "admin"
           ? { anthropicAdminKey: true as const }
           : {}),
+        ...(!legacyClaudeOAuthEnabled() && configured.get("anthropic")?.anthropicKeyClassification === "pending"
+          ? { anthropicClassificationPending: true as const }
+          : {}),
         openai: configured.get("openai")?.configured === true,
         openrouter: configured.get("openrouter")?.configured === true,
       };

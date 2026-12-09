@@ -741,9 +741,19 @@ test("a pre-backfill metered Anthropic credential is classified on demand", asyn
   });
   assert.equal(await credentials.resolve("openai"), "openai-test");
   assert.equal(reads, 0);
-  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
+  assert.deepEqual(await credentials.availability(), {
+    anthropic: false,
+    anthropicClassificationPending: true,
+    openai: true,
+    openrouter: false,
+  });
   assert.equal(reads, 0);
-  assert.deepEqual(await credentials.availability(true), { anthropic: false, openai: true, openrouter: false });
+  assert.deepEqual(await credentials.availability(true), {
+    anthropic: false,
+    anthropicClassificationPending: true,
+    openai: true,
+    openrouter: false,
+  });
   const [key, availability] = await Promise.all([credentials.resolve("anthropic"), credentials.availability(true)]);
   assert.equal(key, "sk-ant-api-test");
   assert.deepEqual(availability, { anthropic: true, anthropicAdminKey: true, openai: true, openrouter: false });

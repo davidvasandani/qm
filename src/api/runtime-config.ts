@@ -179,7 +179,12 @@ export async function runtimeConfigBody(
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
     if (anthropic) managedKeys = { ...managedKeys, anthropic, anthropicAdminKey: true };
   }
-  let models = serviceableModelIds(offered, managedKeys);
+  const pendingBilling = (id: string) =>
+    managedKeys.anthropicClassificationPending &&
+    !managedKeys.anthropic &&
+    resolveModel(id)?.provider === "anthropic" &&
+    prefersDirectProvider(id, true);
+  let models = serviceableModelIds(offered, managedKeys).filter((id) => !pendingBilling(id));
   if (authorizeChoice) {
     for (const id of models.slice()) {
       const subscriptionId = codexSubscriptionModelId(id);
@@ -359,18 +364,20 @@ export async function turnModelRefusal(
   let pickerModels: string[];
   try {
     const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
-    const checkedProviders = resolved.then(async (choice) => {
-      if (resolveModel(choice.modelId)?.provider !== "anthropic" || providers?.anthropic) return providers;
-      const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
-      return anthropic ? { ...providers, anthropic, anthropicAdminKey: true as const } : providers;
-    });
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
-      availability: async () => (await checkedProviders)!,
-      classifyPendingAnthropic: undefined,
+      availability: async () => providers!,
+      classifyPendingAnthropic: async () => {
+        const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
+        if (anthropic) providers = { ...providers, anthropic, anthropicAdminKey: true };
+        return anthropic === true;
+      },
     };
-    const picker = runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope);
-    [runtime, { models: pickerModels }, providers] = await Promise.all([resolved, picker, checkedProviders]);
+    const picker = async () => {
+      const choice = requested.modelId ? requested : { ...requested, modelId: (await resolved).modelId };
+      return runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope, undefined, undefined, choice);
+    };
+    [runtime, { models: pickerModels }] = await Promise.all([resolved, picker()]);
   } catch (error) {
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;
