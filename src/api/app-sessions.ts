@@ -1715,6 +1715,9 @@ export function createSessionMethods(
         if (count < batchSize || lastId === afterId) break;
         afterId = lastId;
       }
+      while (Date.now() < deadline && !opts?.stop?.()) {
+        if ((await deps.sessions.reapExpiredEphemeralDiscards(cutoffMs, batchSize)) < batchSize) break;
+      }
       return purged;
     },
 

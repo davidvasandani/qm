@@ -266,7 +266,17 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     const cutoff = Date.now();
     await pool.query("SELECT * FROM claim_expired_ephemeral_sessions($1, $2, '')", [cutoff, 100]);
     assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), orphanRef), true);
-    await sessions.claimExpiredEphemeral(cutoff);
+    const discardPrefix = `web:${user}:expired-discard-backlog-`;
+    await pool.query(
+      `INSERT INTO ephemeral_chat_discards (tenant_id, thread_ref, discarded_at)
+       SELECT $1::uuid, $2 || n, 0 FROM generate_series(1, 101) n`,
+      [ambientTenant().id, discardPrefix],
+    );
+    await app.purgeExpiredEphemeralSessions(cutoff);
+    const discardBacklog = await pool.query("SELECT 1 FROM ephemeral_chat_discards WHERE starts_with(thread_ref, $1)", [
+      discardPrefix,
+    ]);
+    assert.equal(discardBacklog.rowCount, 0);
     assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), orphanRef), false);
 
     const pendingDiscardRef = `web:${user}:discard-before-withdrawal`;

@@ -518,30 +518,32 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return removed.length;
     },
 
+    async reapExpiredEphemeralDiscards(cutoff, limit) {
+      const pruneBefore = Math.min(cutoff, now() - 86_400_000);
+      const removed = await claimThenLoad(
+        () => claimRows(db, "claim_ephemeral_discard_prune_candidates", [pruneBefore, limit]),
+        async (ids, tenant) =>
+          (
+            await db.forTenant(tenant).q(
+              `DELETE FROM ephemeral_chat_discards d
+               WHERE d.tenant_id = $1 AND d.thread_ref = ANY($2::text[]) AND d.discarded_at < $3
+                 AND NOT EXISTS (
+                   SELECT 1 FROM sessions s WHERE s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref
+                     AND s.ephemeral
+                 )
+                 AND NOT EXISTS (
+                   SELECT 1 FROM runs r WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+                     AND r.request::jsonb->>'ephemeral' = 'true'
+                 )
+               RETURNING thread_ref AS id`,
+              [tenant.id, ids, pruneBefore],
+            )
+          ).map((row) => ({ id: String(row.id) })),
+      );
+      return removed.length;
+    },
+
     async claimExpiredEphemeral(cutoff, limit = 100, afterId = "") {
-      if (!afterId) {
-        const pruneBefore = Math.min(cutoff, now() - 86_400_000);
-        await claimThenLoad(
-          () => claimRows(db, "claim_ephemeral_discard_prune_candidates", [pruneBefore, limit]),
-          async (ids, tenant) =>
-            (
-              await db.forTenant(tenant).q(
-                `DELETE FROM ephemeral_chat_discards d
-                 WHERE d.tenant_id = $1 AND d.thread_ref = ANY($2::text[]) AND d.discarded_at < $3
-                   AND NOT EXISTS (
-                     SELECT 1 FROM sessions s WHERE s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref
-                       AND s.ephemeral
-                   )
-                   AND NOT EXISTS (
-                     SELECT 1 FROM runs r WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
-                       AND r.request::jsonb->>'ephemeral' = 'true'
-                   )
-                 RETURNING thread_ref AS id`,
-                [tenant.id, ids, pruneBefore],
-              )
-            ).map((row) => ({ id: String(row.id) })),
-        );
-      }
       return claimRows(db, "claim_expired_ephemeral_sessions", [cutoff, limit, afterId]);
     },
 
