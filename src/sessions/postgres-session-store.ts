@@ -33,7 +33,7 @@ import { createSessionSearch } from "./session-search.ts";
 import { createSessionItems, lockSession } from "./session-items.ts";
 import { createSessionAdminReads } from "./session-admin-reads.ts";
 import { createSessionParticipants, LISTED_SIDE_CHAT, participantSessionsSql } from "./session-participants.ts";
-import { LIST_COLUMNS, rowToParticipantSession, rowToSession } from "./session-rows.ts";
+import { LEGACY_WEB_CHAT_COLUMN, LIST_COLUMNS, rowToParticipantSession, rowToSession } from "./session-rows.ts";
 import { cronIdOf, sessionOrigin } from "./session-store.ts";
 import { authoredUserTurn, TENANT } from "./items.ts";
 import { tenantLookup } from "../tenants/lookup.ts";
@@ -52,17 +52,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     if (!ids.length && !threadRefs.length) return [];
     return (
       await q(
-        `SELECT s.*, CASE WHEN s.claude_code_chat IS NULL AND s.surface = 'web' AND s.type = 'dm' THEN
-          EXISTS (
-            SELECT 1 FROM items i
-            WHERE i.tenant_id = s.tenant_id AND i.session_id = s.id AND i.variant IS NULL
-              AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
-          ) OR EXISTS (
-            SELECT 1 FROM approvals a
-            WHERE a.tenant_id = s.tenant_id AND lower(a.json->>'sessionId') = lower(s.id)
-              AND a.json->>'kind' = 'input'
-              AND COALESCE(a.json#>>'{request,model}', '') NOT IN ('claude-code', 'claude-code:auto')
-          ) ELSE false END AS legacy_web_chat
+        `SELECT s.*, ${LEGACY_WEB_CHAT_COLUMN}
          FROM sessions s WHERE s.id = ANY($1::text[]) OR s.thread_ref = ANY($2::text[])`,
         [ids, threadRefs],
       )

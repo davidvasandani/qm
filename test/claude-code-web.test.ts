@@ -171,13 +171,16 @@ try {
     },
     canClaimRuns: () => claimRuns,
     decisionBackend: {
-      async choose({ model, questions, recordGatewayUsage }) {
-        decisionProviders.push(model.provider);
-        const retry = checks++ === 0;
-        if (model.provider === "gw") await recordGatewayUsage?.(1_000, { model: model.model, outputTokens: 2 });
-        return Object.fromEntries(
-          Object.keys(questions).map((id) => [id, { revise: retry ? 1 : 0, keep: retry ? 0 : 1 }]),
-        );
+      async choose({ model, questions, recordGatewayUsage, invokeGateway, signal }) {
+        const classify = async () => {
+          decisionProviders.push(model.provider);
+          const retry = checks++ === 0;
+          if (model.provider === "gw") await recordGatewayUsage?.(1_000, { model: model.model, outputTokens: 2 });
+          return Object.fromEntries(
+            Object.keys(questions).map((id) => [id, { revise: retry ? 1 : 0, keep: retry ? 0 : 1 }]),
+          );
+        };
+        return model.provider === "gw" && invokeGateway ? invokeGateway(classify, signal) : classify();
       },
     },
   });
@@ -1576,6 +1579,25 @@ try {
       const charge = (await scopeSpend()) - spendBeforeReply;
       assert.ok(Math.abs(charge - 2 * expectedCheckCost) < 1e-9, `expected priced reply checks, recorded ${charge}`);
       assert.equal((await readFile(authChecks, "utf8")).slice(priorAuthChecks), "check\n");
+      subscriptionScreening = true;
+      const budget = built.budget;
+      assert.ok(budget);
+      const checkBudget = budget.check.bind(budget);
+      let budgetReads = 0;
+      const failedBudget = t.mock.method(budget, "check", async (...args: Parameters<typeof checkBudget>) => {
+        if (++budgetReads === 3) throw new Error("budget store unavailable under lock");
+        return checkBudget(...args);
+      });
+      try {
+        const beforeRefusal = checks;
+        const refused = await post("alice", { threadRef: claimThread() }).then(waitFor);
+        assert.equal(refused.result?.status, "refused");
+        assert.match(refused.result?.reason ?? "", /could not verify the reply-check budget/);
+        assert.equal(checks, beforeRefusal);
+      } finally {
+        failedBudget.mock.restore();
+        subscriptionScreening = false;
+      }
       checks = 0;
       await built.decisions.saveRule(
         testTenant,

@@ -482,12 +482,14 @@ test("historical browser chat keeps its regular route without rewriting the stor
   const session = await store.getOrCreateByThread(thread, "dm", personalScope("route-history"), undefined, "web");
   assert.equal((await store.getByThread(thread))?.claudeCodeChat, undefined);
   await store.append({ sessionId: session.id }, { kind: "UserMessage", text: "Earlier browser message" });
+  await store.addParticipant(session.id, "route-history");
   const { default: pg } = await import("pg");
   const raw = new pg.Pool({ connectionString: URL });
   try {
     await raw.query("UPDATE sessions SET claude_code_chat = NULL WHERE id = $1", [session.id]);
     assert.equal((await store.get(session.id))?.claudeCodeChat, false);
     assert.equal((await store.getByThread(thread))?.claudeCodeChat, false);
+    assert.equal((await store.getForParticipant(session.id, "route-history"))?.claudeCodeChat, false);
     const { rows } = await raw.query("SELECT claude_code_chat FROM sessions WHERE id = $1", [session.id]);
     assert.equal(rows[0]?.claude_code_chat, null);
   } finally {

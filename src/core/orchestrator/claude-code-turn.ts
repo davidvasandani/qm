@@ -33,7 +33,7 @@ import { ChatRouteConflict, type ApprovedChatInput, type SessionWriter } from ".
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
-import { errMessage, swallowAs } from "../../util/errors.ts";
+import { errMessage, reportFailure, swallowAs } from "../../util/errors.ts";
 import { countTokens } from "../../util/tokens.ts";
 import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
@@ -325,9 +325,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "QM could not screen earlier messages for Claude Code.",
       };
     const gatewayBlock = async (): Promise<string | undefined> => {
-      const capBlock = await meteredSpendBlock?.();
-      if (capBlock) return capBlock;
-      if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
+      try {
+        const capBlock = await meteredSpendBlock?.();
+        if (capBlock) return capBlock;
+        if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
+      } catch (error) {
+        reportFailure("Claude Code reply-check budget", error);
+        throw new GatewayDecisionBudgetError("QM could not verify the reply-check budget.", { cause: error });
+      }
     };
     const invokeGateway: InvokeGatewayDecision = (invoke, decisionSignal) => {
       const check = async () => {
@@ -377,7 +382,15 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         }),
       signal,
     );
-    const replyCheckBudgetBlock = () => (replyCheck?.usesMetered ? gatewayBlock() : Promise.resolve(undefined));
+    const replyCheckBudgetBlock = async (): Promise<string | undefined> => {
+      if (!replyCheck?.usesMetered) return undefined;
+      try {
+        return await gatewayBlock();
+      } catch (error) {
+        if (!(error instanceof GatewayDecisionBudgetError)) throw error;
+        return error.message;
+      }
+    };
     const replyCheckBudgetRefusal = (why: string): TurnResult => ({
       status: "refused",
       sessionId: session.id,
@@ -512,9 +525,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (replyCheck && observeReply)
       void withAbort(async () => {
         const metered = replyCheck.enforce ? replyCheck.observesMetered : replyCheck.usesMetered;
-        const block = metered
-          ? await gatewayBlock().catch(swallowAs("orchestrator: observed reply check budget", "Budget unavailable."))
-          : undefined;
+        const block = metered ? await gatewayBlock().catch(() => "Budget unavailable.") : undefined;
         signal.throwIfAborted();
         await observeReply(reply, !block);
       }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
