@@ -541,6 +541,28 @@ test("scope spend retains clean completed days and accounts for a session moved 
   }
 });
 
+test("linking personal scopes combines metered checks recorded at the same time", { skip }, async () => {
+  const month = Date.UTC(2026, 10, 1);
+  const range = { from: month, today: month + 86_400_000, to: month + 2 * 86_400_000 };
+  const store = createPostgresSessionStore(URL!, { now: () => month + 1 });
+  const users = createPostgresUserStore(URL!);
+  const alias = "scope-spend-link-alias";
+  const primary = "scope-spend-link-primary";
+  const ids = await users.ensure([alias, primary]);
+  const source = personalScope(ids.get(alias)!);
+  const destination = personalScope(ids.get(primary)!);
+  await store.recordMeteredCheckSpend!(testTenant, source, 10, 2, 3);
+  await store.recordMeteredCheckSpend!(testTenant, destination, 20, 4, 5);
+  await users.link({ principalId: alias, canonicalId: primary, evidence: "test", linkedBy: "", createdAt: month });
+  assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 0 });
+  assert.deepEqual(await store.scopeSpend!(testTenant, destination, range), { today: 0, month: 8 });
+  const report = (await store.spendReport!(range)).rows.filter(({ scopeId }) => scopeId === destination);
+  assert.deepEqual(
+    report.map(({ calls, input, output, costUsd }) => ({ calls, input, output, costUsd })),
+    [{ calls: 2, input: 30, output: 6, costUsd: 8 }],
+  );
+});
+
 test("pg spend ancestry only visits sessions with usage inside the requested range", { skip }, async (t) => {
   const at = Date.UTC(2023, 0, 1);
   const store = createPostgresSessionStore(URL!, { now: () => at });
