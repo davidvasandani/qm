@@ -253,6 +253,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       async () =>
         deps.replyCheck?.({
           surfaceName: "web",
+          classifyMeteredProviders: true,
           guidance: async () => standingGuidance,
           input: input.text,
           turn: {
@@ -266,13 +267,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         }),
       signal,
     );
-    const replyCheckWithinBudget = async () => (await deps.budget?.check(tenant, actorId))?.allowed !== false;
+    const replyCheckWithinBudget = async () =>
+      !replyCheck?.usesMetered || (await deps.budget?.check(tenant, actorId))?.allowed !== false;
     const replyCheckBudgetRefusal: TurnResult = {
       status: "refused",
       sessionId: session.id,
       reason: "QM's reply check requires metered model access. The user budget is exhausted.",
     };
-    if (replyCheck?.enforce && !(await withAbort(replyCheckWithinBudget, signal)))
+    if (replyCheck?.requiresMetered && !(await withAbort(replyCheckWithinBudget, signal)))
       return !priorUser && !input.approval
         ? { ...replyCheckBudgetRefusal, refusalKind: "claude_code_unsent" }
         : replyCheckBudgetRefusal;
@@ -340,8 +342,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
       for (;;) {
-        if (!(await withAbort(replyCheckWithinBudget, signal))) return replyCheckBudgetRefusal;
-        const verdict = await withAbort(() => replyCheck.check(reply), signal);
+        const allowMetered = await withAbort(replyCheckWithinBudget, signal);
+        if (replyCheck.requiresMetered && !allowMetered) return replyCheckBudgetRefusal;
+        const verdict = await withAbort(() => replyCheck.check(reply, allowMetered), signal);
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]

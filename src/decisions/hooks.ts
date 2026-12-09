@@ -149,8 +149,9 @@ export function createDecisionHooks(
     hook: DecisionHook,
     describe: string | (() => Promise<string>),
     turn: DecisionTurn,
+    selectedRules?: readonly DecisionRule[],
   ): Promise<DecisionResult[]> => {
-    const rules = (await store?.rules(turn.tenant, hook)) ?? [];
+    const rules = selectedRules ?? (await store?.rules(turn.tenant, hook)) ?? [];
     if (!rules.length) return [];
     const state = typeof describe === "string" ? describe : await describe();
     const enforced = new Set(rules.filter((rule) => rule.mode === "enforce").map(classifierKey));
@@ -165,28 +166,38 @@ export function createDecisionHooks(
   };
 }
 
-type ReplyCheck = (draft: string) => Promise<ReplyVerdict | undefined>;
+type ReplyCheck = (draft: string, allowMetered?: boolean) => Promise<ReplyVerdict | undefined>;
 export type ReplyCheckFactory = (context: {
   surfaceName?: string;
   runtimePurpose?: string;
   guidance: () => Promise<string>;
   input: string;
   turn: DecisionTurn;
-}) => Promise<{ enforce: boolean; check: ReplyCheck } | undefined>;
+  classifyMeteredProviders?: boolean;
+}) => Promise<{ enforce: boolean; requiresMetered?: boolean; usesMetered?: boolean; check: ReplyCheck } | undefined>;
 
 export function createReplyCheck(
-  store: Pick<DecisionStore, "rules"> | undefined,
+  store: (Pick<DecisionStore, "rules"> & Partial<Pick<DecisionStore, "providers">>) | undefined,
   decide: ReturnType<typeof createDecisionHooks>,
 ): ReplyCheckFactory {
   return async (context) => {
     const rules = (await store?.rules(context.turn.tenant, "turn_end")) ?? [];
     if (!rules.length) return undefined;
     const guidance = await context.guidance();
+    const providers = context.classifyMeteredProviders
+      ? await store?.providers?.(context.turn.tenant, [...new Set(rules.map((rule) => rule.model.provider))])
+      : undefined;
+    const metered = new Set(providers?.filter((provider) => !provider.baseUrl).map((provider) => provider.id));
     return {
       enforce: rules.some((rule) => rule.mode === "enforce"),
-      check: async (draft) => {
+      usesMetered: metered.size > 0,
+      requiresMetered: rules.some((rule) => rule.mode === "enforce" && metered.has(rule.model.provider)),
+      check: async (draft, allowMetered = true) => {
+        const selected = providers
+          ? rules.filter((rule) => allowMetered || !metered.has(rule.model.provider))
+          : undefined;
         const verdict = (
-          await decide("turn_end", turnEndState({ ...context, guidance, reply: draft }), context.turn)
+          await decide("turn_end", turnEndState({ ...context, guidance, reply: draft }), context.turn, selected)
         ).find((r) => r.action === "retry" || r.action === "prod");
         return (verdict?.action === "retry" || verdict?.action === "prod") && verdict.message
           ? {

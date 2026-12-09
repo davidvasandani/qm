@@ -1448,6 +1448,26 @@ try {
   const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.equal(subscription.result?.status, "ok");
   assert.equal(screeningCalls, callsBeforeObservation);
+  if (built.decisions) {
+    const by = { actorId: "alice" };
+    const [rule] = await built.decisions.rules(testTenant, "turn_end");
+    assert.ok(rule);
+    await built.decisions.saveProvider(
+      testTenant,
+      {
+        id: "gw",
+        protocol: "chat-completions",
+        baseUrl: "https://decision.test/v1",
+        credential: "decision-test-key",
+      },
+      by,
+    );
+    await built.decisions.saveRule(testTenant, { ...rule, mode: "enforce" }, by);
+    const before = checks;
+    const externalCheck = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(externalCheck.result?.status, "ok");
+    assert.ok(checks > before);
+  }
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

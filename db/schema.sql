@@ -1476,11 +1476,6 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
   AND created_at <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT - $1 FOR UPDATE SKIP LOCKED)
             RETURNING tenant_id, id::text $_$;
 
-CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    SET search_path TO 'pg_catalog'
-    AS $$ SELECT NULL::uuid, NULL::text WHERE false $$;
-
 CREATE FUNCTION public.fill_process_session_bot_actors() RETURNS void
     LANGUAGE plpgsql
     AS $$ BEGIN IF to_regclass('runs') IS NOT NULL THEN UPDATE process_sessions p SET bot_actor = CASE WHEN to_jsonb(r) ->> 'bot_limited' = 'true' OR r.request::jsonb ->> 'botActor' = 'true' THEN coalesce(r.request::jsonb -> 'actor' ->> 'id', '') ELSE '' END FROM runs r WHERE r.tenant_id = p.tenant_id AND r.id = p.run_id AND p.status = 'running' AND p.bot_actor IS NULL AND pg_input_is_valid(r.request, 'jsonb') AND p.tenant_id IN (SELECT qm_serving_tenants()); END IF; END $$;
@@ -2190,11 +2185,6 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
       RETURN qm_claude_code_slot_available(claim_tenant, true);
     END
     $$;
-
-CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    SET search_path TO 'pg_catalog'
-    AS $$ SELECT NULL::uuid, NULL::text WHERE false $$;
 
 CREATE FUNCTION public.session_bot_work(spawn_meta text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
@@ -6045,3 +6035,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-a
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0057-prune-ephemeral-discards-per-tenant', '5092a04653e965edc1c730a7b7c2e8a7c5e8b8164a74cd15f77ebe6aa80abf86');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0058-index-steer-send-receipts', 'fc5206df79b2c0ee8bd70289269c1b4949170215ce92c611e59da550756742b4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0059-index-run-signal-cleanup', '4a17279416a9d61f941991ef7b866cb5771733568333cf7f9dfa199d3e3867f7');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0060-retire-preview-maintenance-functions', 'c9d8e01d77537fa77f4f55d3673f7427cd55b2479dbb9c24296fec25e396cf22');
