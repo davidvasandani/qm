@@ -55,6 +55,13 @@ function validatedErrorCode(code: unknown): string | undefined {
   return typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : undefined;
 }
 
+function cliSetupFailure(error: unknown): never {
+  console.warn("[claude-code] could not prepare the temporary working directory", {
+    code: validatedErrorCode((error as NodeJS.ErrnoException | null)?.code) ?? "UNKNOWN",
+  });
+  throw new ClaudeCodeError("Claude Code on this server could not prepare the request.");
+}
+
 async function invoke(
   config: Config,
   args: string[],
@@ -64,13 +71,13 @@ async function invoke(
   dispatch?: Dispatch,
   guidance?: string,
 ) {
-  const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
+  const cwd = await mkdtemp(join(tmpdir(), "qm-claude-")).catch(cliSetupFailure);
   const auth = args[0] === "auth";
   const outputLimit = 4 * 1024 * 1024;
   try {
     if (guidance?.trim()) {
       const guidanceFile = join(cwd, "standing-guidance.txt");
-      await writeFile(guidanceFile, guidance.trim(), { mode: 0o600 });
+      await writeFile(guidanceFile, guidance.trim(), { mode: 0o600 }).catch(cliSetupFailure);
       args = [...args, "--append-system-prompt-file", guidanceFile];
     }
     let stopLaunched: ((reason: unknown) => void) | undefined;

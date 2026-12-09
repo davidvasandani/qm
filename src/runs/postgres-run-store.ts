@@ -1,3 +1,4 @@
+import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
 import { randomUUID } from "node:crypto";
 import { createPgPool } from "../persistence/pg-pool.ts";
@@ -335,7 +336,7 @@ export function createPostgresRunStore(
         const fencedRun = rowToRun(fenced.rows[0]);
         if (fencedRun.claudeCodeReplySaved) {
           const [saved] = await pg.forTenant(tenant).q(
-            `SELECT session_id, seq, text FROM items WHERE tenant_id = $1 AND turn_id = $2
+            `SELECT session_id, seq, text, body FROM items WHERE tenant_id = $1 AND turn_id = $2
                AND kind = 'AgentMessage' AND variant IS NULL AND body->>'model' = 'claude-code'
                ORDER BY seq DESC LIMIT 1`,
             [tenant.id, fencedRun.id],
@@ -344,7 +345,7 @@ export function createPostgresRunStore(
             await runs.complete(fencedRun.id, fenceToken, {
               status: "ok",
               sessionId: String(saved.session_id),
-              reply: saved.text,
+              reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
               sourceAssistantEntrySeq: Number(saved.seq),
               ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
             });

@@ -464,8 +464,12 @@ export function claudeCodeForTenant(tenant: string) {
   return config?.tenant === tenant ? config : undefined;
 }
 
+export function legacyClaudeOAuthSetting(env = process.env): boolean | undefined {
+  return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined ? undefined : env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
+}
+
 export function legacyClaudeOAuthEnabled(env = process.env): boolean {
-  return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined || env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
+  return legacyClaudeOAuthSetting(env) ?? true;
 }
 
 export function anthropicApiKeyFromEnvironment(env = process.env, allowSubscription = legacyClaudeOAuthEnabled(env)) {

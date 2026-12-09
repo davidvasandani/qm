@@ -83,6 +83,8 @@ import {
   draftFullyPersisted,
   updateQueuedRecovery,
   queuedRecoveryIds,
+  storedDraft,
+  storedDraftAttachments,
 } from "./drafts";
 import { canFire, FIRE_AND_FORGET, nextPaint, sentFrom } from "./fire-and-forget";
 import { tip } from "./tooltip";
@@ -2150,14 +2152,20 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const last = messages[messages.length - 1] as AssistantWork | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId)))
-        saveDraft(
-          sentFromThread,
-          text,
-          wasGenerated,
-          last.sendBlocked.startsWith("claude_code_"),
-          last.recoveredAttachments,
-        );
+      if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId))) {
+        const current = storedDraft(sentFromThread);
+        const currentRefs = storedDraftAttachments(sentFromThread);
+        const restored = [...new Set([text, current].filter(Boolean))].join("\n");
+        const refs = [
+          ...new Map(
+            [...currentRefs, ...(last.recoveredAttachments ?? [])].map((attachment) => [
+              recoveredAttachment(attachment).id,
+              attachment,
+            ]),
+          ).values(),
+        ];
+        saveDraft(sentFromThread, restored, wasGenerated, last.sendBlocked.startsWith("claude_code_"), refs);
+      }
       return;
     }
     messages.pop();

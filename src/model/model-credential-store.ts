@@ -73,7 +73,6 @@ export function createModelCredentialStore(input: {
 
   return {
     async backfillLegacyAnthropicCredential() {
-      if (legacyClaudeOAuthEnabled()) return false;
       const saved = await record("anthropic");
       if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return false;
       try {

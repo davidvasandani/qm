@@ -97,6 +97,7 @@ import {
   companySubscriptionAuth,
   claudeCodeConfig,
   legacyClaudeOAuthEnabled,
+  legacyClaudeOAuthSetting,
   configuredModel,
   providerKeysPresent,
   type Config,
@@ -1443,7 +1444,7 @@ export function buildApp(
   const stopSettingsLoad = onTenantLoad(
     () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
     TENANT_SETTINGS_REFRESH_MS,
-    legacyClaudeOAuthEnabled() ? undefined : { afterLoad: upgradeLegacyCredential },
+    legacyClaudeOAuthSetting() === undefined ? undefined : { afterLoad: upgradeLegacyCredential },
   );
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();

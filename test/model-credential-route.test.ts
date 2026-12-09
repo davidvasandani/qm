@@ -644,7 +644,7 @@ test("a missing historical Anthropic secret leaves OpenAI available with legacy 
 
 test("legacy credential classification backfills the marker after one secret read", async (t) => {
   const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
   t.after(() => {
     if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
     else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
@@ -669,6 +669,8 @@ test("legacy credential classification backfills the marker after one secret rea
   await credentials.backfillLegacyAnthropicCredential();
   await credentials.backfillLegacyAnthropicCredential();
   assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, true);
+  assert.equal((await credentials.availability()).anthropic, true);
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
   assert.equal(await credentials.resolve("anthropic"), null);
   assert.equal((await credentials.availability()).anthropic, false);
   assert.equal(reads, 1);

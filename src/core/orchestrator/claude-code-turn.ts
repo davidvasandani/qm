@@ -22,7 +22,7 @@ import {
   type ResolvedSecurityPolicy,
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
-import type { Item } from "../../sessions/items.ts";
+import { claudeCodeDisplayReply, type Item } from "../../sessions/items.ts";
 import { ChatRouteConflict, sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
@@ -87,11 +87,6 @@ export function withPrivateClaudeCodeSession<T>(
     },
     signal,
   );
-}
-
-export function claudeCodeDisplayReply(item: Pick<Item, "body" | "text">): string {
-  const notice = item.body.claudeCodeHistoryNotice;
-  return typeof notice === "string" && notice ? `${notice}\n\n${item.text ?? ""}` : (item.text ?? "");
 }
 
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {
