@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { signRequest } from "../src/auth/source-auth.ts";
 import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
 import type { QueuedRunRecovery } from "../src/runs/run-store.ts";
+import { createPostgresRunStore } from "../src/runs/postgres-run-store.ts";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
@@ -222,6 +223,10 @@ try {
     return ((await response.json()) as { model: string | null }).model;
   };
   assert.equal(await routeFor("alice", "web:alice:default"), "claude-code");
+  const aliasRoute = await fetch(`${url}/api/turn?threadRef=web:alice:default&scopeId=personal:alice-alias`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  });
+  assert.equal(((await aliasRoute.json()) as { model: string }).model, "claude-code");
   assert.equal(await routeFor("bob", "web:bob:default"), null);
   process.env.CLAUDE_CODE_TENANT = randomUUID();
   assert.equal(await status("alice"), undefined);
@@ -958,7 +963,7 @@ try {
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
 
-  for (const shared of [false, true]) {
+  for (const recovery of ["private", "shared", "withoutPrivacy"]) {
     claimRuns = false;
     const replayThread = claimThread();
     const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
@@ -982,7 +987,7 @@ try {
       { ...replayWriter, claudeCodeReplySaved: true },
       { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
     );
-    if (shared) {
+    if (recovery === "shared") {
       await built.sessions.shareChat(
         testTenant,
         persisted.id,
@@ -993,16 +998,25 @@ try {
       );
     }
     delete process.env.CLAUDE_CODE_BIN;
+    const isolatedReaper =
+      recovery === "withoutPrivacy"
+        ? createPostgresRunStore(config.databaseUrl!, { claudeCodeTenant: testTenant.id })
+        : null;
     try {
+      const reap = isolatedReaper?.runs ?? built.runs;
       await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
-      await built.runs.reapExpired({ maxAgeMs: 0 });
-      const recovery = await built.runs.get(replayId);
-      assert.equal(recovery?.status, "done");
+      for (let attempt = 0; attempt < 50; attempt++) {
+        await reap.reapExpired({ maxAgeMs: 0 });
+        if ((await built.runs.get(replayId))?.status === "done") break;
+        await delay(20);
+      }
+      assert.equal((await built.runs.get(replayId))?.status, "done");
       claimRuns = true;
       const replayed = await built.runs.waitFor(replayId, 20_000);
-      assert.equal(replayed.result?.status, shared ? "refused" : "ok");
-      assert.equal(replayed.result?.reply, shared ? undefined : "already saved");
+      assert.equal(replayed.result?.status, recovery === "private" ? "ok" : "refused");
+      assert.equal(replayed.result?.reply, recovery === "private" ? "already saved" : undefined);
     } finally {
+      await isolatedReaper?.close();
       process.env.CLAUDE_CODE_BIN = bin;
     }
   }

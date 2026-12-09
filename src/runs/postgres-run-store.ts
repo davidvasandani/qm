@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { createPgPool } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
 import { isObj } from "../util/objects.ts";
+import { reportFailureAs } from "../util/errors.ts";
 import { personalScope, type TurnResult } from "../types.ts";
 import type { EnqueueInput, EnqueueResult, ReapEvent, Run, RunStop, RunStore } from "./run-store.ts";
 import { countedClaims, isTerminal, runPriority, stopErrorCode, withTraceCarrier } from "./run-store.ts";
@@ -369,25 +370,25 @@ export function createPostgresRunStore(
           if (saved && typeof saved.text === "string") {
             const sessionId = String(saved.session_id);
             const actor = fencedRun.request.actor.id;
-            const recovered =
-              privacy &&
-              (await withPrivateClaudeCodeSession(
-                privacy,
-                tenant.id,
-                sessionId,
-                personalScope(actor),
-                actor,
-                undefined,
-                () =>
-                  runs.complete(fencedRun.id, fenceToken, {
-                    status: "ok",
-                    sessionId,
-                    reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
-                    sourceAssistantEntrySeq: Number(saved.seq),
-                    ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
-                  }),
-              ));
-            if (recovered == null)
+            const recovered = privacy
+              ? await withPrivateClaudeCodeSession(
+                  privacy,
+                  tenant.id,
+                  sessionId,
+                  personalScope(actor),
+                  actor,
+                  undefined,
+                  () =>
+                    runs.complete(fencedRun.id, fenceToken, {
+                      status: "ok",
+                      sessionId,
+                      reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
+                      sourceAssistantEntrySeq: Number(saved.seq),
+                      ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
+                    }),
+                ).catch(reportFailureAs("Claude Code saved reply recovery", false))
+              : false;
+            if (!recovered)
               await runs.complete(fencedRun.id, fenceToken, {
                 status: "refused",
                 sessionId,

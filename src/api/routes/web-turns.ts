@@ -349,11 +349,12 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
   if (ctx.actor?.imp) return refuseImpersonated(ctx.res);
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
-  const scope = ctx.url.searchParams.get("scopeId");
+  const scope = ctx.url.searchParams.get("scopeId") ?? undefined;
+  const conversation = threadRef ? conversationForScope(threadRef, scope) : null;
   if (
     !threadRef ||
     !isWebThread(threadRef) ||
-    (scope && scope !== personalScope(user)) ||
+    conversation?.kind !== "dm" ||
     !usesBrowserSession(ctx.req, { browser: "embed" })
   )
     return sendJson(ctx.res, 200, { model: null });
@@ -368,7 +369,7 @@ async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
             surface: "web",
             clientSurface: clientSurfaceOf(ctx.req.headers),
             origin: { kind: "human" },
-            conversation: { kind: "dm", threadRef },
+            conversation,
           },
           stored,
         );
