@@ -153,7 +153,16 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:over-cap", quotaOwner),
       false,
     );
-    await sessions.revokeEphemeralAdmission(ambientTenant(), "web:unstarted-quota:prior-1");
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), "web:unstarted-quota:prior-1", quotaOwner), {
+      deleted: true,
+    });
+    assert.equal(
+      await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:still-over-cap", quotaOwner),
+      false,
+    );
+    await pool.query("UPDATE ephemeral_chat_admissions SET expires_at = 0 WHERE thread_ref = $1", [
+      "web:unstarted-quota:prior-1",
+    ]);
     assert.equal(
       await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:now-available", quotaOwner),
       true,
