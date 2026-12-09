@@ -77,6 +77,47 @@ for (const regularModels of [false, true]) {
   });
 }
 
+test("a profile failure restores the unsent Claude Code draft", async () => {
+  let available = true;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", available });
+      if (path === "/api/turn") {
+        available = false;
+        return Response.json(
+          { error: "claude_code_unavailable", message: "Claude Code is unavailable." },
+          { status: 503 },
+        );
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await settle(() => !!h.visibleConversation().state.host?.querySelector("textarea"));
+    const conversation = h.visibleConversation();
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.value = "Keep my unsent message";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(
+      () =>
+        conversation.state.claudeCodeRoute === "unavailable" &&
+        conversation.composer.state.draft === "Keep my unsent message",
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "unavailable");
+    assert.equal(conversation.composer.state.draft, "Keep my unsent message");
+  } finally {
+    await h.close();
+  }
+});
+
 test("Claude Code does not satisfy personal model authentication for a standard chat", async () => {
   const h = await harness({
     path: "/",

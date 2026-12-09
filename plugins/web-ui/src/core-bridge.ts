@@ -1196,6 +1196,12 @@ export async function activeRunForThread(threadRef: string): Promise<ActiveRun> 
   return { ...live, queued: r.queued ?? [] };
 }
 
+const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
+  "claude_code_route_changed",
+  "claude_code_unavailable",
+  "claude_code_incompatible",
+]);
+
 export const PENDING_APPROVAL_REASON = "Approve or decline the pending call to continue.";
 
 export async function queueTurn(
@@ -1510,7 +1516,8 @@ async function drive(
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();
-    if (e instanceof ApiError && (e.body as { error?: unknown } | null)?.error === "claude_code_route_changed")
+    const refusal = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : undefined;
+    if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal))
       (partial as AssistantWork).sendBlocked = "claude_code_route_changed";
     if (e instanceof TypeError) {
       const errorMessage = "Message wasn’t sent. Check your connection and try again.";
