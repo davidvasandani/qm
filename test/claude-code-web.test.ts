@@ -205,7 +205,7 @@ try {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });
   const nativeModel = (await native.json()) as { claudeCodeOwner?: true; claudeCodeChat?: true };
-  assert.equal(nativeModel.claudeCodeOwner, true);
+  assert.equal(nativeModel.claudeCodeOwner, undefined);
   assert.equal(nativeModel.claudeCodeChat, undefined);
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await status("bob"), undefined);
@@ -255,6 +255,10 @@ try {
   );
   assert.ok(finished.result?.sessionId);
   assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  const nativeAfterPin = await fetch(`${url}/me`, {
+    headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
+  });
+  assert.equal(((await nativeAfterPin.json()) as { claudeCodeOwner?: boolean }).claudeCodeOwner, true);
   const desktopTranscript = await fetch(`${url}/api/sessions/${finished.result.sessionId}`, {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });
@@ -503,6 +507,19 @@ try {
   const lateHidden = await post("alice", { threadRef: queuedHidden, ephemeral: true });
   assert.equal(lateHidden.status, 403);
   assert.match(await lateHidden.text(), /Hidden Chat was discarded/);
+  await assert.rejects(
+    built.sessions.getOrCreateByThread(
+      queuedHidden,
+      "dm",
+      personalScope("alice"),
+      undefined,
+      "web",
+      { ephemeral: true },
+      testTenant,
+    ),
+    /Hidden Chat was discarded/,
+  );
+  assert.equal(await built.sessions.getByThread(queuedHidden), null);
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
   const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });

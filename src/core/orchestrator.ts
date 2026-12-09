@@ -126,7 +126,13 @@ import { turnDeliveryProvenance } from "../delivery/delivery-store.ts";
 import type { DirectoryStore, DirectoryMember } from "../directory/directory-store.ts";
 import { resolveEnvironmentId } from "../environments/environment-store.ts";
 import type { ApprovedChatInput, SessionWriter } from "../sessions/session-store.ts";
-import { ChatRouteConflict, contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
+import {
+  ChatRouteConflict,
+  EphemeralChatDiscarded,
+  contextSummary,
+  isWebThread,
+  sessionOrigin,
+} from "../sessions/session-store.ts";
 import {
   recordPromptBody,
   type PromptSnapshot,
@@ -1204,6 +1210,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           conversation.channelName,
           input.surface,
           sessionMode,
+          tenant,
         );
         screenSession.id = session.id;
         if (!input.sessionParticipantIds?.length && !automatedTurn)
@@ -1672,6 +1679,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             : {}),
           ...sessionMode,
         },
+        tenant,
       );
       const adoptPersona =
         persona &&
@@ -3664,6 +3672,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     screenSecuritySteer: (input) => withModelRequestContext({}, () => orchestrator.screenSecuritySteer(input)),
     regenerateTitle: (...args) => withModelRequestContext({}, () => orchestrator.regenerateTitle(...args)),
     suggestNextPrompt: (...args) => withModelRequestContext({}, () => orchestrator.suggestNextPrompt(...args)),
-    handleTurn: (input) => withModelRequestContext({}, () => orchestrator.handleTurn(input)),
+    handleTurn: (input) =>
+      withModelRequestContext({}, async (): Promise<TurnResult> => {
+        try {
+          return await orchestrator.handleTurn(input);
+        } catch (error) {
+          if (error instanceof EphemeralChatDiscarded) return { status: "refused", reason: error.message };
+          throw error;
+        }
+      }),
   };
 }

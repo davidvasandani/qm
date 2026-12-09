@@ -94,7 +94,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   } = turn;
   const enforceScreen = securityPolicy.screening === "enforce";
   const session =
-    storedSession ?? (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode));
+    storedSession ??
+    (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode, tenant));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
     withPrivateClaudeCodeSession(deps, tenant.id, session.id, scopeId, actorId, signal, fn);
   const writer: SessionWriter = {

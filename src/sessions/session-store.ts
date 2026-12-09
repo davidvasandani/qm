@@ -45,6 +45,12 @@ export class ChatRouteConflict extends Error {
   }
 }
 
+export class EphemeralChatDiscarded extends Error {
+  constructor() {
+    super("This Hidden Chat was discarded. Start a new chat.");
+  }
+}
+
 export function ephemeralDiscardLockKey(tenantId: string, threadRef: string): string {
   return `ephemeral-discard:${tenantId}:${threadRef}`;
 }
@@ -455,6 +461,7 @@ export interface SessionStore {
     channelName?: string,
     surface?: string,
     facts?: SessionFacts,
+    tenant?: Tenant,
   ): Promise<Session>;
   ensureWebHomes(
     homes: readonly { threadRef: string; scopeId: ScopeId; principalId: string }[],

@@ -62,9 +62,15 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     const user = "alice@example.com";
     const personal = scopeId("personal", user);
     const threadRef = `web:${user}:eph-1`;
-    const session = await sessions.getOrCreateByThread(threadRef, "dm", personal, undefined, "web", {
-      ephemeral: true,
-    });
+    const session = await sessions.getOrCreateByThread(
+      threadRef,
+      "dm",
+      personal,
+      undefined,
+      "web",
+      { ephemeral: true },
+      ambientTenant(),
+    );
     assert.equal(session.ephemeral, true);
     await sessions.addParticipant(session.id, user);
     await sessions.append(
@@ -132,9 +138,15 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(leftAct.rows[0].c, 0);
 
     const stuckRef = `web:${user}:eph-stuck`;
-    const stuck = await sessions.getOrCreateByThread(stuckRef, "dm", personal, undefined, "web", {
-      ephemeral: true,
-    });
+    const stuck = await sessions.getOrCreateByThread(
+      stuckRef,
+      "dm",
+      personal,
+      undefined,
+      "web",
+      { ephemeral: true },
+      ambientTenant(),
+    );
     await sessions.addParticipant(stuck.id, user);
     await runs.enqueue({
       sessionId: stuckRef,
@@ -149,9 +161,15 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       maxAttempts: 1,
     });
     const expiredRef = `web:${user}:eph-expired`;
-    const expired = await sessions.getOrCreateByThread(expiredRef, "dm", personal, undefined, "web", {
-      ephemeral: true,
-    });
+    const expired = await sessions.getOrCreateByThread(
+      expiredRef,
+      "dm",
+      personal,
+      undefined,
+      "web",
+      { ephemeral: true },
+      ambientTenant(),
+    );
     await sessions.addParticipant(expired.id, user);
     assert.equal(await app.purgeExpiredEphemeralSessions(Date.now() + 10_000), 1);
     assert.equal(await sessions.get(expired.id), null);

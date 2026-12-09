@@ -1,7 +1,12 @@
 import { rowToRun } from "../runs/run-rows.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
-import { ChatRouteConflict, sessionPrivacyLockKey } from "./session-store.ts";
+import {
+  ChatRouteConflict,
+  EphemeralChatDiscarded,
+  ephemeralDiscardLockKey,
+  sessionPrivacyLockKey,
+} from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
@@ -69,69 +74,84 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
 
   return {
     tenantLookup: tenantLookup(db),
-    async getOrCreateByThread(threadRef, type, scopeId, channelName, surface, facts): Promise<Session> {
-      const heal = async (row: Record<string, unknown>): Promise<Session> => {
-        const s = rowToSession(row);
-        if (channelName && s.channelName !== channelName) {
-          await q("UPDATE sessions SET channel_name = $2 WHERE id = $1", [s.id, channelName]);
-          s.channelName = channelName;
-        }
-        const healSurface = !!surface && !s.surface;
-        const healFire = facts?.fireAndForget === true && !s.fireAndForget;
-        if (healSurface || healFire) {
-          const [healed] = await q(
-            "UPDATE sessions SET surface = COALESCE(surface, $2), fire_and_forget = fire_and_forget OR ($3 AND type = 'dm') WHERE id = $1 RETURNING fire_and_forget",
-            [s.id, surface ?? null, healFire],
-          );
-          if (healSurface) s.surface = surface;
-          if (healed?.fire_and_forget === true) s.fireAndForget = true;
-        }
-        if (facts?.surfaceBinding && !s.surfaceBinding) {
-          await q("UPDATE sessions SET slack_binding = $2::jsonb WHERE id = $1 AND slack_binding IS NULL", [
-            s.id,
-            JSON.stringify(facts.surfaceBinding),
-          ]);
-          s.surfaceBinding = facts.surfaceBinding;
-        }
-        if (facts?.context && canonicalJson(s.spawnMeta) !== canonicalJson(facts.context)) {
-          const [healed] = await q("UPDATE sessions SET spawn_meta = $2 WHERE id = $1 RETURNING bot_work", [
-            s.id,
-            JSON.stringify(facts.context),
-          ]);
-          s.spawnMeta = facts.context;
-          if (healed?.bot_work === true) s.botWork = true;
-          else delete s.botWork;
-        }
-        return s;
+    async getOrCreateByThread(threadRef, type, scopeId, channelName, surface, facts, tenant): Promise<Session> {
+      const getOrCreate = async (read = q): Promise<Session> => {
+        const heal = async (row: Record<string, unknown>): Promise<Session> => {
+          const s = rowToSession(row);
+          if (channelName && s.channelName !== channelName) {
+            await read("UPDATE sessions SET channel_name = $2 WHERE id = $1", [s.id, channelName]);
+            s.channelName = channelName;
+          }
+          const healSurface = !!surface && !s.surface;
+          const healFire = facts?.fireAndForget === true && !s.fireAndForget;
+          if (healSurface || healFire) {
+            const [healed] = await read(
+              "UPDATE sessions SET surface = COALESCE(surface, $2), fire_and_forget = fire_and_forget OR ($3 AND type = 'dm') WHERE id = $1 RETURNING fire_and_forget",
+              [s.id, surface ?? null, healFire],
+            );
+            if (healSurface) s.surface = surface;
+            if (healed?.fire_and_forget === true) s.fireAndForget = true;
+          }
+          if (facts?.surfaceBinding && !s.surfaceBinding) {
+            await read("UPDATE sessions SET slack_binding = $2::jsonb WHERE id = $1 AND slack_binding IS NULL", [
+              s.id,
+              JSON.stringify(facts.surfaceBinding),
+            ]);
+            s.surfaceBinding = facts.surfaceBinding;
+          }
+          if (facts?.context && canonicalJson(s.spawnMeta) !== canonicalJson(facts.context)) {
+            const [healed] = await read("UPDATE sessions SET spawn_meta = $2 WHERE id = $1 RETURNING bot_work", [
+              s.id,
+              JSON.stringify(facts.context),
+            ]);
+            s.spawnMeta = facts.context;
+            if (healed?.bot_work === true) s.botWork = true;
+            else delete s.botWork;
+          }
+          return s;
+        };
+        const existing = await read("SELECT * FROM sessions WHERE thread_ref = $1", [threadRef]);
+        if (existing[0]) return heal(existing[0]);
+        const session: Session = {
+          id: randomUUID(),
+          type,
+          scopeId,
+          threadRef,
+          createdAt: now(),
+          ...(channelName ? { channelName } : {}),
+          ...(surface ? { surface } : {}),
+        };
+        const rows = await read(
+          "INSERT INTO sessions(id, type, scope_id, thread_ref, created_at, channel_name, surface, last_activity, messages, turns, origin, origin_id, ephemeral, fire_and_forget) VALUES ($1,$2,$3,$4,$5,$6,$7,$5,0,0,$8,$9,$10,$11) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET surface = COALESCE(sessions.surface, EXCLUDED.surface) RETURNING *",
+          [
+            session.id,
+            session.type,
+            session.scopeId,
+            session.threadRef,
+            session.createdAt,
+            channelName ?? null,
+            surface ?? null,
+            sessionOrigin(threadRef),
+            cronIdOf(threadRef),
+            facts?.ephemeral === true,
+            facts?.fireAndForget === true,
+          ],
+        );
+        return heal(rows[0]!);
       };
-      const existing = await q("SELECT * FROM sessions WHERE thread_ref = $1", [threadRef]);
-      if (existing[0]) return heal(existing[0]);
-      const session: Session = {
-        id: randomUUID(),
-        type,
-        scopeId,
-        threadRef,
-        createdAt: now(),
-        ...(channelName ? { channelName } : {}),
-        ...(surface ? { surface } : {}),
-      };
-      const rows = await q(
-        "INSERT INTO sessions(id, type, scope_id, thread_ref, created_at, channel_name, surface, last_activity, messages, turns, origin, origin_id, ephemeral, fire_and_forget) VALUES ($1,$2,$3,$4,$5,$6,$7,$5,0,0,$8,$9,$10,$11) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET surface = COALESCE(sessions.surface, EXCLUDED.surface) RETURNING *",
-        [
-          session.id,
-          session.type,
-          session.scopeId,
-          session.threadRef,
-          session.createdAt,
-          channelName ?? null,
-          surface ?? null,
-          sessionOrigin(threadRef),
-          cronIdOf(threadRef),
-          facts?.ephemeral === true,
-          facts?.fireAndForget === true,
-        ],
-      );
-      return heal(rows[0]!);
+      if (!facts?.ephemeral) return getOrCreate();
+      if (!tenant) throw new Error("Creating a Hidden Chat requires a tenant.");
+      return db.forTenant(tenant).transaction(async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          ephemeralDiscardLockKey(tenant.id, threadRef),
+        ]);
+        const discarded = await client.query(
+          "SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2",
+          [tenant.id, threadRef],
+        );
+        if (discarded.rowCount) throw new EphemeralChatDiscarded();
+        return getOrCreate(async (sql, params) => (await client.query(sql, params)).rows);
+      });
     },
 
     async ensureWebHomes(homes): Promise<Map<string, string>> {

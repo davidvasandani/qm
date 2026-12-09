@@ -77,7 +77,7 @@ async function me(ctx: ApiCtx): Promise<void> {
   );
   const hasPinnedChat =
     !actor.imp &&
-    !claudeCodeOwner &&
+    !claudeCode &&
     auth.individualModelAuth &&
     !modelAuthConnected &&
     (await deps.sessions.hasPinnedClaudeCodeChat(tenantOf(ctx), personalScope(user)));
@@ -97,7 +97,7 @@ async function me(ctx: ApiCtx): Promise<void> {
     slackAppIconUrl: slack.appIconUrl,
     ...(slackConnected ? { slackConnected: true } : {}),
     chatSurfaces: app.chatSurfaces(),
-    ...(claudeCodeOwner || hasPinnedChat ? { claudeCodeOwner: true } : {}),
+    ...(claudeCode || hasPinnedChat ? { claudeCodeOwner: true } : {}),
     ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
     modelAuthConnected,
