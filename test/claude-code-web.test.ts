@@ -675,6 +675,20 @@ try {
   assert.match(changedHidden.result?.reason ?? "", /already a regular chat/);
   assert.deepEqual(await built.sessions.getItems(regularReplacement.id, { messagesOnly: true }), []);
   claimRuns = false;
+  const reservationFreeHidden = `web:alice:${randomUUID()}`;
+  const discardBeforeLegacySend = await fetch(
+    `${url}/api/ephemeral?threadRef=${encodeURIComponent(reservationFreeHidden)}`,
+    {
+      method: "DELETE",
+      headers: { cookie: browserSessionCookie("alice"), origin: browserSessionDeps.portalUrl },
+    },
+  );
+  assert.deepEqual(await discardBeforeLegacySend.json(), { deleted: true });
+  const legacyHiddenSend = await rawPost("alice", { threadRef: reservationFreeHidden, ephemeral: true });
+  assert.equal(legacyHiddenSend.status, 403);
+  assert.match(await legacyHiddenSend.text(), /Hidden Chat was discarded/);
+  assert.equal(await built.sessions.getByThread(reservationFreeHidden), null);
+
   const discardedBeforeSend = `web:alice:${randomUUID()}`;
   await reserveHidden("alice", discardedBeforeSend);
   const earlyDiscard = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedBeforeSend)}`, {

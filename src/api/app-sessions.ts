@@ -1650,9 +1650,11 @@ export function createSessionMethods(
         if (
           !session &&
           !active.length &&
+          !(await deps.sessions.wasEphemeralDiscarded(tenant, threadRef)) &&
           !(await deps.sessions.hasEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))) &&
           !(await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId))) &&
-          !(await deps.sessions.wasEphemeralDiscarded(tenant, threadRef))
+          (!freshWebThread(threadRef, principalId) ||
+            !(await deps.sessions.reserveEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))))
         )
           return null;
         await deps.sessions.recordEphemeralDiscardAndAbort(
