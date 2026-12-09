@@ -705,10 +705,13 @@ export function buildApp(
       };
     },
   };
-  const ownModelProviders = async (provider: string): Promise<ReadonlySet<string>> =>
+  const ownModelProviders = async (): Promise<ReadonlySet<string>> =>
     new Set(
-      (await directModelCredentials.statuses(provider === "anthropic"))
-        .filter((status) => status.source === "admin" && status.configured)
+      (await directModelCredentials.statuses())
+        .filter(
+          (status) =>
+            status.source === "admin" && (status.configured || status.anthropicKeyClassification === "pending"),
+        )
         .map((status) => status.provider),
     );
   const advisoryLock: AdvisoryLock = createPostgresAdvisoryLock(pgArtifactMap.pool);

@@ -120,15 +120,17 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
   const route = async (requestedId: string, personalKeys?: ProviderKeys): Promise<ModelRoute> => {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
-    const anthropic =
-      model.provider === "anthropic" && !!opts.modelGateway?.models[model.id] && !isGatewayModelId(model.id);
-    const [keys, gateway] = personalKeys
+    const [keys, companyTransport] = personalKeys
       ? [personalKeys, undefined]
-      : anthropic
-        ? await companyKeys("anthropic").then(
-            async (keys) => [keys, keys.anthropic ? await companyGateway(model) : opts.modelGateway] as const,
-          )
-        : await Promise.all([companyKeys(String(model.provider)), companyGateway(model)]);
+      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model)]);
+    const gateway =
+      !personalKeys &&
+      model.provider === "anthropic" &&
+      !keys.anthropic &&
+      opts.modelGateway?.models[model.id] &&
+      !isGatewayModelId(model.id)
+        ? opts.modelGateway
+        : companyTransport;
     return {
       modelId,
       model,
