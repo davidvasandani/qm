@@ -1705,6 +1705,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const typed = composerState.draft.trim();
     const text = wired(typed);
     const staged = composerState.attachments;
+    const generated = generatedDraft;
     if ((!text && !staged.length) || !threadRef) return;
     clearActiveDraft();
     composerState.draft = "";
@@ -1714,17 +1715,27 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     clearComposerDom(agent);
     const { uploaded, skipped } = await uploadAttachments(staged);
     const stillHere = (): boolean => ctx.chat.state.threadRef === threadRef;
+    const restoreQueueDraft = (note: string): void => {
+      if (stillHere()) return restoreStagedOnFailure(typed, sendable, note);
+      const merged = [...new Set([typed, storedDraft(threadRef)].filter(Boolean))].join("\n");
+      const refs = [
+        ...new Map(
+          [...storedDraftAttachments(threadRef), ...uploaded].map((ref) => [recoveredAttachment(ref).id, ref]),
+        ).values(),
+      ];
+      saveDraft(threadRef, merged, generated, true, refs);
+    };
     if (skipped.length && stillHere()) composerState.error = skipped.map((s) => s.note).join(" ");
     const droppedIds = new Set(skipped.filter((s) => s.permanent).flatMap((s) => (s.id ? [s.id] : [])));
     const transientIds = new Set(skipped.filter((s) => !s.permanent).flatMap((s) => (s.id ? [s.id] : [])));
     const sendable = staged.filter((a) => !droppedIds.has(a.id));
     if ((!text && !uploaded.length) || transientIds.size) {
-      if (stillHere()) restoreStagedOnFailure(typed, sendable, composerState.error || "Could not queue the files.");
+      restoreQueueDraft(composerState.error || "Could not queue the files.");
       return ctx.chat.drawActiveChat(agent);
     }
     const steer = willSteer(agent, flipSteer);
     if (!(await enqueueTurn(agent, threadRef, text, uploaded, queuedFilesKey(sendable), steer, sendable))) {
-      if (stillHere()) restoreStagedOnFailure(typed, sendable, composerState.error);
+      restoreQueueDraft(composerState.error);
     }
     ctx.chat.drawActiveChat(agent);
   }
@@ -1770,6 +1781,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return true;
     } catch (err) {
       failedQueueSend = { threadRef, text, filesKey, idempotencyKey };
+      if (ctx.chat.state.threadRef !== threadRef) return false;
       composerState.error = errMessage(err, "Could not queue the message.");
       const refusal = err instanceof ApiError ? (err.body as { error?: unknown } | null)?.error : undefined;
       if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal))
