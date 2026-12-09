@@ -1,9 +1,15 @@
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE public.runs ADD COLUMN claude_code_decline boolean NOT NULL DEFAULT false;
-
 UPDATE public.runs SET claude_code_decline = true
-WHERE status IN ('pending', 'running') AND public.qm_run_declines_claude_code(request);
+WHERE status IN ('pending', 'running') AND NOT claude_code_decline
+  AND public.qm_run_declines_claude_code(request)
+  AND NOT EXISTS (
+    SELECT 1 FROM public.qm_schema_migrations
+    WHERE id IN (
+      'migrations/0073-store-claude-code-decline-classification',
+      'migrations/0073-store-claude-code-decline-classification-bounded'
+    )
+  );
 
 CREATE OR REPLACE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean)
     RETURNS SETOF integer LANGUAGE sql STABLE
