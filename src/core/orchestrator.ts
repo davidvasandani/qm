@@ -1022,9 +1022,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         claudeCode || external || !deps.personas
           ? Promise.resolve(null)
           : deps.personas.forTurn(input.personaId ?? thread.kept, actor.id, scopeId);
-      const readKeychain =
-        !strictReadOnly &&
-        (!claudeCode || securityPolicy.screening !== "off" || !!input.approval || !!input.declinePendingApprovals);
+      const readKeychain = !strictReadOnly && !claudeCode;
       const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] =
         await withClaudeSetupDeadline(() =>
           Promise.all([

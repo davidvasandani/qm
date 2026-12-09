@@ -438,7 +438,15 @@ try {
   } finally {
     await unlink(join(home, "signed-out"));
   }
-  const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
+  const keychain = built.keychain;
+  assert.ok(keychain);
+  const keychainLookup = t.mock.method(keychain, "grantsForScope", async () => {
+    throw new Error("Tool credential state is unavailable");
+  });
+  const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`)
+    .then(waitFor)
+    .finally(() => keychainLookup.mock.restore());
+  assert.equal(keychainLookup.mock.callCount(), 0);
   assert.match(approved.result?.status === "ok" ? (approved.result.reply ?? "") : "", /reply from CLI$/);
   claimRuns = false;
   const retried = (await built.runs.enqueue({ sessionId: approved.sessionId, request: approved.request })).run;
