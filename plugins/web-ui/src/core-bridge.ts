@@ -1088,11 +1088,20 @@ export async function loadChatPrefs(): Promise<void> {
   );
 }
 
+function fetchForClient(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set(CLIENT_SURFACE_HEADER, webClientSurface());
+  return webFetch(withBase(path), { ...init, headers });
+}
+
+export function fetchMe(): Promise<Response> {
+  return fetchForClient("/me");
+}
+
 export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers({ "content-type": "application/json" });
   new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
-  headers.set(CLIENT_SURFACE_HEADER, webClientSurface());
-  const r = await webFetch(withBase(path), { ...init, headers });
+  const r = await fetchForClient(path, { ...init, headers });
   const text = await r.text();
   let body: unknown = {};
   try {

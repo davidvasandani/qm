@@ -41,7 +41,7 @@ import {
   fetchSessionApprovals,
   fetchTranscript,
   TAIL_TURNS,
-  webFetch,
+  fetchMe,
   withBase,
   loadChatPrefs,
   fetchSessionRow,
@@ -1365,7 +1365,7 @@ export async function boot(): Promise<void> {
 
   let r: Response;
   try {
-    r = await webFetch(withBase("/me"));
+    r = await fetchMe();
   } catch {
     renderAuthGate({ kind: "unreachable" });
     return;

@@ -1514,8 +1514,11 @@ try {
   assert.equal(inboundTimeout.result?.status, "refused");
   assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
   assert.equal((await readFile(authChecks, "utf8")).slice(beforeScreenTimeout.length), "check\ncheck\n");
-  const literalStop = await post("alice", { threadRef: pairedThread, text: "stop" }).then(waitFor);
-  assert.equal(literalStop.result?.status, "ok");
+  const literalStopThread = claimThread();
+  const beforeLiteralStop = await post("alice", { threadRef: literalStopThread }).then(waitFor);
+  assert.equal(beforeLiteralStop.result?.status, "ok");
+  const literalStop = await post("alice", { threadRef: literalStopThread, text: "stop" }).then(waitFor);
+  assert.equal(literalStop.result?.status, "ok", JSON.stringify(literalStop.result));
   assert.equal(literalStop.request.text, "stop");
   const declineThread = claimThread();
   const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);

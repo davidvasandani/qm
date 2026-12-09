@@ -1,4 +1,4 @@
-import { webFetch, withBase } from "./core-bridge";
+import { fetchMe } from "./core-bridge";
 import { reportHandledError } from "./browser-errors";
 import { answerEmbedder, showAppShare, tellEmbedder } from "./embedder";
 import { appState, type Me } from "./shell-state";
@@ -15,7 +15,7 @@ export async function bootAppShare(params: URLSearchParams): Promise<void> {
   let open: (() => void) | null = null;
   let asked = false;
   answerEmbedder("qm:app-share-open", () => (open ? open() : (asked = true)));
-  const r = await webFetch(withBase("/me"));
+  const r = await fetchMe();
   if (r.status === 401) return showAppShare();
   if (!r.ok) {
     const body = await r.text().catch((e: unknown) => `<body unreadable: ${String(e)}>`);

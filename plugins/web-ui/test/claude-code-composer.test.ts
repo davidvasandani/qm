@@ -171,6 +171,37 @@ test("a rejected regular draft refreshes a new Claude Code pin without resending
   }
 });
 
+test("desktop startup identifies its surface before checking model-account setup", async () => {
+  let surface: string | null = null;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me") {
+        surface = new Headers(init?.headers).get("x-qm-client");
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          individualModelAuth: true,
+          modelAuthConnected: false,
+          ...(surface === "desktop" ? {} : { claudeCodeChat: true }),
+        });
+      }
+      return undefined;
+    },
+  });
+  try {
+    Object.defineProperty(window, "qmDesktop", { value: {}, configurable: true });
+    h.releaseSessions();
+    await h.boot();
+    assert.equal(surface, "desktop");
+    assert.ok(document.querySelector("qm-model-connect[gate]"));
+  } finally {
+    await h.close();
+  }
+});
+
 test("Claude Code does not satisfy personal model authentication for a standard chat", async () => {
   const h = await harness({
     path: "/",
