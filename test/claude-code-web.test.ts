@@ -28,6 +28,7 @@ import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { createSecurityClassifier, screenChunks } from "../src/core/orchestrator/security-screen.ts";
 import type { OrchestratorDeps } from "../src/core/orchestrator/types.ts";
+import type { ScreenSecurityInput } from "../src/agent/agent.ts";
 import {
   AUTOMATIC_CLAUDE_CODE_MODEL,
   isClaudeCodeModel,
@@ -1552,7 +1553,8 @@ try {
   const heldBeforeScopeCap = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
   const approvalAtScopeCap = heldBeforeScopeCap.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalAtScopeCap);
-  await built.config.setSpendLimit(personalScope("alice"), { dailyUsd: spendAfterScreen });
+  const spendAtCap = await scopeSpend();
+  await built.config.setSpendLimit(personalScope("alice"), { dailyUsd: spendAtCap });
   try {
     const callsBeforeScopeCap = screeningCalls;
     const refusedScreen = await post("alice", { threadRef: claimThread() }).then(waitFor);
@@ -1569,7 +1571,7 @@ try {
       built.decisions ? "refused" : "ok",
       JSON.stringify(screenedWithSubscription.result),
     );
-    assert.equal(await scopeSpend(), spendAfterScreen);
+    assert.equal(await scopeSpend(), spendAtCap);
     subscriptionScreening = false;
     if (built.decisions) {
       const decisionsBeforeScopeCap = checks;
@@ -2051,7 +2053,7 @@ test("a failed metered screen keeps its lock through the reported charge", async
   let released = false;
   const classify = createSecurityClassifier({
     agent: {
-      async screenSecurity({ recordModelCall }) {
+      async screenSecurity({ recordModelCall }: ScreenSecurityInput) {
         calls++;
         recordModelCall({ model: "test", inputTokens: 10, entryCount: 1 });
         throw new Error("stream interrupted after dispatch");

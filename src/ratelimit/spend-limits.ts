@@ -36,10 +36,6 @@ interface Totals {
 const DAY_MS = 86_400_000;
 const CACHE_MS = 60_000;
 
-function atSpendCap(spent: number, cap: number): boolean {
-  return spent >= cap || cap - spent <= 4 * Number.EPSILON * Math.max(spent, cap);
-}
-
 export function parseSpendLimit(body: unknown): { value: SpendLimit | null } | { error: string } {
   const b = (body ?? {}) as { dailyUsd?: unknown; monthlyUsd?: unknown; inherit?: unknown };
   if (b.inherit === true) return { value: null };
@@ -116,8 +112,8 @@ export function createSpendLimits(deps: SpendLimitDeps) {
             })
           : ((await totals()).totals.get(scopeId) ?? { today: 0, month: 0 });
       let over: SpendLimitStatus["over"] = null;
-      if (limit.dailyUsd !== undefined && atSpendCap(spent.today, limit.dailyUsd)) over = "daily";
-      else if (limit.monthlyUsd !== undefined && atSpendCap(spent.month, limit.monthlyUsd)) over = "monthly";
+      if (limit.dailyUsd !== undefined && spent.today >= limit.dailyUsd) over = "daily";
+      else if (limit.monthlyUsd !== undefined && spent.month >= limit.monthlyUsd) over = "monthly";
       return { scopeId, limit, orgDefault: applies.orgDefault, todayUsd: spent.today, monthUsd: spent.month, over };
     },
   };
