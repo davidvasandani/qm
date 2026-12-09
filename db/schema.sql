@@ -1475,6 +1475,11 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
   AND created_at <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT - $1 FOR UPDATE SKIP LOCKED)
             RETURNING tenant_id, id::text $_$;
 
+CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$ SELECT NULL::uuid, NULL::text WHERE false $$;
+
 CREATE FUNCTION public.fill_process_session_bot_actors() RETURNS void
     LANGUAGE plpgsql
     AS $$ BEGIN IF to_regclass('runs') IS NOT NULL THEN UPDATE process_sessions p SET bot_actor = CASE WHEN to_jsonb(r) ->> 'bot_limited' = 'true' OR r.request::jsonb ->> 'botActor' = 'true' THEN coalesce(r.request::jsonb -> 'actor' ->> 'id', '') ELSE '' END FROM runs r WHERE r.tenant_id = p.tenant_id AND r.id = p.run_id AND p.status = 'running' AND p.bot_actor IS NULL AND pg_input_is_valid(r.request, 'jsonb') AND p.tenant_id IN (SELECT qm_serving_tenants()); END IF; END $$;
@@ -2184,6 +2189,11 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
       RETURN qm_claude_code_slot_available(claim_tenant, true);
     END
     $$;
+
+CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$ SELECT NULL::uuid, NULL::text WHERE false $$;
 
 CREATE FUNCTION public.session_bot_work(spawn_meta text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
@@ -6024,3 +6034,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-d
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs-authorized', '2d0c9255ae499747939088ebac4e92858a9944a1634464997ab5f5d6187e488a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0054-bind-claude-code-queue-expiry-to-tenant', '0e77a57eb57f5d5e2d6278b633de3823b15f8f79798228e22b283161920ac804');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-remove-superseded-claude-code-maintenance', '3b17b178b007228b59cabda01bdc8d42acca876183d54e2ad7efd3d5803e3590');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-workers', '9d9cd4c654684535f7c15f06a8e200c2e2cf6a494c7f38cf8aca66dcec1b72b6');

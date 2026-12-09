@@ -18,7 +18,8 @@ A migration can use a sibling `.replaces` file listing earlier migration IDs, on
 A database with all of those IDs records the replacement without running its SQL. Any subsequent
 migrations must bring the earlier and replacement paths to the same final schema. The Claude Code
 replacements preserve upgrades from already-pushed fork builds with recorded migration checksums.
-Migration 0055 removes the superseded maintenance functions after the tenant-scoped implementation is installed.
+The final schema keeps read-only compatibility shims so draining workers can continue regular maintenance.
+Current workers handle Claude Code expiry and discarded Hidden Chat runs in tenant-scoped transactions.
 
 ## Adding a change
 

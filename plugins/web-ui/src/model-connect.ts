@@ -153,7 +153,9 @@ class ModelConnect extends LitElement {
   }
 
   private pollOnReturn = (): void => {
-    if (!document.hidden) void this.poll();
+    if (document.hidden) return;
+    void this.poll();
+    if (!this.gate && appState.me?.claudeCodeChat) void this.loadClaudeCode();
   };
 
   private begin(): () => boolean {
