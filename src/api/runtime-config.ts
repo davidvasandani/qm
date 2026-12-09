@@ -149,9 +149,10 @@ export async function runtimeConfigBody(
   const allowlist = await config.getWebuiModelsDurable(org);
   const needsAnthropic =
     allowlist == null ||
-    [...allowlist, ...selected.map((choice) => choice.modelId)].some(
-      (id) => resolveModel(id)?.provider === "anthropic",
-    );
+    (allowlist.length > 0 &&
+      [...allowlist, ...selected.map((choice) => choice.modelId)].some(
+        (id) => resolveModel(id)?.provider === "anthropic",
+      ));
   const managedKeys = (await ctx.deps.modelCredentials?.availability(needsAnthropic)) ?? configuredKeys;
   const offered =
     allowlist != null
