@@ -171,6 +171,46 @@ test("a generated regular prompt stays in the draft behind the model connection 
   }
 });
 
+test("a draft typed after a generated prompt is sent is an ordinary draft", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    session,
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.sendInStartedChat(session, "Compare the results", [], { regular: true });
+    await settle(
+      () => h.requests.includes("/api/turn") && h.visibleConversation().state.agent?.state.isStreaming === false,
+    );
+    assert.ok(h.requests.includes("/api/turn"));
+    const conversation = h.visibleConversation();
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.value = "My own follow-up";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    window.dispatchEvent(new window.Event("pagehide"));
+    const drafts = JSON.parse(localStorage.getItem("web-ui:drafts") ?? "[]") as Array<
+      [string, string, unknown, unknown]
+    >;
+    const draft = drafts.find(([thread]) => thread === conversation.state.threadRef);
+    assert.equal(draft?.[1], "My own follow-up");
+    assert.equal(draft?.[3] === true, false);
+  } finally {
+    await h.close();
+  }
+});
+
 test("a generated prompt edited during runtime setup is left unsent", async () => {
   let runtimeStalled = false;
   const configured = Promise.withResolvers<Response>();

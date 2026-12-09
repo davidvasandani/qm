@@ -1927,13 +1927,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return;
     }
     const attachments = composerState.attachments;
+    const wasGenerated = generatedDraft;
     const sentFromThread = beginSend();
     clearActiveDraft();
-    resetComposer(generatedDraft);
+    resetComposer();
     ctx.chat.drawActiveChat(agent);
     clearComposerDom(agent);
     try {
-      await deliver(agent, sentFromThread, text, draft, attachments);
+      await deliver(agent, sentFromThread, text, draft, attachments, wasGenerated);
     } finally {
       ctx.chat.state.declineApprovalsOnSend = false;
     }
@@ -2043,13 +2044,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     text: string,
     draft: string,
     attachments: Attachment[],
+    wasGenerated = false,
   ): Promise<void> {
     try {
       if (ctx.chat.state.normalStreamFn) agent.streamFn = ctx.chat.state.normalStreamFn;
       ctx.chat.scrollToBottom();
       await agent.prompt(userSendMessage(text, attachments.length ? attachments : undefined));
-      restoreBlockedSend(agent, sentFromThread, draft, attachments);
-      restoreFailedAttachments(agent, draft, attachments);
+      restoreBlockedSend(agent, sentFromThread, draft, attachments, wasGenerated);
+      restoreFailedAttachments(agent, draft, attachments, wasGenerated);
     } catch (err) {
       ctx.chat.state.pendingSend = null;
       if (ctx.chat.state.threadRef && ctx.chat.state.sessionId === null) dropPendingSession(ctx.chat.state.threadRef);
@@ -2059,7 +2061,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     }
   }
 
-  function restoreFailedAttachments(agent: Agent, text: string, attachments: Attachment[]): void {
+  function restoreFailedAttachments(
+    agent: Agent,
+    text: string,
+    attachments: Attachment[],
+    wasGenerated: boolean,
+  ): void {
     const messages = agent.state.messages;
     const last = messages[messages.length - 1] as
       { role?: string; sendFailed?: string; droppedAttachmentIds?: string[] } | undefined;
@@ -2080,6 +2087,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ? "Couldn't attach the files, so the message wasn't sent. Try again."
         : "Nothing could be attached, so the message wasn't sent.",
     );
+    generatedDraft = wasGenerated;
     persistDraft();
     ctx.chat.drawActiveChat(agent);
   }
@@ -2089,13 +2097,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     sentFromThread: string | null,
     text: string,
     attachments: Attachment[],
+    wasGenerated: boolean,
   ): void {
     const messages = agent.state.messages;
     const last = messages[messages.length - 1] as
       { role?: string; sendBlocked?: string; errorMessage?: string } | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread && !ctx.chat.state.ephemeral) saveDraft(sentFromThread, text);
+      if (sentFromThread && !ctx.chat.state.ephemeral) saveDraft(sentFromThread, text, wasGenerated);
       return;
     }
     messages.pop();
@@ -2110,6 +2119,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const { kept, note } = mergeStagedAttachments(attachments, composerState.attachments);
     composerState.attachments = kept;
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
+    generatedDraft = wasGenerated;
     persistDraft();
     ctx.chat.drawActiveChat(agent);
   }
