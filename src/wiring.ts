@@ -705,12 +705,13 @@ export function buildApp(
       };
     },
   };
-  const ownModelProviders = async (): Promise<ReadonlySet<string>> =>
+  const ownModelProviders = async (includePending = false): Promise<ReadonlySet<string>> =>
     new Set(
       (await directModelCredentials.statuses())
         .filter(
           (status) =>
-            status.source === "admin" && (status.configured || status.anthropicKeyClassification === "pending"),
+            status.source === "admin" &&
+            (status.configured || (includePending && status.anthropicKeyClassification === "pending")),
         )
         .map((status) => status.provider),
     );

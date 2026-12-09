@@ -63,7 +63,7 @@ export interface ModelRouteOptions {
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
   resolveProviderKeys?: (provider: string) => Promise<ProviderKeys>;
-  ownProviders?: (provider: string) => Promise<ReadonlySet<string>>;
+  ownProviders?: (includePending?: boolean) => Promise<ReadonlySet<string>>;
 }
 
 export function configRouteOptions(config: Config): ModelRouteOptions {
@@ -111,18 +111,16 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
   const companyServedId = (id: string) => (opts.companyModelId ? opts.companyModelId(id) : id);
   const servedId = (id: string, personalKeys?: ProviderKeys) =>
     personalKeys ? personalModelId(id, personalKeys) : companyServedId(id);
-  const companyGateway = async (model: { id: string; provider: unknown }) => {
+  const companyGateway = async (model: { id: string; provider: unknown }, includePending = false) => {
     if (!opts.modelGateway?.models[model.id] || isGatewayModelId(model.id)) return opts.modelGateway;
-    return (await opts.ownProviders?.(String(model.provider)))?.has(String(model.provider))
-      ? undefined
-      : opts.modelGateway;
+    return (await opts.ownProviders?.(includePending))?.has(String(model.provider)) ? undefined : opts.modelGateway;
   };
   const route = async (requestedId: string, personalKeys?: ProviderKeys): Promise<ModelRoute> => {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
     const [keys, companyTransport] = personalKeys
       ? [personalKeys, undefined]
-      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model)]);
+      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model, model.provider === "anthropic")]);
     const gateway =
       !personalKeys &&
       model.provider === "anthropic" &&
