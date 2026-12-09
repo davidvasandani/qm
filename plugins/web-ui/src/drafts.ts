@@ -131,10 +131,10 @@ function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
   const entries = [...cache];
-  const fallback = new Map<string, unknown[]>();
-  const serialize = (key: string, draft: Draft, text = draft.text) => [
+  const fallback = new Map<string, unknown[] | null>();
+  const serialize = (key: string, draft: Draft) => [
     key,
-    text,
+    draft.text,
     draft.regular,
     draft.generated,
     draft.attachments,
@@ -142,7 +142,12 @@ function persistNow(): void {
     draft.submission,
   ];
   const save = () => {
-    const raw = JSON.stringify(entries.map(([key, draft]) => fallback.get(key) ?? serialize(key, draft)));
+    const raw = JSON.stringify(
+      entries.flatMap(([key, draft]) => {
+        const last = fallback.get(key);
+        return last === null ? [] : [last ?? serialize(key, draft)];
+      }),
+    );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
   };
@@ -163,14 +168,12 @@ function persistNow(): void {
     void 0;
   }
   const candidates = entries
-    .filter(([, draft]) => draft.generated && draft.text)
     .map(([key, draft]) => {
-      const last = saved.get(key);
-      const savedText = last?.[1];
+      const entry = saved.get(key) ?? (draft.generated ? [key, "", draft.regular, true] : null);
       return {
         key,
-        entry: last ?? serialize(key, draft, ""),
-        growth: draft.text.length - (typeof savedText === "string" ? savedText.length : 0),
+        entry,
+        growth: JSON.stringify(serialize(key, draft)).length - (entry ? JSON.stringify(entry).length : 0),
       };
     })
     .filter(({ growth }) => growth > 0)

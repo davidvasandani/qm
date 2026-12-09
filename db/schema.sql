@@ -6192,7 +6192,9 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0059-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0060-retire-preview-maintenance-functions', 'c9d8e01d77537fa77f4f55d3673f7427cd55b2479dbb9c24296fec25e396cf22');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0061-authorize-claude-code-run-claims', '633d027f91ca1c3bd77cfb8c8b52ff504b618e3b0c5bb4d82ab0dc335d8c9b23');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0062-track-unstarted-ephemeral-discards', '2e381d7dfd6250c0aa3c73b9fe2036ca8100dba155ac1b81d1200df55d16c83d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0062-track-unstarted-ephemeral-discards-bounded', 'e0dbbcb20928bb362b6e04a6af823a5d400bf09add6e60a69dc0ea8fba6efa22');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0064-reserve-ephemeral-admissions', '5e66b26def36de5ec3737678c01616e27b49919ce32e70c27ca33d0fe53760e0');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0064-reserve-ephemeral-admissions-bounded', '7945f866613a2cb8a4d4a19d571cc20b28c1bea9ecf24e2e30c5f4961309cfee');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0065-index-ephemeral-admission-expiry', '1e1834c5fba1667fe1efd2758fbd2bb4466f2ffb3eefe9300556baddd8b690fb');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0066-reap-ephemeral-admissions', 'de153ad14df07b4185165738de44688df8aeed5e0424ce5d09b6da1df721ba61');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0067-reap-pending-discarded-ephemeral-runs', 'f0dbc9515143c60132d5a8fdc5ce9734621591c5fcb2fe7f6b4508dcc9c6102e');

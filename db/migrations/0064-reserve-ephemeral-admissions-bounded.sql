@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 DELETE FROM public.ephemeral_chat_discards WHERE unstarted_owner IS NOT NULL;
 ALTER TABLE public.ephemeral_chat_discards DROP COLUMN unstarted_owner;
 

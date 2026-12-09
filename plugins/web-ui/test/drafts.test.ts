@@ -197,6 +197,21 @@ test("an oversized edit keeps the previous saved draft and lets other drafts per
   assert.equal(storedDraft("unrelated"), "This draft still saves");
 });
 
+test("an oversized recovered draft does not block storage of unrelated drafts", () => {
+  quota = 512;
+  const recovered = "long queued follow-up ".repeat(100);
+  saveDraft("recovered", recovered, false, true, [], ["run-after-refusal"]);
+  saveDraft("unrelated", "This draft still saves");
+  flushDrafts();
+
+  assert.equal(storedDraft("recovered"), recovered);
+  assert.equal(draftFullyPersisted("recovered", recovered, [], ["run-after-refusal"]), false);
+  assert.equal(draftFullyPersisted("unrelated", "This draft still saves"), true);
+  store.set("web-ui:drafts", store.get("web-ui:drafts") + " ");
+  assert.deepEqual(storedRecoveredDraftIds("recovered"), []);
+  assert.equal(storedDraft("unrelated"), "This draft still saves");
+});
+
 test("a recovered run identifier remains with the draft across reload and editing", () => {
   saveDraft("recover", "same text", false, true, [], ["run-one"]);
   assert.equal(draftFullyPersisted("recover", "same text", [], ["run-one"]), true);
