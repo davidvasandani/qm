@@ -32,7 +32,14 @@ import { supportsProcessSessions } from "../sandbox/sandbox.ts";
 import { ProcessSessionGoneError } from "../sandbox/exec-process-session.ts";
 import { cronIsActive, cronTiedTo } from "../cron/cron-store.ts";
 import { cronRef, deployRef, encodeRef, fileRef, parseRef, skillRef } from "../acl/resource-ref.ts";
-import { canonicalPerson, ownsWebThread, personIds, personKey, samePerson } from "../directory/person.ts";
+import {
+  canonicalPerson,
+  freshWebThread,
+  ownsWebThread,
+  personIds,
+  personKey,
+  samePerson,
+} from "../directory/person.ts";
 import { AdminError } from "../admin/admin-service.ts";
 import { swallowAs } from "../util/errors.ts";
 import { waitForNoRunningRun, type Run } from "../runs/run-store.ts";
@@ -138,6 +145,7 @@ export function createSessionMethods(
   | "deleteSession"
   | "discardSession"
   | "deleteEphemeralSession"
+  | "reserveEphemeralSession"
   | "purgeExpiredEphemeralSessions"
   | "forkSession"
   | "grant"
@@ -1619,6 +1627,16 @@ export function createSessionMethods(
       return create();
     },
 
+    async reserveEphemeralSession(tenant, threadRef, principalId) {
+      if (!freshWebThread(threadRef, principalId)) return false;
+      return deps.advisoryLock.withLock(ephemeralDiscardLockKey(tenant.id, threadRef), async () => {
+        const session = await deps.sessions.getByThread(threadRef);
+        if (await deps.sessions.wasEphemeralDiscarded(tenant, threadRef)) return false;
+        if (session) return session.ephemeral === true && !!(await sessionForViewer(session.id, principalId));
+        return deps.sessions.reserveEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId));
+      });
+    },
+
     async deleteEphemeralSession(tenant, threadRef, principalId) {
       if (!ownsWebThread(threadRef, principalId)) return { deleted: false, reason: "not_found" };
       const key = ephemeralDiscardLockKey(tenant.id, threadRef);
@@ -1628,12 +1646,13 @@ export function createSessionMethods(
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
-        const hasStarted =
+        await deps.sessions.revokeEphemeralAdmission(tenant, threadRef);
+        if (
           session ||
           active.length ||
-          (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)));
-        const unstartedOwner = hasStarted ? undefined : canonicalPerson(principalId);
-        await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner);
+          (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)))
+        )
+          await deps.sessions.recordEphemeralDiscard(tenant, threadRef);
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id, { purgeSignals: true }))) continue;

@@ -529,31 +529,55 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return claimRows(db, "claim_expired_ephemeral_sessions", [cutoff, limit, afterId]);
     },
 
-    async recordEphemeralDiscard(tenant, threadRef, unstartedOwner) {
+    async reserveEphemeralAdmission(tenant, threadRef, principalId) {
       return db.forTenant(tenant).transaction(async (client) => {
-        if (unstartedOwner)
-          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-            JSON.stringify(["unstarted-ephemeral-discard", tenant.id, unstartedOwner]),
-          ]);
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          JSON.stringify(["ephemeral-admission", tenant.id, principalId]),
+        ]);
+        const issuedAt = now();
         await client.query(
-          `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (tenant_id, thread_ref) DO UPDATE
-             SET discarded_at = excluded.discarded_at,
-                 unstarted_owner = CASE WHEN ephemeral_chat_discards.unstarted_owner IS NOT NULL
-                   THEN excluded.unstarted_owner END`,
-          [tenant.id, threadRef, now(), unstartedOwner ?? null],
+          "DELETE FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND principal_id = $2 AND expires_at <= $3",
+          [tenant.id, principalId, issuedAt],
         );
-        if (unstartedOwner)
-          await client.query(
-            `DELETE FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref IN (
-               SELECT thread_ref FROM ephemeral_chat_discards
-               WHERE tenant_id = $1 AND unstarted_owner = $3 AND thread_ref <> $2
-               ORDER BY discarded_at DESC, thread_ref DESC OFFSET 99
-             )`,
-            [tenant.id, threadRef, unstartedOwner],
-          );
+        const existing = await client.query(
+          "SELECT 1 FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND thread_ref = $2 AND principal_id = $3",
+          [tenant.id, threadRef, principalId],
+        );
+        if (existing.rowCount) return true;
+        const inserted = await client.query(
+          `INSERT INTO ephemeral_chat_admissions(tenant_id, thread_ref, principal_id, expires_at)
+           SELECT $1, $2, $3, $4
+           WHERE NOT EXISTS (
+             SELECT 1 FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND principal_id = $3 OFFSET 99 LIMIT 1
+           ) ON CONFLICT (tenant_id, thread_ref) DO NOTHING
+           RETURNING thread_ref`,
+          [tenant.id, threadRef, principalId, issuedAt + 60_000],
+        );
+        return Boolean(inserted.rowCount);
       });
+    },
+
+    async hasEphemeralAdmission(tenant, threadRef, principalId) {
+      const rows = await db.forTenant(tenant).q(
+        `SELECT 1 FROM ephemeral_chat_admissions
+         WHERE tenant_id = $1 AND thread_ref = $2 AND principal_id = $3 AND expires_at > $4`,
+        [tenant.id, threadRef, principalId, now()],
+      );
+      return rows.length > 0;
+    },
+
+    async revokeEphemeralAdmission(tenant, threadRef) {
+      await db
+        .forTenant(tenant)
+        .q("DELETE FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND thread_ref = $2", [tenant.id, threadRef]);
+    },
+
+    async recordEphemeralDiscard(tenant, threadRef) {
+      await db.forTenant(tenant).q(
+        `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
+         ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
+        [tenant.id, threadRef, now()],
+      );
     },
 
     async wasEphemeralDiscarded(tenant, threadRef) {

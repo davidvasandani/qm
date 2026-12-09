@@ -547,7 +547,10 @@ export interface SessionStore {
 
   dependentsOf(tenant: Tenant, sessionId: string): Promise<Array<Pick<Session, "id" | "threadRef">>>;
   deleteSession(sessionId: string): Promise<void>;
-  recordEphemeralDiscard(tenant: Tenant, threadRef: string, unstartedOwner?: string): Promise<void>;
+  reserveEphemeralAdmission(tenant: Tenant, threadRef: string, principalId: string): Promise<boolean>;
+  hasEphemeralAdmission(tenant: Tenant, threadRef: string, principalId: string): Promise<boolean>;
+  revokeEphemeralAdmission(tenant: Tenant, threadRef: string): Promise<void>;
+  recordEphemeralDiscard(tenant: Tenant, threadRef: string): Promise<void>;
   wasEphemeralDiscarded(tenant: Tenant, threadRef: string): Promise<boolean>;
   markEphemeralExpired(tenant: Tenant, sessionId: string): Promise<void>;
   deleteSessionIfEmpty(sessionId: string): Promise<boolean>;

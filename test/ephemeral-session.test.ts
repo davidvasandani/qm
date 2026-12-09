@@ -145,21 +145,19 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
 
     const quotaOwner = "unstarted-quota";
     await pool.query(
-      `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
-       SELECT $1, 'web:unstarted-quota:prior-' || n, $2, $3 FROM generate_series(1, 99) n`,
-      [ambientTenant().id, Date.now() - 1000, quotaOwner],
+      `INSERT INTO ephemeral_chat_admissions(tenant_id, thread_ref, principal_id, expires_at)
+       SELECT $1, 'web:unstarted-quota:prior-' || n, $3, $2 FROM generate_series(1, 100) n`,
+      [ambientTenant().id, Date.now() + 60_000, quotaOwner],
     );
-    const requests = ["web:unstarted-quota:first", "web:unstarted-quota:second"];
-    const results = await Promise.all(
-      requests.map((ref) => app.deleteEphemeralSession(ambientTenant(), ref, quotaOwner)),
+    assert.equal(
+      await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:over-cap", quotaOwner),
+      false,
     );
-    assert.deepEqual(results, [{ deleted: true }, { deleted: true }]);
-    const bounded = await pool.query(
-      "SELECT count(*)::int AS count FROM ephemeral_chat_discards WHERE unstarted_owner = $1",
-      [quotaOwner],
+    await sessions.revokeEphemeralAdmission(ambientTenant(), "web:unstarted-quota:prior-1");
+    assert.equal(
+      await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:now-available", quotaOwner),
+      true,
     );
-    assert.equal(bounded.rows[0]?.count, 100);
-    for (const ref of requests) assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), ref), true);
 
     const terminalAtQuotaRef = "web:unstarted-quota:finished-without-session";
     const terminalAtQuota = await runs.enqueue({
@@ -185,12 +183,7 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), terminalAtQuotaRef, quotaOwner), {
       deleted: true,
     });
-    const [retriedMarker] = (
-      await pool.query("SELECT unstarted_owner FROM ephemeral_chat_discards WHERE thread_ref = $1", [
-        terminalAtQuotaRef,
-      ])
-    ).rows;
-    assert.equal(retriedMarker?.unstarted_owner, null);
+    assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), terminalAtQuotaRef), true);
 
     const pendingAtQuotaRef = "web:unstarted-quota:pending-with-signal";
     const pendingAtQuota = await runs.enqueue({

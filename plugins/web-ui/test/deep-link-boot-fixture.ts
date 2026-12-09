@@ -168,6 +168,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
     requests.push(path);
     const custom = opts.api?.(path, init);
     if (custom) return custom;
+    if (path === "/api/ephemeral" && init?.method === "POST") return Response.json({ reserved: true });
     if (path === "/me")
       return Response.json({
         user: "tester",

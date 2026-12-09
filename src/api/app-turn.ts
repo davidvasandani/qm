@@ -725,8 +725,24 @@ export function createTurnMethods(
                     if (current?.id !== access.existingSessionId) return "conversation_deleted" as const;
                   }
                   if (!request.ephemeral && !request.approval && !replay) return enqueue();
-                  if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
+                  if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef))) {
+                    if (
+                      options.reserveEphemeral &&
+                      !access.existingSessionId &&
+                      !(await deps.sessions.hasEphemeralAdmission(
+                        enqueueTenant,
+                        conversation.threadRef,
+                        canonicalPerson(actor.id),
+                      )) &&
+                      !(await deps.runs.hasEphemeralRunForThread(
+                        enqueueTenant,
+                        conversation.threadRef,
+                        personIds(actor.id),
+                      ))
+                    )
+                      return "ephemeral_reservation_missing" as const;
                     return enqueue();
+                  }
                   if (!request.ephemeral && (replay || request.approval)) {
                     const current = await deps.sessions.getByThread(conversation.threadRef);
                     if (
@@ -740,7 +756,7 @@ export function createTurnMethods(
                 },
               )
             : await enqueue();
-        if (queued === "conversation_deleted") return queued;
+        if (queued === "conversation_deleted" || queued === "ephemeral_reservation_missing") return queued;
         if (!queued || (queued.deduped && queued.run.sessionId !== conversation.threadRef)) return queued;
         if (botTurn)
           await stopRun(botTurn, false, true).catch(
@@ -748,6 +764,11 @@ export function createTurnMethods(
           );
         return queued;
       });
+      if (enqueued === "ephemeral_reservation_missing")
+        return {
+          status: "refused",
+          reason: "This Hidden Chat was discarded or its reservation expired. Start a new chat.",
+        };
       if (enqueued === "conversation_deleted")
         return { status: "refused", reason: "This conversation was deleted. Start a new chat." };
       if (enqueued === false) return { status: "refused", reason: "This Hidden Chat was discarded. Start a new chat." };

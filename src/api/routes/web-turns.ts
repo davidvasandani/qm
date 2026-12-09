@@ -479,6 +479,21 @@ async function webRunSignal(ctx: ApiCtx): Promise<void> {
   );
 }
 
+async function webReserveEphemeral(ctx: ApiCtx): Promise<void> {
+  const user = ctx.actor?.p;
+  if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  if (ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  const body = isObj(ctx.body) ? ctx.body : {};
+  const threadRef = webThreadRef(body.threadRef);
+  if (!threadRef || !freshWebThread(threadRef, user)) return sendJson(ctx.res, 403, { error: "forbidden" });
+  if (!(await ctx.app.reserveEphemeralSession(tenantOf(ctx), threadRef, user)))
+    return sendJson(ctx.res, 409, {
+      error: "hidden_chat_unavailable",
+      message: "Could not prepare this Hidden Chat. Start a new chat.",
+    });
+  return sendJson(ctx.res, 200, { reserved: true });
+}
+
 async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
   const user = ctx.actor?.p;
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
@@ -492,6 +507,14 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
 export const webTurnRoutes: ReadonlyArray<Route<ApiCtx>> = [
   { method: "GET", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: getWebTurnRoute },
   { method: "POST", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: webTurn },
+  {
+    method: "POST",
+    path: "/v1/web/ephemeral",
+    browser: "embed",
+    actor: "person",
+    auth: "source",
+    handle: webReserveEphemeral,
+  },
   {
     method: "DELETE",
     path: "/v1/web/ephemeral",

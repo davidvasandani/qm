@@ -353,7 +353,7 @@ export interface App {
   personaHandover?: PersonaHandover;
   turn(
     req: TurnRequest,
-    options?: { signalDedupKey?: string; ownerClaudeCode?: boolean; tenant?: Tenant },
+    options?: { signalDedupKey?: string; ownerClaudeCode?: boolean; tenant?: Tenant; reserveEphemeral?: boolean },
   ): Promise<TurnResult>;
   getApproval(
     requestId: string,
@@ -542,6 +542,7 @@ export interface App {
     signOff: (summary: string) => Promise<boolean>,
   ): Promise<"deleted" | "not_found" | "in_flight" | "held">;
   discardSession(sessionId: string, principalId: string): Promise<boolean>;
+  reserveEphemeralSession(tenant: Tenant, threadRef: string, principalId: string): Promise<boolean>;
   deleteEphemeralSession(
     tenant: Tenant,
     threadRef: string,

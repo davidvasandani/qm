@@ -2896,11 +2896,17 @@ CREATE TABLE public.environments (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL
 );
 
+CREATE TABLE public.ephemeral_chat_admissions (
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    thread_ref text NOT NULL,
+    principal_id text NOT NULL,
+    expires_at bigint NOT NULL
+);
+
 CREATE TABLE public.ephemeral_chat_discards (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
     thread_ref text NOT NULL,
-    discarded_at bigint NOT NULL,
-    unstarted_owner text
+    discarded_at bigint NOT NULL
 );
 
 CREATE TABLE public.error_events (
@@ -4037,6 +4043,9 @@ ALTER TABLE ONLY public.environment_attachments
 ALTER TABLE ONLY public.environments
     ADD CONSTRAINT environments_pkey PRIMARY KEY (tenant_id, id);
 
+ALTER TABLE ONLY public.ephemeral_chat_admissions
+    ADD CONSTRAINT ephemeral_chat_admissions_pkey PRIMARY KEY (tenant_id, thread_ref);
+
 ALTER TABLE ONLY public.ephemeral_chat_discards
     ADD CONSTRAINT ephemeral_chat_discards_pkey PRIMARY KEY (tenant_id, thread_ref);
 
@@ -4493,9 +4502,9 @@ CREATE INDEX egress_events_by_ts ON public.egress_events USING btree (ts DESC);
 
 CREATE INDEX environment_attachments_by_env ON public.environment_attachments USING btree (environment_id);
 
-CREATE INDEX ephemeral_chat_discards_by_age ON public.ephemeral_chat_discards USING btree (discarded_at);
+CREATE INDEX ephemeral_chat_admissions_by_principal ON public.ephemeral_chat_admissions USING btree (tenant_id, principal_id, expires_at);
 
-CREATE INDEX ephemeral_chat_discards_by_unstarted_owner ON public.ephemeral_chat_discards USING btree (tenant_id, unstarted_owner) WHERE (unstarted_owner IS NOT NULL);
+CREATE INDEX ephemeral_chat_discards_by_age ON public.ephemeral_chat_discards USING btree (discarded_at);
 
 CREATE INDEX error_events_by_scope_ts ON public.error_events USING btree (scope_label, ts DESC);
 
@@ -5450,6 +5459,8 @@ ALTER TABLE public.environment_attachments ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.environments ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE public.ephemeral_chat_admissions ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.ephemeral_chat_discards ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.error_events ENABLE ROW LEVEL SECURITY;
@@ -5756,6 +5767,8 @@ CREATE POLICY tenant_isolation ON public.environment_attachments USING ((tenant_
 
 CREATE POLICY tenant_isolation ON public.environments USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
+CREATE POLICY tenant_isolation ON public.ephemeral_chat_admissions USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
+
 CREATE POLICY tenant_isolation ON public.ephemeral_chat_discards USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
 CREATE POLICY tenant_isolation ON public.error_events USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
@@ -6047,3 +6060,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0060-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0061-authorize-claude-code-run-claims', '633d027f91ca1c3bd77cfb8c8b52ff504b618e3b0c5bb4d82ab0dc335d8c9b23');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0062-track-unstarted-ephemeral-discards', '2e381d7dfd6250c0aa3c73b9fe2036ca8100dba155ac1b81d1200df55d16c83d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0063-index-unstarted-ephemeral-discards', '4ba7dbb78648eaf42abe7e24d36805864c8c2994c11cb6ab0ad8e7f3882e965b');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0064-reserve-ephemeral-admissions', '5e66b26def36de5ec3737678c01616e27b49919ce32e70c27ca33d0fe53760e0');

@@ -175,6 +175,7 @@ export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<vo
     {
       ...(ownerClaudeCode ? { ownerClaudeCode } : {}),
       ...(body.surface === "web" || body.ephemeral || body.approval ? { tenant: tenantOf(ctx) } : {}),
+      ...(body.surface === "web" && body.ephemeral && !body.approval ? { reserveEphemeral: true } : {}),
     },
   );
   if (result.status === "queued") return sendJson(res, 202, result);

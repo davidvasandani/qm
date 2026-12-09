@@ -131,6 +131,7 @@ import {
   type TurnRuntime,
   type WorkBlock,
   deleteEphemeralSession,
+  reserveEphemeralSession,
   fileContentUrl,
   onChatPrefsChange,
   pinLatestPrompt,
@@ -939,7 +940,13 @@ export function createChatSurface(
       channelName: chatState.contextName,
       ...(regularChat ? { regularChat: true } : {}),
       ...(chatState.ephemeral
-        ? { ephemeral: true, discardIfDetached: () => agent !== chatState.agent || threadRef !== chatState.threadRef }
+        ? {
+            ephemeral: true,
+            discardIfDetached: () => agent !== chatState.agent || threadRef !== chatState.threadRef,
+            ...(threadRef && !chatState.sessionId
+              ? { reserveEphemeral: () => reserveEphemeralSession(threadRef) }
+              : {}),
+          }
         : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };

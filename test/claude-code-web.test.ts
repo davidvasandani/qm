@@ -177,7 +177,7 @@ try {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (user: string, body = {}, path = "/api/turn", client?: "desktop") =>
+  const rawPost = (user: string, body = {}, path = "/api/turn", client?: "desktop") =>
     fetch(`${url}${path}`, {
       method: "POST",
       headers: {
@@ -188,6 +188,22 @@ try {
       },
       body: JSON.stringify({ text: "hello", ...body }),
     });
+  const reservations = new Set<string>();
+  const reserveHidden = async (user: string, threadRef: string) => {
+    const response = await rawPost(user, { threadRef }, "/api/ephemeral");
+    assert.equal(response.status, 200, await response.clone().text());
+    reservations.add(threadRef);
+  };
+  const post = async (
+    user: string,
+    body: { ephemeral?: boolean; threadRef?: string } & Record<string, unknown> = {},
+    path = "/api/turn",
+    client?: "desktop",
+  ) => {
+    if (path === "/api/turn" && body.ephemeral && body.threadRef && !reservations.has(body.threadRef))
+      await reserveHidden(user, body.threadRef);
+    return rawPost(user, body, path, client);
+  };
   assert.equal((await post("bob", { model: "claude-code" })).status, 403);
   assert.equal((await post("alice", { model: "claude-code", scopeId: "channel:shared" })).status, 403);
   const sourcePost = async (path: string, payload: object) => {
@@ -575,7 +591,7 @@ try {
     { ephemeral: true },
     testTenant,
   );
-  const queuedOnHidden = await post("alice", { threadRef: queuedForExistingHidden, ephemeral: true });
+  const queuedOnHidden = await rawPost("alice", { threadRef: queuedForExistingHidden, ephemeral: true });
   await built.sessions.recordEphemeralDiscard(testTenant, queuedForExistingHidden);
   claimRuns = true;
   const discardedQueued = await waitFor(queuedOnHidden);
@@ -583,6 +599,7 @@ try {
   assert.deepEqual(await built.sessions.getItems(hiddenSession.id, { messagesOnly: true }), []);
   claimRuns = false;
   const discardedBeforeSend = `web:alice:${randomUUID()}`;
+  await reserveHidden("alice", discardedBeforeSend);
   const earlyDiscard = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedBeforeSend)}`, {
     method: "DELETE",
     headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
@@ -1556,28 +1573,21 @@ try {
     assert.equal(externalCheck.result?.status, "ok");
     assert.ok(checks > before);
   }
-  const discardQuotaDb = createPgPool(config.databaseUrl!);
   const delayedHidden = claimThread();
-  try {
-    await discardQuotaDb.forTenant(testTenant).q(
-      `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
-       SELECT $1, 'web:alice:prior-quota-' || n, $2, 'alice' FROM generate_series(1, 100) n`,
-      [testTenant.id, Date.now()],
-    );
-    const limited = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(delayedHidden)}`, {
+  await reserveHidden("alice", delayedHidden);
+  const discardUnstarted = (threadRef: string) =>
+    fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(threadRef)}`, {
       method: "DELETE",
       headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
     });
-    assert.equal(limited.status, 200);
-    const delayed = await post("alice", { threadRef: delayedHidden, ephemeral: true });
-    assert.equal(delayed.status, 403);
-    assert.match(await delayed.text(), /Hidden Chat was discarded/);
-    assert.equal(await built.runs.activeForThread(delayedHidden), null);
-    const unrelated = await post("alice", { threadRef: claimThread(), ephemeral: true }).then(waitFor);
-    assert.equal(unrelated.result?.status, "ok");
-  } finally {
-    await discardQuotaDb.close();
-  }
+  assert.equal((await discardUnstarted(delayedHidden)).status, 200);
+  for (let i = 0; i < 105; i++) assert.equal((await discardUnstarted(claimThread())).status, 200);
+  const delayed = await post("alice", { threadRef: delayedHidden, ephemeral: true });
+  assert.equal(delayed.status, 403);
+  assert.match(await delayed.text(), /Hidden Chat was discarded/);
+  assert.equal(await built.runs.activeForThread(delayedHidden), null);
+  const unrelated = await post("alice", { threadRef: claimThread(), ephemeral: true }).then(waitFor);
+  assert.equal(unrelated.result?.status, "ok");
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

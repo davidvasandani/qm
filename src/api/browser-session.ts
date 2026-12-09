@@ -124,6 +124,7 @@ export const API_ALIASES: ReadonlyMap<string, string> = new Map([
   ["GET /api/playgrounds/:id", "/v1/playgrounds/:id"],
   ["GET /api/turn", "/v1/web/turn"],
   ["POST /api/turn", "/v1/web/turn"],
+  ["POST /api/ephemeral", "/v1/web/ephemeral"],
   ["DELETE /api/ephemeral", "/v1/web/ephemeral"],
   ["POST /api/approvals/:requestId", "/v1/web/approvals/:requestId"],
   ["POST /api/runs/:id/signal", "/v1/web/runs/:id/signal"],

@@ -663,7 +663,12 @@ export interface TurnOptions {
   channelName?: string | null;
   ephemeral?: boolean;
   discardIfDetached?: () => boolean;
+  reserveEphemeral?: () => Promise<void>;
   declinePendingApprovals?: boolean;
+}
+
+export async function reserveEphemeralSession(threadRef: string): Promise<void> {
+  await api("/api/ephemeral", { method: "POST", body: JSON.stringify({ threadRef }) });
 }
 
 export async function deleteEphemeralSession(threadRef: string, keepalive = false): Promise<void> {
@@ -1255,6 +1260,13 @@ async function submitChatTurn<T extends { runId?: string }>(
   turn: ReturnType<typeof turnRequestBody> & { midTurn: "steer" | "queue" },
 ): Promise<T> {
   if (options.discardIfDetached?.()) throw new DOMException("Hidden Chat was discarded.", "AbortError");
+  if (options.reserveEphemeral) {
+    await options.reserveEphemeral();
+    if (options.discardIfDetached?.()) {
+      await deleteEphemeralSession(threadRef);
+      throw new DOMException("Hidden Chat was discarded.", "AbortError");
+    }
+  }
   const submit = await postTurn<T>(turn);
   if (submit.runId && options.discardIfDetached?.()) {
     await deleteEphemeralSession(threadRef);
