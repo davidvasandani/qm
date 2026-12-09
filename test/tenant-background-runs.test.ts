@@ -53,6 +53,11 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     ]);
 
   it("workers skip expired Claude Code work before the reaper settles it", async () => {
+    const [overloads] = await db.owner.q(`SELECT
+      to_regprocedure('public.claim_runs(bigint,text,bigint,integer,uuid)') IS NULL
+      AND to_regprocedure('public.claim_waiting_runs(bigint,bigint,uuid)') IS NULL
+      AND to_regprocedure('public.claim_available_runs(bigint,uuid)') IS NULL AS retired`);
+    assert.equal(overloads?.retired, true);
     const maxAgeMs = 60_000.5;
     const claimant = createPostgresRunStore(db.appDatabaseUrl, {
       claudeCodeTenant: A,
@@ -162,17 +167,17 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       }
     }
     assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1)", [Date.now()]), []);
-    const [available] = await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]);
+    const [available] = await db.owner.q("SELECT * FROM claim_available_runs($1,$2,0)", [Date.now(), A]);
     assert.equal(available?.tenant_id, A);
     const [first, second] = await withTenant(A, (tenant) =>
       db.owner.forTenant(tenant).transaction(async (client) => {
         const now = Date.now();
         const { rows } = await client.query<{ tenant_id: string; id: string }>(
-          "SELECT * FROM claim_runs($1,$2,$3,1,$4)",
+          "SELECT * FROM claim_runs($1,$2,$3,1,$4,0)",
           [now + 60_000, "cli-first-worker", now, A],
         );
         assert.equal(rows.length, 1);
-        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
+        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4,0)", [
           now + 60_000,
           "cli-second-worker",
           now,
@@ -184,7 +189,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       }),
     );
     assert.equal(await store.runs.personWaiting(Date.now()), false);
-    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]), []);
+    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1,$2,0)", [Date.now(), A]), []);
     const decline = await withTenant(A, async () =>
       store.runs.enqueue({
         sessionId: "cli-decline",
@@ -213,7 +218,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     assert.deepEqual(withoutProfile, []);
     const [remaining] = await store.runs.claim("cli-slots", 60_000, 4);
     assert.equal(remaining?.tenantId, A);
-    const [remainingB] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
+    const [remainingB] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4,0)", [
       Date.now() + 60_000,
       "cli-b",
       Date.now(),
@@ -240,7 +245,12 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     await withTenant(A, (tenant) =>
       db.owner.forTenant(tenant).transaction(async (client) => {
         const now = Date.now();
-        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [now + 60_000, "one-slot", now, A]);
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4,0)", [
+          now + 60_000,
+          "one-slot",
+          now,
+          A,
+        ]);
         assert.equal(first.rows[0]?.id, cli.id);
         const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second-slot", now]);
         assert.equal(second[0]?.id, regular.id);
@@ -286,7 +296,12 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       withTenant(A, (tenant) =>
         db.owner.forTenant(tenant).transaction(async (client) => {
           await client.query("SET LOCAL ROLE pg_read_all_data");
-          await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [Date.now() + 10_000, "reader", Date.now(), A]);
+          await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4,0)", [
+            Date.now() + 10_000,
+            "reader",
+            Date.now(),
+            A,
+          ]);
         }),
       ),
       { code: "42501" },
@@ -383,7 +398,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [queued.id]);
     assert.deepEqual(
       (
-        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,2,NULL::uuid)", [
+        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,2,NULL::uuid,NULL::bigint)", [
           Date.now() + 60_000,
           "without-profile",
           Date.now(),

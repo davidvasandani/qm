@@ -161,13 +161,6 @@ CREATE FUNCTION public.claim_available_runs(now bigint) RETURNS TABLE(tenant_id 
       LIMIT 1
     $_$;
 
-CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$
-      SELECT * FROM public.claim_available_runs($1, $2, NULL::bigint)
-    $_$;
-
 CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -1028,13 +1021,6 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
       SELECT * FROM qm_claim_regular_runs($1, $2, $3, $4, ARRAY(SELECT qm_serving_tenants()), NULL, NULL, NULL, false)
     $_$;
 
-CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$
-      SELECT * FROM public.claim_runs($1, $2, $3, $4, $5, NULL::bigint)
-    $_$;
-
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -1429,13 +1415,6 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RET
         AND NOT qm_run_uses_claude_code(r.request) AND NOT qm_run_targets_pinned_claude_code(r)
         AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(r, $2, false))
       LIMIT 1
-    $_$;
-
-CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$
-      SELECT * FROM public.claim_waiting_runs($1, $2, $3, NULL::bigint)
     $_$;
 
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
@@ -6109,3 +6088,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0068-l
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0069-respect-claude-code-queue-expiry', '54f97aa72709bef96b11cad5bc9f91444bb2324ad8ff8ad2045ba6a5147701db');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-ignore-expired-claude-code-probe-candidates', '97ec79564c933ed604fef98c11c225ed7fceeb7d36b129e1f58e88b80b758ccc');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0071-limit-hidden-transcript-discard-sweep-to-serving-tenants', '64fd944dd5b9f4b9fb5d16ea8ad115695265f2b3462b079a81002093ea462a25');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0072-retire-preview-claude-code-claims', '882c5a69f69b988cf0bdac3ed99d4b6dad030b7097bfb114df39a502b4a7afce');
