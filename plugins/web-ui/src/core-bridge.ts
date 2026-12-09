@@ -159,6 +159,7 @@ export interface DeliveredFile {
 
 export interface CoreSession {
   claudeCodeChat?: boolean;
+  ephemeral?: boolean;
   id: string;
   type: "dm" | "channel" | "group";
   scopeId: string;

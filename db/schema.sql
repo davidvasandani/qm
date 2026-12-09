@@ -1015,6 +1015,11 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
       remaining integer := $4;
       serving_ids uuid[];
     BEGIN
+      IF NOT has_table_privilege(
+        COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'UPDATE'
+      ) THEN
+        RAISE insufficient_privilege USING MESSAGE = 'run claims require update authority';
+      END IF;
       IF remaining <= 0 THEN RETURN; END IF;
       serving_ids := ARRAY(SELECT qm_serving_tenants());
       FOR cli IN
@@ -6036,3 +6041,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0057-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0058-index-steer-send-receipts', 'fc5206df79b2c0ee8bd70289269c1b4949170215ce92c611e59da550756742b4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0059-index-run-signal-cleanup', '4a17279416a9d61f941991ef7b866cb5771733568333cf7f9dfa199d3e3867f7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0060-retire-preview-maintenance-functions', 'c9d8e01d77537fa77f4f55d3673f7427cd55b2479dbb9c24296fec25e396cf22');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0061-authorize-claude-code-run-claims', '633d027f91ca1c3bd77cfb8c8b52ff504b618e3b0c5bb4d82ab0dc335d8c9b23');

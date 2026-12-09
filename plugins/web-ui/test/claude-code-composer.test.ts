@@ -833,3 +833,33 @@ test("impersonation opens the composer without altering a retained submission", 
     await h.close();
   }
 });
+
+test("reopening a Hidden Chat keeps recovery out of browser draft storage", async () => {
+  const token = "send:hidden-stale-draft";
+  const held = JSON.stringify([[SESSION.threadRef, "stale persisted draft", null, null, null, null, token]]);
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/runs/active?")) return Response.json({ runId: null, run: null });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    localStorage.setItem("web-ui:drafts", held);
+    const conversation = h.visibleConversation();
+    const hidden = { ...SESSION, type: "dm" as const, createdAt: Date.now(), ephemeral: true, claudeCodeChat: true };
+    conversation.mountContinuable(hidden.threadRef, hidden.id, hidden.scopeId, [], null, hidden);
+    assert.equal(conversation.state.ephemeral, true);
+    assert.equal(conversation.composer.state.draft, "");
+    assert.equal(localStorage.getItem("web-ui:drafts"), held);
+    assert.ok(!h.requests.some((path) => path.includes("hidden-stale-draft")));
+  } finally {
+    await h.close();
+  }
+});

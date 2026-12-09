@@ -237,6 +237,25 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("refuses global claims from a caller without run update access", async () => {
+    const queued = await withTenant(A, () =>
+      store.runs.enqueue({ sessionId: "restricted-cli", request: { ...turn("restricted"), model: "claude-code" } }),
+    );
+    await assert.rejects(
+      withTenant(A, (tenant) =>
+        db.owner.forTenant(tenant).transaction(async (client) => {
+          await client.query("SET LOCAL ROLE pg_read_all_data");
+          await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [Date.now() + 10_000, "reader", Date.now(), A]);
+        }),
+      ),
+      { code: "42501" },
+    );
+    const remaining = await withTenant(A, () => store.runs.get(queued.run.id));
+    assert.equal(remaining?.status, "pending");
+    assert.equal(remaining?.attempts, 0);
+    await withTenant(A, () => store.runs.withdraw(queued.run.id));
+  });
+
   it("settles a queued Claude Code turn after its maximum age and unblocks regular work", async () => {
     const thread = "expired-cli";
     const [cli, regular] = await withTenant(A, async () => [

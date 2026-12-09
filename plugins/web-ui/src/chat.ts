@@ -724,7 +724,7 @@ export function createChatSurface(
     contextName: string | null = null,
     session?: TranscriptPage["session"],
     inheritedMessages: ReturnType<typeof itemsToMessages> = [],
-    ephemeral = false,
+    ephemeral = session?.ephemeral === true,
   ): void {
     const container = ctx.claimContainer();
     if (!container) return;
