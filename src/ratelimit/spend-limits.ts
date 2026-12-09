@@ -1,6 +1,7 @@
 import { parseScopeId, scopeId as toScopeId, type ScopeId } from "../types.ts";
 import { perTenant } from "../tenants/cache.ts";
-import type { SpendRow } from "../sessions/session-store.ts";
+import type { Tenant } from "../tenants/context.ts";
+import type { SessionStore, SpendRow } from "../sessions/session-store.ts";
 
 export interface SpendLimit {
   dailyUsd?: number;
@@ -20,6 +21,7 @@ interface SpendLimitDeps {
   orgId: () => string;
   getSpendLimit: (scope: ScopeId) => Promise<SpendLimit | null>;
   spendReport: (range: { from: number; to: number }) => Promise<{ rows: SpendRow[] }>;
+  scopeSpend?: SessionStore["scopeSpend"];
   now?: () => number;
   cacheMs?: number;
 }
@@ -57,15 +59,14 @@ export function createSpendLimits(deps: SpendLimitDeps) {
   const cacheMs = deps.cacheMs ?? CACHE_MS;
   const spend = perTenant<{ cached?: Totals; inflight?: Promise<Totals> }>(() => ({}));
 
-  const totals = async (fresh: boolean): Promise<Totals> => {
+  const totals = async (): Promise<Totals> => {
     const t = now();
     const d = new Date(t);
     const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
     const today = Math.floor(t / DAY_MS);
     const state = spend();
     const { cached } = state;
-    if (!fresh && cached && cached.monthStart === monthStart && cached.today === today && t - cached.at < cacheMs)
-      return cached;
+    if (cached && cached.monthStart === monthStart && cached.today === today && t - cached.at < cacheMs) return cached;
     const read = async (): Promise<Totals> => {
       const { rows } = await deps.spendReport({ from: monthStart, to: (today + 1) * DAY_MS });
       const byScope = new Map<ScopeId, { today: number; month: number }>();
@@ -77,7 +78,6 @@ export function createSpendLimits(deps: SpendLimitDeps) {
       }
       return { at: t, monthStart, today, totals: byScope };
     };
-    if (fresh) return read();
     state.inflight ??= read()
       .then((current) => (state.cached = current))
       .finally(() => {
@@ -95,12 +95,22 @@ export function createSpendLimits(deps: SpendLimitDeps) {
   };
 
   return {
-    async status(scopeId: ScopeId, fresh = false): Promise<SpendLimitStatus | null> {
+    async status(scopeId: ScopeId, tenant?: Tenant): Promise<SpendLimitStatus | null> {
       const applies = await effectiveLimit(scopeId);
       if (!applies) return null;
       const { limit } = applies;
       if (limit.dailyUsd === undefined && limit.monthlyUsd === undefined) return null;
-      const spent = (await totals(fresh)).totals.get(scopeId) ?? { today: 0, month: 0 };
+      const at = now();
+      const date = new Date(at);
+      const today = Math.floor(at / DAY_MS) * DAY_MS;
+      const spent =
+        tenant && deps.scopeSpend
+          ? await deps.scopeSpend(tenant, scopeId, {
+              from: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
+              today,
+              to: today + DAY_MS,
+            })
+          : ((await totals()).totals.get(scopeId) ?? { today: 0, month: 0 });
       let over: SpendLimitStatus["over"] = null;
       if (limit.dailyUsd !== undefined && spent.today >= limit.dailyUsd) over = "daily";
       else if (limit.monthlyUsd !== undefined && spent.month >= limit.monthlyUsd) over = "monthly";

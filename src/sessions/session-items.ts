@@ -488,15 +488,14 @@ export function createSessionItems(deps: {
          ), budgeted AS (
            SELECT *, SUM(bytes) OVER (ORDER BY seq DESC) AS total_bytes FROM sized
          )
-         SELECT seq, kind, CASE WHEN total_bytes <= $4 THEN text END AS text, bytes
-         FROM budgeted WHERE total_bytes - bytes <= $4 ORDER BY seq DESC`,
+         SELECT seq, kind, text
+         FROM budgeted WHERE total_bytes <= $4 OR total_bytes = bytes ORDER BY seq DESC`,
         [sessionId, beforeSeq ?? null, limit, byteBudget, tenant.id],
       );
       return rows.map((row) => ({
         seq: Number(row.seq),
         role: row.kind === "AgentMessage" ? "assistant" : "user",
         text: row.text as string | null,
-        bytes: Number(row.bytes),
       }));
     },
     getItems: (sessionId, opts) => readItems(sessionId, opts),

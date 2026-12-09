@@ -509,7 +509,7 @@ export interface SessionStore {
     beforeSeq: number | undefined,
     limit: number,
     byteBudget: number,
-  ): Promise<Array<{ seq: number; role: "user" | "assistant"; text: string | null; bytes: number }>>;
+  ): Promise<Array<{ seq: number; role: "user" | "assistant"; text: string | null }>>;
   getItems(sessionId: string, opts?: GetItemsOptions): Promise<Item[]>;
   turnRoomSources(tenant: Tenant, sessionId: string, turnId: string): Promise<ScopeId[]>;
   appendDelivery(writer: SessionWriter, item: NewItem): Promise<boolean>;
@@ -626,7 +626,13 @@ export interface SessionStore {
 
   scopeConversationCount(scope: ScopeId): Promise<number>;
 
-  recordMeteredCheckSpend?(scope: ScopeId, inputTokens: number, costUsd: number): Promise<void>;
+  recordMeteredCheckSpend?(tenant: Tenant, scope: ScopeId, inputTokens: number, costUsd: number): Promise<void>;
+
+  scopeSpend?(
+    tenant: Tenant,
+    scope: ScopeId,
+    range: { from: number; today: number; to: number },
+  ): Promise<{ today: number; month: number }>;
 
   spendRollup(range: { from: number; to: number }): Promise<SpendRow[]>;
 

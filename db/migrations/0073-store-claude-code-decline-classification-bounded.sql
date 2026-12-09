@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE public.runs ADD COLUMN claude_code_decline boolean NOT NULL DEFAULT false;
 
 UPDATE public.runs SET claude_code_decline = true

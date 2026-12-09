@@ -3490,7 +3490,7 @@ CREATE TABLE public.sandbox_routing (
 
 CREATE TABLE public.scope_metered_check_spend (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
-    day bigint NOT NULL,
+    recorded_at bigint NOT NULL,
     scope_id text NOT NULL,
     calls bigint NOT NULL,
     input_tokens bigint NOT NULL,
@@ -4271,7 +4271,7 @@ ALTER TABLE ONLY public.sandbox_routing
     ADD CONSTRAINT sandbox_routing_pkey PRIMARY KEY (tenant_id, id);
 
 ALTER TABLE ONLY public.scope_metered_check_spend
-    ADD CONSTRAINT scope_metered_check_spend_pkey PRIMARY KEY (tenant_id, day, scope_id);
+    ADD CONSTRAINT scope_metered_check_spend_pkey PRIMARY KEY (tenant_id, recorded_at, scope_id);
 
 ALTER TABLE ONLY public.secret_drops
     ADD CONSTRAINT secret_drops_pkey PRIMARY KEY (tenant_id, id);
@@ -4689,6 +4689,8 @@ CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_i
 CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
 
 CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND public.qm_run_uses_claude_code(request));
+
+CREATE INDEX scope_metered_check_spend_by_scope_time ON public.scope_metered_check_spend USING btree (tenant_id, scope_id, recorded_at);
 
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
@@ -6107,4 +6109,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0071-limit-hidden-transcript-discard-sweep-to-serving-tenants', '64fd944dd5b9f4b9fb5d16ea8ad115695265f2b3462b079a81002093ea462a25');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0072-retire-preview-claude-code-claims', '882c5a69f69b988cf0bdac3ed99d4b6dad030b7097bfb114df39a502b4a7afce');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-store-claude-code-decline-classification', '214f80d0ad8a9c7365e9f60f985bbd7f8d97560382e27e37e7caaa4648a9d648');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-store-claude-code-decline-classification-bounded', '10548bf2fa5883fd81f945736ab7fa4ac3577129984070907a6f84c9da42d368');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0074-metered-check-spend-by-scope', '67fe3214f55353b06095a5c8d8968e16b2496f3a6bb9911691d357d8c32ddcce');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-report-metered-check-spend-by-time', 'fee32ed55769cfb44af3469ec1c457eb75c1e98ac99bc0c3b4fe003d4b679c09');

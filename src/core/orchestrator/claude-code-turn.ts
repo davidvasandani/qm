@@ -177,7 +177,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const standingGuidance = await guidance();
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
-    let historyReadLimited = false;
     let historyScreenLimited = false;
     let historyContextLimited = false;
     let historyFlagged = false;
@@ -186,9 +185,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal, () => {
-            historyReadLimited = true;
-          }),
+          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal),
           input.text,
           promptBudget,
           async (messages) => {
@@ -398,8 +395,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
       historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
       historyContextLimited && "QM omitted some earlier messages to fit Claude Code’s context limit.",
-      historyReadLimited &&
-        "QM omitted some earlier messages because they did not fit within the transcript byte limit.",
     ]
       .filter(Boolean)
       .join("\n\n");

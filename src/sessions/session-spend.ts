@@ -70,24 +70,29 @@ function rowToSpendRow(r: Record<string, unknown>): SpendRow {
 export function createSessionSpend(deps: {
   db: PgPool;
   now: () => number;
-}): Pick<SessionStore, "recordMeteredCheckSpend" | "spendRollup" | "spendReport" | "refreshSpendRollup"> {
+}): Pick<
+  SessionStore,
+  "recordMeteredCheckSpend" | "scopeSpend" | "spendRollup" | "spendReport" | "refreshSpendRollup"
+> {
   const { db, now } = deps;
   const { pool, q } = db;
 
-  async function meteredCheckRows(range: { from: number; to: number }): Promise<SpendRow[]> {
-    const rows = await q(
-      `SELECT day, scope_id, calls, cost_usd, input_tokens AS input,
-         'conversation' AS origin, 0 AS output, 0 AS cache_read, 0 AS cache_write
-       FROM scope_metered_check_spend
-       WHERE tenant_id = qm_bound_tenant() AND day >= $1 AND day < $2 ORDER BY day, scope_id`,
-      [Math.floor(range.from / DAY_MS), Math.ceil(range.to / DAY_MS)],
-    );
-    return rows.map(rowToSpendRow);
-  }
+  const meteredSql = (from: string, to: string) => `
+    SELECT (recorded_at / 86400000)::bigint AS day, scope_id, 'conversation' AS origin, NULL::text AS cron_id,
+           NULL::text AS model, sum(calls) AS calls, sum(cost_usd)::text AS cost_usd, sum(input_tokens) AS input,
+           0::bigint AS output, 0::bigint AS cache_read, 0::bigint AS cache_write
+    FROM scope_metered_check_spend
+    WHERE tenant_id = qm_bound_tenant() AND recorded_at >= ${from} AND recorded_at < ${to}
+    GROUP BY recorded_at / 86400000, scope_id`;
 
   async function spendRollup(range: { from: number; to: number }): Promise<SpendRow[]> {
-    const [ledger, rows] = await Promise.all([meteredCheckRows(range), q(spendSql, [range.from, range.to])]);
-    return [...rows.map(rowToSpendRow), ...ledger].sort((a, b) => a.day - b.day);
+    const rows = await q(
+      `SELECT * FROM (${spendSql}) s
+       UNION ALL SELECT * FROM (${meteredSql("$1", "$2")}) m
+       ORDER BY day, scope_id, origin, cron_id, model`,
+      [range.from, range.to],
+    );
+    return rows.map(rowToSpendRow);
   }
 
   async function refreshTenantSpend(): Promise<void> {
@@ -141,16 +146,35 @@ export function createSessionSpend(deps: {
   }
 
   return {
-    async recordMeteredCheckSpend(scope, inputTokens, costUsd) {
-      await q(
-        `INSERT INTO scope_metered_check_spend (day, scope_id, calls, input_tokens, cost_usd)
-         VALUES ($1, $2, 1, $3, $4)
-         ON CONFLICT (tenant_id, day, scope_id) DO UPDATE SET
+    async recordMeteredCheckSpend(tenant, scope, inputTokens, costUsd) {
+      await db.forTenant(tenant).q(
+        `INSERT INTO scope_metered_check_spend (tenant_id, recorded_at, scope_id, calls, input_tokens, cost_usd)
+         VALUES ($1, $2, $3, 1, $4, $5)
+         ON CONFLICT (tenant_id, recorded_at, scope_id) DO UPDATE SET
            calls = scope_metered_check_spend.calls + 1,
            input_tokens = scope_metered_check_spend.input_tokens + EXCLUDED.input_tokens,
            cost_usd = scope_metered_check_spend.cost_usd + EXCLUDED.cost_usd`,
-        [Math.floor(now() / DAY_MS), scope, Math.ceil(inputTokens), costUsd],
+        [tenant.id, now(), scope, Math.ceil(inputTokens), costUsd],
       );
+    },
+
+    async scopeSpend(tenant, scope, range) {
+      const [row] = await db.forTenant(tenant).q(
+        `WITH charges AS (
+          SELECT r.created_at >= $4 AS today,
+            (spend_usage_json(r.usage_json)->>'costUsd')::double precision AS cost_usd
+          FROM sessions s JOIN session_llm_requests r ON r.tenant_id = s.tenant_id AND r.session_id = s.id
+          WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.created_at >= $3 AND r.created_at < $5
+            AND r.usage_json IS NOT NULL
+          UNION ALL
+          SELECT recorded_at >= $4, cost_usd FROM scope_metered_check_spend
+          WHERE tenant_id = $1 AND scope_id = $2 AND recorded_at >= $3 AND recorded_at < $5
+        )
+        SELECT COALESCE(sum(cost_usd) FILTER (WHERE today), 0) AS today, COALESCE(sum(cost_usd), 0) AS month
+        FROM charges`,
+        [tenant.id, scope, range.from, range.today, range.to],
+      );
+      return { today: Number(row?.today ?? 0), month: Number(row?.month ?? 0) };
     },
 
     spendRollup,
@@ -166,8 +190,11 @@ export function createSessionSpend(deps: {
          SELECT COALESCE(c.day, p.day) AS day, c.rows, c.updated_at,
                 p.day IS NOT NULL OR EXISTS (SELECT 1 FROM session_spend_dirty WHERE session_id IS NOT NULL) AS pending
            FROM (SELECT * FROM session_spend_days WHERE day >= $1 AND day < $2) c
-           FULL JOIN pending p ON p.day = c.day ORDER BY day`,
-        [range.from / dayMs, range.to / dayMs],
+           FULL JOIN pending p ON p.day = c.day
+         UNION ALL
+         SELECT day, jsonb_agg(to_jsonb(m)), NULL::bigint, false FROM (${meteredSql("$3", "$4")}) m GROUP BY day
+         ORDER BY day`,
+        [range.from / dayMs, range.to / dayMs, range.from, range.to],
       );
       const rows: SpendRow[] = [];
       for (const day of days) {
@@ -179,7 +206,7 @@ export function createSessionSpend(deps: {
         rows.push(...(day.rows as Record<string, unknown>[]).map(rowToSpendRow));
         if (day.pending) asOf = Math.min(asOf, Number(day.updated_at));
       }
-      return { rows: [...rows, ...(await meteredCheckRows(range))].sort((a, b) => a.day - b.day), asOf };
+      return { rows, asOf };
     },
 
     async refreshSpendRollup() {

@@ -87,7 +87,7 @@ if (existsSync(process.env.HOME + "/expect-guidance")) {
   assert.ok(!messages.some(message => message.role === "system"));
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
-assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
+assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check", "!scope-spend-screen"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
@@ -1296,12 +1296,14 @@ try {
     128,
     1024 * 1024,
   );
-  assert.deepEqual(boundedPage, [{ seq: oversizedReply.seq, role: "assistant", text: null, bytes: 1_200_001 }]);
+  assert.equal(boundedPage.length, 1);
+  assert.equal(boundedPage[0]?.seq, oversizedReply.seq);
+  assert.equal(boundedPage[0]?.text?.length, 400_000);
   const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
   assert.equal(shortFollowUp.result?.status, "ok");
   assert.match(
     shortFollowUp.result.reply ?? "",
-    /omitted some earlier messages because they did not fit within the transcript byte limit/,
+    /omitted some earlier messages because they did not fit within one screening request/,
   );
   assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
   const savedAnswer = await built.sessions.getItem(
@@ -1309,7 +1311,7 @@ try {
     shortFollowUp.result.sourceAssistantEntrySeq!,
   );
   assert.equal(savedAnswer?.text, "reply from CLI");
-  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /transcript byte limit/);
+  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /screening request/);
 
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
@@ -1508,13 +1510,14 @@ try {
   }
   const dayMs = 86_400_000;
   const dayStart = Math.floor(Date.now() / dayMs) * dayMs;
-  const scopeSpend = async () =>
-    (await built.sessions.spendReport!({ from: dayStart, to: dayStart + dayMs })).rows
+  const scopeSpend = async (from = dayStart, to = dayStart + dayMs) =>
+    (await built.sessions.spendReport!({ from, to })).rows
       .filter(({ scopeId }) => scopeId === personalScope("alice"))
       .reduce((sum, { costUsd }) => sum + costUsd, 0);
   const spendBeforeScreen = await scopeSpend();
   if (built.decisions) assert.ok(spendBeforeScreen > 0);
   const hiddenScopeThread = claimThread();
+  const hiddenChargeStart = Date.now();
   const hiddenScopeTurn = await post("alice", {
     threadRef: hiddenScopeThread,
     text: "!scope-spend-screen",
@@ -1523,6 +1526,8 @@ try {
   assert.equal(hiddenScopeTurn.result?.status, "ok", JSON.stringify(hiddenScopeTurn.result));
   const spendAfterScreen = await scopeSpend();
   assert.ok(spendAfterScreen > spendBeforeScreen);
+  assert.equal(await scopeSpend(dayStart, hiddenChargeStart), spendBeforeScreen);
+  assert.ok((await scopeSpend(hiddenChargeStart, Date.now() + 1)) > 0);
   assert.deepEqual(await built.app.deleteEphemeralSession(testTenant, hiddenScopeThread, "alice"), { deleted: true });
   assert.equal(await scopeSpend(), spendAfterScreen);
   const heldBeforeScopeCap = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
@@ -1626,6 +1631,18 @@ try {
   const contextLimited = await post("alice", { threadRef: subscription.request.conversation.threadRef }).then(waitFor);
   assert.equal(contextLimited.result?.status, "ok");
   assert.match(contextLimited.result?.reply ?? "", /omitted some earlier messages to fit Claude Code’s context limit/);
+  const compactHistory = await post("alice", { threadRef: claimThread() }).then(waitFor);
+  assert.ok(compactHistory.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: compactHistory.result.sessionId },
+    { kind: "AgentMessage", text: " ".repeat(1_060_000) },
+  );
+  const completeHistory = await post("alice", { threadRef: compactHistory.request.conversation.threadRef }).then(
+    waitFor,
+  );
+  assert.equal(completeHistory.result?.status, "ok");
+  assert.doesNotMatch(completeHistory.result.reply ?? "", /omitted some earlier messages/);
+  assert.equal((await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").at(-1), "4");
 
   if (built.decisions) {
     const by = { actorId: "alice" };

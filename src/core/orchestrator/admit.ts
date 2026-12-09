@@ -158,7 +158,7 @@ export async function checkSpendLimit(
   fresh = false,
 ): Promise<{ spendLimit: SpendLimitStatus | null; refusal?: TurnResult }> {
   const spendLimit = spendLimits
-    ? await spendLimits.status(scopeId, fresh).catch((e: unknown) => {
+    ? await spendLimits.status(scopeId, fresh ? tenant : undefined).catch((e: unknown) => {
         deps.errors.record(
           tenant,
           { category: "turn", code: "spend_limit_check", message: errMessage(e), scopeLabel: scopeId },

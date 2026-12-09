@@ -365,7 +365,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const config = deps.config;
   const spendReport = deps.sessions.spendReport?.bind(deps.sessions);
   const spendLimits = spendReport
-    ? createSpendLimits({ orgId, getSpendLimit: (scope) => config.getSpendLimitDurable(scope), spendReport })
+    ? createSpendLimits({
+        orgId,
+        getSpendLimit: (scope) => config.getSpendLimitDurable(scope),
+        spendReport,
+        scopeSpend: deps.sessions.scopeSpend?.bind(deps.sessions),
+      })
     : undefined;
   const pending = deps.approvals;
   const transcripts = createTranscriptSource(deps.sessions);
@@ -1005,7 +1010,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ? async () => !(await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit, true)).refusal
           : undefined;
       const recordMeteredScopeSpend = claudeCode
-        ? (tokens: number) => deps.sessions.recordMeteredCheckSpend?.(scopeId, tokens, estimateCostUsd(tokens))
+        ? (tokens: number) => deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, estimateCostUsd(tokens))
         : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
