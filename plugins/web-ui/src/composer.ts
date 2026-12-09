@@ -365,8 +365,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     );
     if (!generatedDraft && isUnsentNewChat()) {
       const carried = newChatDraftKey(appState.me?.user);
-      saveDraft(carried, composerState.draft);
-      if (composerState.draft.trim() && isRegularDraft(ctx.chat.state.threadRef)) markRegularDraft(carried);
+      const files = recoveredRefs(composerState.attachments);
+      saveDraft(carried, composerState.draft, false, fullLength, files);
+      if ((composerState.draft.trim() || files.length) && isRegularDraft(ctx.chat.state.threadRef))
+        markRegularDraft(carried);
       else forgetRegularDraftRoute(carried);
     }
   }

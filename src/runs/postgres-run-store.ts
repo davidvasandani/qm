@@ -1,3 +1,4 @@
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
 import { randomUUID } from "node:crypto";
@@ -57,7 +58,13 @@ export function createPostgresRunStore(
     run: Run,
     error: string,
     retry: boolean,
-    opts?: { ifExpiredAt?: number; countsAsError?: boolean; retryAfterMs?: number; stop?: RunStop },
+    opts?: {
+      ifExpiredAt?: number;
+      countsAsError?: boolean;
+      retryAfterMs?: number;
+      stop?: RunStop;
+      recoverDraft?: boolean;
+    },
   ): Promise<{ requeued: boolean; applied: boolean }> {
     const ifExpiredAt = opts?.ifExpiredAt ?? null;
     const countsAsError = opts?.countsAsError ?? false;
@@ -85,10 +92,21 @@ export function createPostgresRunStore(
         : error;
     const result: TurnResult = { status: "failed", sessionId: run.sessionId, reason, ...stopErrorCode(opts?.stop) };
     const { rowCount } = await q(
-      `UPDATE runs SET status='failed', result=$4, lease_token=NULL, lease_expires_at=NULL, worker_id=NULL, finished_at=$5,
+      `UPDATE runs SET status='failed',
+         result=CASE WHEN $7::boolean AND NOT qm_run_saved_chat_input(runs)
+           THEN ($4::text::jsonb || jsonb_build_object('refusalKind', 'claude_code_unsent'))::text ELSE $4 END,
+         lease_token=NULL, lease_expires_at=NULL, worker_id=NULL, finished_at=$5,
          error_attempts=error_attempts+$6
        WHERE id=$1 AND lease_token=$2 AND status='running' AND ($3::bigint IS NULL OR lease_expires_at <= $3) RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
-      [run.id, run.leaseToken, ifExpiredAt, JSON.stringify(result), Date.now(), countsAsError ? 1 : 0],
+      [
+        run.id,
+        run.leaseToken,
+        ifExpiredAt,
+        JSON.stringify(result),
+        Date.now(),
+        countsAsError ? 1 : 0,
+        opts?.recoverDraft ?? false,
+      ],
     );
     if (rowCount > 0) settle(await getRun(run.id));
     return { requeued: false, applied: rowCount > 0 };
@@ -352,7 +370,9 @@ export function createPostgresRunStore(
             return;
           }
         }
-        const r = await retire(fencedRun, reason, !tooOld);
+        const r = await retire(fencedRun, reason, !tooOld, {
+          recoverDraft: isClaudeCodeModel(fencedRun.request.model) && !fencedRun.request.approval,
+        });
         if (!r.applied) return;
         if (r.requeued) requeued++;
         else parked++;

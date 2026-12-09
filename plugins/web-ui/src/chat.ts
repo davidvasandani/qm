@@ -610,8 +610,9 @@ export function createChatSurface(
     const user = appState.me?.user ?? "anon";
     const carriedKey = newChatDraftKey(user);
     const carried = storedDraft(carriedKey);
-    if (carried) {
-      saveDraft(threadRef, carried);
+    const carriedFiles = storedDraftAttachments(carriedKey);
+    if (carried || carriedFiles.length) {
+      saveDraft(threadRef, carried, false, true, carriedFiles);
       if (isRegularDraft(carriedKey)) markRegularDraft(threadRef);
     }
     ctx.composer.resetComposer();
