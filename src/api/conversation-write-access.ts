@@ -79,8 +79,17 @@ export async function conversationWriteAccess(
     )
       return { ok: false, reason: "you cannot continue that subagent session" };
   }
-  if (req.surface !== "web") return access;
   const threadRef = req.conversation.threadRef;
+  if (req.surface !== "web") {
+    if (!isWebThread(threadRef) || parseScopeId(claimed).kind !== "personal") return access;
+    const existing = await deps.sessions.getByThread(threadRef);
+    if (!existing)
+      return req.surface === "connection"
+        ? { ok: false, reason: "This conversation was deleted. Start a new chat." }
+        : access;
+    if (parseScopeId(existing.scopeId).kind !== "personal") return access;
+    return { ...access, existingSessionId: existing.id, guardSessionDeletion: true };
+  }
   const elsewhere = { ok: false as const, reason: "that conversation lives in a different context" };
   if (isSharedChatScope(claimed) && isWebThread(threadRef) && claimed !== sharedChatScope(threadRef)) return elsewhere;
   const existing = await deps.sessions.getByThread(threadRef);

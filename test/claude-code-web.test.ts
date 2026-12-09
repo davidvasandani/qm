@@ -1632,6 +1632,48 @@ try {
   } finally {
     claimRuns = true;
   }
+  const connectorThread = claimThread();
+  const connectorSession = await built.sessions.getOrCreateByThread(
+    connectorThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  await built.sessions.addParticipant(connectorSession.id, "alice");
+  const checkedConnectorTarget = Promise.withResolvers<void>();
+  const releaseConnectorTarget = Promise.withResolvers<void>();
+  const getSessionByThread = built.sessions.getByThread.bind(built.sessions);
+  let firstConnectorLookup = true;
+  const blockedConnectorLookup = t.mock.method(built.sessions, "getByThread", async (threadRef: string) => {
+    const session = await getSessionByThread(threadRef);
+    if (threadRef === connectorThread && firstConnectorLookup) {
+      firstConnectorLookup = false;
+      checkedConnectorTarget.resolve();
+      await releaseConnectorTarget.promise;
+    }
+    return session;
+  });
+  const connectorTurn = built.app.turn({
+    actor: { externalId: "alice" },
+    surface: "connection",
+    origin: { kind: "automation", fire: true },
+    conversation: { kind: "dm", threadRef: connectorThread },
+    text: "Connected a tool",
+    async: true,
+  });
+  try {
+    await checkedConnectorTarget.promise;
+    assert.equal(await built.app.deleteSession(testTenant, connectorSession.id, "alice", async () => true), "deleted");
+  } finally {
+    releaseConnectorTarget.resolve();
+    blockedConnectorLookup.mock.restore();
+  }
+  const connectorResult = await connectorTurn;
+  assert.equal(connectorResult.status, "refused");
+  assert.match(connectorResult.reason ?? "", /conversation was deleted/);
+  assert.equal(await built.runs.activeForThread(connectorThread), null);
+
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");
