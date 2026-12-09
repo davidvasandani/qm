@@ -79,6 +79,7 @@ import {
   markRegularDraft,
   newChatDraftKey,
   saveDraft,
+  updateQueuedRecovery,
 } from "./drafts";
 import { canFire, FIRE_AND_FORGET, nextPaint, sentFrom } from "./fire-and-forget";
 import { tip } from "./tooltip";
@@ -1706,6 +1707,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     steer = false,
     staged: Attachment[] = [],
   ): Promise<boolean> {
+    const rememberQueued =
+      !ctx.chat.state.ephemeral && (appState.me?.claudeCodeOwner || ctx.chat.state.claudeCodeRoute !== "standard");
     const idempotencyKey = queueSendKey(threadRef, text, filesKey);
     try {
       const { steered, steerTs, ...queued } = await queueTurn(
@@ -1721,7 +1724,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       bumpSessionActivity(threadRef);
       if (steerTs)
         markSteering(threadRef, { ...queued, ts: steerTs, ...(staged.length ? { attachments: staged } : {}) });
-      else if (!steered) addQueuedRun(threadRef, queued);
+      else if (!steered) {
+        if (rememberQueued) updateQueuedRecovery(threadRef, [queued.runId]);
+        addQueuedRun(threadRef, queued);
+      }
       return true;
     } catch (err) {
       failedQueueSend = { threadRef, text, filesKey, idempotencyKey };

@@ -738,6 +738,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           throw error;
         }
       }
+      if (wantsClaudeCode && !claudeCodeDeclined && storedSession && isSharedScope(storedSession.scopeId))
+        return {
+          status: "refused",
+          refusalKind: "claude_code_route_changed",
+          reason: "This chat is shared. Start a personal chat to send using Claude Code.",
+        };
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
       if (
         wantsClaudeCode &&

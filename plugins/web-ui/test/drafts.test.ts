@@ -8,6 +8,8 @@ import {
   isRegularDraft,
   markRegularDraft,
   newChatDraftKey,
+  queuedRecoveryIds,
+  updateQueuedRecovery,
   saveDraft,
   storedDraft,
 } from "../src/drafts.ts";
@@ -129,4 +131,14 @@ test("empty route markers have their own eviction budget across reloads", () => 
   assert.equal(isRegularDraft("route0"), false);
   assert.equal(isRegularDraft("route1"), true);
   assert.equal(isRegularDraft("route30"), true);
+});
+
+test("queued recovery persists identifiers scoped to a thread and clears them at sign-out", () => {
+  updateQueuedRecovery("alice:chat", ["one", "two"]);
+  updateQueuedRecovery("bob:chat", ["three"]);
+  updateQueuedRecovery("alice:chat", ["one"], ["two"]);
+  assert.deepEqual(queuedRecoveryIds("alice:chat"), ["one"]);
+  assert.deepEqual(queuedRecoveryIds("bob:chat"), ["three"]);
+  clearAllDrafts();
+  assert.deepEqual(queuedRecoveryIds("alice:chat"), []);
 });

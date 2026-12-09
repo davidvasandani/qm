@@ -1,4 +1,6 @@
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
+const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
+const QUEUED_RECOVERY_CAP = 120;
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
@@ -18,6 +20,40 @@ export function clearAllDrafts(): void {
   cachedRaw = null;
   try {
     localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    localStorage.removeItem(QUEUED_RECOVERY_KEY);
+  } catch {
+    void 0;
+  }
+}
+
+function queuedRecoveryEntries(): Array<[string, string]> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(QUEUED_RECOVERY_KEY) ?? "[]");
+    if (Array.isArray(saved))
+      return saved.filter(
+        (entry): entry is [string, string] =>
+          Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string",
+      );
+  } catch {
+    void 0;
+  }
+  return [];
+}
+
+export function queuedRecoveryIds(threadRef: string): string[] {
+  return queuedRecoveryEntries()
+    .filter(([thread]) => thread === threadRef)
+    .map(([, id]) => id);
+}
+
+export function updateQueuedRecovery(threadRef: string, add: readonly string[], remove: readonly string[] = []): void {
+  if (!add.length && !remove.length) return;
+  const entries = queuedRecoveryEntries();
+  const changed = new Set([...add, ...remove]);
+  const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
+  for (const id of add) next.push([threadRef, id]);
+  try {
+    localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next.slice(-QUEUED_RECOVERY_CAP)));
   } catch {
     void 0;
   }

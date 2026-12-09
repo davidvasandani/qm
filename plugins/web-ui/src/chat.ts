@@ -238,6 +238,9 @@ import {
   isGeneratedDraft,
   isRegularDraft,
   markRegularDraft,
+  queuedRecoveryIds,
+  updateQueuedRecovery,
+  flushDrafts,
   newChatDraftKey,
   saveDraft,
   storedDraft,
@@ -1326,41 +1329,63 @@ export function createChatSurface(
     active: Awaited<ReturnType<typeof activeRunForThread>>,
   ): Promise<void> {
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    if (!appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") {
+    const durableIds = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
+    if (!durableIds.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") {
       ctx.composer.setQueuedRuns(threadRef, active.queued);
       return;
     }
     const queued = ctx.composer.queuedRunsFor(threadRef);
     const liveIds = new Set([active.runId, ...active.queued.map((run) => run.runId)]);
-    const disappeared = queued.filter((run) => !liveIds.has(run.runId));
+    if (!chatState.ephemeral)
+      updateQueuedRecovery(
+        threadRef,
+        active.queued.filter((run) => !durableIds.includes(run.runId)).map((run) => run.runId),
+      );
+    const disappeared = [...new Set([...durableIds, ...queued.map((run) => run.runId)])].filter(
+      (id) => !liveIds.has(id),
+    );
     const resolved = await Promise.all(
-      disappeared.map(async (run) => {
+      disappeared.map(async (id) => {
         try {
-          const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(run.runId)}`);
-          return { run, result: terminal.result, settled: runIsTerminal(terminal) };
+          const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(id)}`);
+          return { id, result: terminal.result, text: terminal.input?.text, settled: runIsTerminal(terminal) };
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 404))
             reportHandledError("web:reconcile_queued_run", error);
-          return { run, result: null, settled: error instanceof ApiError && error.status === 404 };
+          return { id, result: null, settled: error instanceof ApiError && error.status === 404 };
         }
       }),
     );
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    const restored = resolved.flatMap(({ run, result }) =>
-      result?.refusalKind === "claude_code_route_changed" || result?.refusalKind === "claude_code_expired"
-        ? [{ text: run.text, reason: result.reason, routeChanged: result.refusalKind === "claude_code_route_changed" }]
-        : [],
-    );
+    const restored = resolved.flatMap(({ id, result, text }) => {
+      const recoveredText = text ?? queued.find((run) => run.runId === id)?.text;
+      return recoveredText &&
+        (result?.refusalKind === "claude_code_route_changed" || result?.refusalKind === "claude_code_expired")
+        ? [
+            {
+              text: recoveredText,
+              reason: result.reason,
+              routeChanged: result.refusalKind === "claude_code_route_changed",
+            },
+          ]
+        : [];
+    });
     if (restored.length)
       ctx.composer.restoreQueuedSend(
         restored.map((run) => run.text),
         [...new Set(restored.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
         restored.some((run) => run.routeChanged),
       );
-    ctx.composer.setQueuedRuns(threadRef, [
-      ...active.queued,
-      ...resolved.filter(({ settled }) => !settled).map(({ run }) => run),
-    ]);
+    if (!chatState.ephemeral) {
+      if (restored.length) flushDrafts();
+      updateQueuedRecovery(
+        threadRef,
+        [],
+        resolved.filter(({ settled }) => settled).map(({ id }) => id),
+      );
+    }
+    const pending = new Set(resolved.filter(({ settled }) => !settled).map(({ id }) => id));
+    ctx.composer.setQueuedRuns(threadRef, [...active.queued, ...queued.filter((run) => pending.has(run.runId))]);
   }
 
   async function followNextQueuedRun(

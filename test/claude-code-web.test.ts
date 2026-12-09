@@ -484,6 +484,7 @@ try {
   const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
   let sharedId: string | undefined;
   let sharedFollowUpRunId: string | undefined;
+  let queuedStrictBeforeShare: Response | undefined;
   let queuedDefaultBeforeShare: Response | undefined;
   let queuedBeforeShare: Response | undefined;
   try {
@@ -502,6 +503,12 @@ try {
     assert.equal(queuedBeforeShare.status, 202);
     queuedDefaultBeforeShare = await post("alice", { threadRef: sharedThread, text: "default fallback" });
     assert.equal(queuedDefaultBeforeShare.status, 202);
+    queuedStrictBeforeShare = await post("alice", {
+      threadRef: sharedThread,
+      text: "private queued follow-up",
+      expectedChatRoute: "claude-code",
+    });
+    assert.equal(queuedStrictBeforeShare.status, 202);
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
@@ -544,6 +551,11 @@ try {
   const defaultFallback = await waitFor(queuedDefaultBeforeShare);
   assert.equal(defaultFallback.request.claudeCodeFallbackModel, null);
   assert.equal(isClaudeCodeModel(defaultFallback.request.model), false);
+  assert.ok(queuedStrictBeforeShare);
+  const strictRefusal = await waitFor(queuedStrictBeforeShare);
+  assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
+  assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
+  assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   assert.deepEqual(await built.app.regenerateTitle(sharedId!, "alice"), { title: "Shared conversation summary" });

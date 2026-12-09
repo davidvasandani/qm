@@ -333,6 +333,21 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
           ]);
           if (requests?.size) {
             await client.query(
+              `WITH refused AS (
+                 UPDATE runs SET status = 'done', finished_at = $3,
+                   result = jsonb_build_object(
+                     'status', 'refused', 'refusalKind', 'claude_code_route_changed',
+                     'reason', 'This chat is shared. Start a personal chat to send using Claude Code.'
+                   )::text
+                 WHERE tenant_id = $1 AND session_id = ANY($2::text[]) AND status = 'pending'
+                   AND request::jsonb->>'model' = 'claude-code' AND request::jsonb->'approval' IS NULL
+                 RETURNING session_id
+               )
+               SELECT pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
+               FROM refused`,
+              [tenant.id, [...requests.keys()], Date.now()],
+            );
+            await client.query(
               `UPDATE runs r SET request = (
            CASE WHEN r.status = 'pending'
               AND r.request::jsonb->>'model' = 'claude-code:auto'
@@ -346,7 +361,8 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
            END
          )::text
            FROM unnest($2::text[], $3::text[]) AS m(thread_ref, request)
-          WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')`,
+          WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')
+            AND r.request::jsonb->>'model' IS DISTINCT FROM 'claude-code'`,
               [tenant.id, [...requests.keys()], [...requests.values()].map((request) => jsonbStringify(request))],
             );
           }
