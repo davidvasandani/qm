@@ -181,6 +181,13 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(await runs.get(live.id), null);
     assert.deepEqual(await runActivity.list(live.id), []);
 
+    await pool.query("UPDATE ephemeral_chat_discards SET discarded_at = 0 WHERE thread_ref = $1", [orphanRef]);
+    const cutoff = Date.now();
+    await pool.query("SELECT * FROM claim_expired_ephemeral_sessions($1, $2, '')", [cutoff, 100]);
+    assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), orphanRef), true);
+    await sessions.claimExpiredEphemeral(cutoff);
+    assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), orphanRef), false);
+
     const backlogRef = `web:${user}:discarded-run-backlog`;
     await sessions.recordEphemeralDiscard(ambientTenant(), backlogRef);
     await pool.query(

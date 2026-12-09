@@ -767,3 +767,23 @@ test("credential classification distinguishes read and write failures without lo
   );
   assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, undefined);
 });
+
+test("a disabled subscription token cannot replace a metered Anthropic credential", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const srv = start();
+  t.after(srv.close);
+  const put = (apiKey: string) =>
+    fetch(`${srv.base}/v1/admin/model-providers/anthropic`, {
+      method: "PUT",
+      headers: ADMIN,
+      body: JSON.stringify({ apiKey }),
+    });
+  assert.equal((await put("metered-test-key")).status, 200);
+  assert.equal((await put("sk-ant-oat-disabled-test")).status, 400);
+  assert.equal(await srv.built.modelCredentials.resolve("anthropic"), "metered-test-key");
+});

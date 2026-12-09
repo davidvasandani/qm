@@ -1,3 +1,4 @@
+import { usableAnthropicKey } from "../../../model/claude-subscription.ts";
 import { isModelProvider, providerBaseUrl, type ModelProvider } from "../../../model/provider-endpoints.ts";
 import { cachedModelCatalog, selectableModelCatalog } from "../../../model/model-catalog.ts";
 import { sendJson } from "../../http.ts";
@@ -39,6 +40,7 @@ async function actor(ctx: ApiCtx) {
 }
 
 export async function validateProviderApiKey(ctx: ApiCtx, provider: ModelProvider, apiKey: string): Promise<boolean> {
+  if (provider === "anthropic" && !usableAnthropicKey(apiKey)) return false;
   try {
     const response = await (ctx.deps.modelCredentialFetch ?? fetch)(validationUrl(provider), {
       headers: VALIDATION_REQUESTS[provider].headers(apiKey),

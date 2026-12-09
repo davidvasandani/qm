@@ -470,30 +470,31 @@ CREATE FUNCTION public.claim_egress_policies_tenants() RETURNS TABLE(tenant_id u
     SET search_path TO 'public', 'pg_temp'
     AS $$ SELECT DISTINCT tenant_id, 'egress_policies'::text FROM egress_policies WHERE true AND tenant_id IN (SELECT qm_serving_tenants()) $$;
 
-CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+CREATE FUNCTION public.claim_ephemeral_discard_prune_candidates(cutoff bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$
-        WITH requester AS (
-            SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
-        ), stale AS (
-            SELECT d.tenant_id, d.thread_ref FROM ephemeral_chat_discards d
-            WHERE $3 = ''
-              AND d.discarded_at < LEAST($1, EXTRACT(EPOCH FROM statement_timestamp()) * 1000 - 86400000)
-              AND (SELECT has_table_privilege(name, 'public.ephemeral_chat_discards', 'DELETE') FROM requester)
-              AND NOT EXISTS (
-                SELECT 1 FROM sessions s
-                WHERE s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref AND s.ephemeral = true
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM runs r
-                WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref AND r.request::jsonb->>'ephemeral' = 'true'
-              )
-            ORDER BY d.discarded_at LIMIT $2 FOR UPDATE OF d SKIP LOCKED
-        ), pruned AS (
-            DELETE FROM ephemeral_chat_discards discarded USING stale
-            WHERE discarded.tenant_id = stale.tenant_id AND discarded.thread_ref = stale.thread_ref
-        )
+        SELECT d.tenant_id, d.thread_ref FROM ephemeral_chat_discards d
+        WHERE d.discarded_at < $1
+          AND d.tenant_id IN (SELECT qm_serving_tenants())
+          AND (SELECT has_table_privilege(
+            COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
+            'public.ephemeral_chat_discards', 'SELECT'
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM sessions s WHERE s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref AND s.ephemeral
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM runs r WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+              AND r.request::jsonb->>'ephemeral' = 'true'
+          )
+        ORDER BY d.discarded_at, d.thread_ref LIMIT $2
+    $_$;
+
+CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
         SELECT sessions.tenant_id, sessions.id FROM sessions
         WHERE ephemeral = true AND sessions.id > $3
           AND (COALESCE(last_activity, created_at) < $1 OR EXISTS (
@@ -6037,3 +6038,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-remove-superseded-claude-code-maintenance', '3b17b178b007228b59cabda01bdc8d42acca876183d54e2ad7efd3d5803e3590');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-worker-calls', 'fd67694539a498db5a070006dd2dc6250e9c53ac4bbb66518bf3e3246adc55d4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-workers', '9d9cd4c654684535f7c15f06a8e200c2e2cf6a494c7f38cf8aca66dcec1b72b6');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0057-prune-ephemeral-discards-per-tenant', '5092a04653e965edc1c730a7b7c2e8a7c5e8b8164a74cd15f77ebe6aa80abf86');
