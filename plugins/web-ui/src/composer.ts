@@ -2273,13 +2273,18 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.state.pendingSend = null;
     if (ctx.chat.state.threadRef && ctx.chat.state.sessionId === null) dropPendingSession(ctx.chat.state.threadRef);
     renderList();
+    if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);
+    const retryable = last.recoveredAttachments?.map(recoveredAttachment) ?? attachments;
+    const { kept, note } = mergeStagedAttachments(composerState.attachments, retryable);
+    if (note && sentFromThread && last.runId && queuedRecoveryIds(sentFromThread).includes(last.runId)) {
+      composerState.error = "A refused message has files waiting. Make room in this draft to recover them.";
+      ctx.chat.drawActiveChat(agent);
+      return;
+    }
     const typedSince = composerState.draft.trim();
     composerState.draft = !typedSince || typedSince === text ? text : `${text}\n${composerState.draft}`;
-    const retryable = last.recoveredAttachments?.map(recoveredAttachment) ?? attachments;
-    const { kept, note } = mergeStagedAttachments(retryable, composerState.attachments);
     composerState.attachments = kept;
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
-    if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);
     generatedDraft = wasGenerated;
     persistDraft(last.sendBlocked.startsWith("claude_code_"));
     if (

@@ -579,3 +579,36 @@ test("an owner draft stays on disk until the chat send is admitted", async () =>
     await h.close();
   }
 });
+
+test("a new chat does not inherit another chat's awaiting draft", async () => {
+  const response = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return response.promise;
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const first = conversation.newChat();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    const sending = conversation.composer.submit("This belongs to the first chat");
+    await settle(() => h.requests.includes("/api/turn"));
+    assert.ok(h.requests.includes("/api/turn"));
+    assert.notEqual(conversation.newChat(), first);
+    assert.equal(conversation.composer.state.draft, "");
+    response.resolve(Response.json({ status: "silent" }));
+    await sending;
+  } finally {
+    response.resolve(Response.json({ status: "silent" }));
+    await h.close();
+  }
+});

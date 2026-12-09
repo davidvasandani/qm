@@ -466,6 +466,10 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
               AND d.discarded_at < LEAST($1, EXTRACT(EPOCH FROM statement_timestamp()) * 1000 - 86400000)
               AND (SELECT has_table_privilege(name, 'public.ephemeral_chat_discards', 'DELETE') FROM requester)
               AND NOT EXISTS (
+                SELECT 1 FROM sessions s
+                WHERE s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref AND s.ephemeral = true
+              )
+              AND NOT EXISTS (
                 SELECT 1 FROM runs r
                 WHERE r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref AND r.request::jsonb->>'ephemeral' = 'true'
               )
@@ -475,7 +479,11 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
             WHERE discarded.tenant_id = stale.tenant_id AND discarded.thread_ref = stale.thread_ref
         )
         SELECT sessions.tenant_id, sessions.id FROM sessions
-        WHERE ephemeral = true AND COALESCE(last_activity, created_at) < $1 AND sessions.id > $3
+        WHERE ephemeral = true AND sessions.id > $3
+          AND (COALESCE(last_activity, created_at) < $1 OR EXISTS (
+            SELECT 1 FROM ephemeral_chat_discards d
+            WHERE d.tenant_id = sessions.tenant_id AND d.thread_ref = sessions.thread_ref
+          ))
         ORDER BY sessions.id LIMIT $2
     $_$;
 
@@ -5992,3 +6000,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-a
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-record-discarded-ephemeral-chats', 'c34018f0db6f190dabe38286c96177af63cd927755822af0b0b8a69c31c34bf1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-bound-ephemeral-discard-pruning', '179e16ce0d78124341a9c2d4de970775fc31133925cd7cb2fdeb34ae77dcc001');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-reap-discarded-ephemeral-runs', 'd0381f14c994604f4440eb124642046ff30754f33c39f130e2e32888c647cd5c');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-expire-discarded-ephemeral-transcripts', 'd3dbb2d0b81053e0282665a1f22c6219cc86c44dcf71e2ff4cbdb735a2aca895');

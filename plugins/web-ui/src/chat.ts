@@ -241,6 +241,7 @@ import {
   forgottenQueuedRecoveryIds,
   updateQueuedRecovery,
   newChatDraftKey,
+  draftSubmission,
   saveDraft,
   storedDraft,
   storedDraftAttachments,
@@ -610,11 +611,13 @@ export function createChatSurface(
     renderSidebarTop();
     const user = appState.me?.user ?? "anon";
     const carriedKey = newChatDraftKey(user);
-    const carried = storedDraft(carriedKey);
-    const carriedFiles = storedDraftAttachments(carriedKey);
-    if (carried || carriedFiles.length) {
-      saveDraft(threadRef, carried, false, true, carriedFiles);
-      if (isRegularDraft(carriedKey)) markRegularDraft(threadRef);
+    if (!draftSubmission(carriedKey)) {
+      const carried = storedDraft(carriedKey);
+      const carriedFiles = storedDraftAttachments(carriedKey);
+      if (carried || carriedFiles.length) {
+        saveDraft(threadRef, carried, false, true, carriedFiles);
+        if (isRegularDraft(carriedKey)) markRegularDraft(threadRef);
+      }
     }
     ctx.composer.resetComposer();
     forkOriginController.reset();

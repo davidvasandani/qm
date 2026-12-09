@@ -1185,6 +1185,11 @@ export function createSessionSyscalls(deps: SessionSyscallDeps): SessionSyscalls
                 };
               if (deps.authorize && !(await deps.authorize(target, caller)))
                 return { ok: false, message: "you no longer have access to the target session" };
+              if (target.claudeCodeChat === true)
+                return {
+                  ok: false,
+                  message: "Claude Code personal chats only accept messages from their owner in the browser.",
+                };
               const meta = storedContext(target);
               if (!meta) return { ok: false, message: "the target has no verified runtime context yet" };
               const privateChild = isSubagentThreadRef(target.threadRef);

@@ -181,6 +181,21 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(await runs.get(live.id), null);
     assert.deepEqual(await runActivity.list(live.id), []);
 
+    const discardedRef = `web:${user}:discarded-after-transcript`;
+    const discarded = await sessions.getOrCreateByThread(
+      discardedRef,
+      "dm",
+      personal,
+      undefined,
+      "web",
+      { ephemeral: true },
+      ambientTenant(),
+    );
+    await sessions.recordEphemeralDiscard(ambientTenant(), discardedRef);
+    await sessions.append({ sessionId: discarded.id }, { kind: "AgentMessage", text: "late output" });
+    assert.equal(await app.purgeExpiredEphemeralSessions(0), 1);
+    assert.equal(await sessions.get(discarded.id), null);
+
     const expiredRef = `web:${user}:eph-expired`;
     const expired = await sessions.getOrCreateByThread(
       expiredRef,
