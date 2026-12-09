@@ -92,7 +92,7 @@ if (existsSync(process.env.HOME + "/expect-guidance")) {
   assert.ok(!messages.some(message => message.role === "system"));
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
-assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check", "!scope-spend-screen"].includes(messages.at(-1).text));
+assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "stop", "!security-risk", "!current-pair", "!revision-check", "!scope-spend-screen"].includes(messages.at(-1).text));
 if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
 if (messages.at(-1).text === "!revision-check") {
   assert.ok(messages.some(message => message.text === "edited reply"));
