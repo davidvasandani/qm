@@ -6,6 +6,7 @@ import {
   flushDrafts,
   isGeneratedDraft,
   isRegularDraft,
+  markRegularDraft,
   newChatDraftKey,
   saveDraft,
   storedDraft,
@@ -115,4 +116,17 @@ test("a generated prompt exceeding browser quota does not prevent ordinary draft
   assert.equal(storedDraft("generated"), "");
   assert.equal(isGeneratedDraft("generated"), true);
   assert.equal(isRegularDraft("generated"), true);
+});
+
+test("empty route markers have their own eviction budget across reloads", () => {
+  for (let i = 0; i < 30; i++) saveDraft(`draft${i}`, `unsent ${i}`);
+  for (let i = 0; i < 31; i++) markRegularDraft(`route${i}`);
+  flushDrafts();
+  const snapshot = store.get("web-ui:drafts");
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.equal(storedDraft("draft0"), "unsent 0");
+  assert.equal(storedDraft("draft29"), "unsent 29");
+  assert.equal(isRegularDraft("route0"), false);
+  assert.equal(isRegularDraft("route1"), true);
+  assert.equal(isRegularDraft("route30"), true);
 });

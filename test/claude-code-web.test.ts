@@ -886,6 +886,18 @@ try {
     { sessionId: oversizedHistoryStart.result.sessionId! },
     { kind: "AgentMessage", text: "prior long reply ".repeat(1400) },
   );
+  const oversizedReply = await built.sessions.append(
+    { sessionId: oversizedHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "界".repeat(400_000) },
+  );
+  const boundedPage = await built.sessions.claudeCodeHistoryPage(
+    testTenant,
+    oversizedHistoryStart.result.sessionId!,
+    undefined,
+    128,
+    1024 * 1024,
+  );
+  assert.deepEqual(boundedPage, [{ seq: oversizedReply.seq, role: "assistant", text: null, bytes: 1_200_001 }]);
   const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
   assert.equal(shortFollowUp.result?.status, "ok");
   assert.match(shortFollowUp.result.reply ?? "", /omitted some earlier messages because they did not fit/);

@@ -1,36 +1,31 @@
-import { currentVersions } from "../sessions/message-revisions.ts";
-import { isAgentReply, isUserItem } from "../sessions/items.ts";
+import type { Tenant } from "../tenants/context.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 
 const PAGE_SIZE = 128;
+const HISTORY_BYTE_BUDGET = 1024 * 1024;
 
 export async function* claudeCodeHistory(
-  sessions: SessionStore,
+  sessions: Pick<SessionStore, "claudeCodeHistoryPage">,
+  tenant: Tenant,
   sessionId: string,
   beforeSeq?: number,
   signal?: AbortSignal,
+  onSizeLimit?: () => void,
 ) {
+  let byteBudget = HISTORY_BYTE_BUDGET;
   for (;;) {
     signal?.throwIfAborted();
-    const page = await sessions.getItems(sessionId, {
-      messagesOnly: true,
-      transcript: true,
-      limit: PAGE_SIZE,
-      beforeSeq,
-    });
-    const messages = page.filter((item) => !item.hidden && (isUserItem(item) || isAgentReply(item)));
-    if (messages.length) {
-      signal?.throwIfAborted();
-      const revisions = await currentVersions(sessions, sessionId, messages);
-      for (const item of messages.reverse()) {
-        yield {
-          role: isUserItem(item) ? ("user" as const) : ("assistant" as const),
-          text: revisions.get(item.seq)?.text ?? item.text,
-        };
+    const page = await sessions.claudeCodeHistoryPage(tenant, sessionId, beforeSeq, PAGE_SIZE, byteBudget);
+    for (const message of page) {
+      if (message.bytes > byteBudget) {
+        onSizeLimit?.();
+        return;
       }
+      byteBudget -= message.bytes;
+      yield { role: message.role, text: message.text };
     }
     if (page.length < PAGE_SIZE) return;
-    beforeSeq = page[0]!.seq;
+    beforeSeq = page.at(-1)!.seq;
   }
 }
 

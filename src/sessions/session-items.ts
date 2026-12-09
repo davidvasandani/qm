@@ -109,6 +109,7 @@ export function createSessionItems(deps: {
   | "setGoal"
   | "appendDelivery"
   | "getItems"
+  | "claudeCodeHistoryPage"
   | "turnRoomSources"
   | "userItemSeqs"
   | "getContextWindow"
@@ -435,6 +436,41 @@ export function createSessionItems(deps: {
       ).map((row) => ({ sessionId: row.session_id as string, seq: Number(row.seq) }));
     },
 
+    async claudeCodeHistoryPage(tenant, sessionId, beforeSeq, limit, byteBudget) {
+      const rows = await db.forTenant(tenant).q(
+        `WITH messages AS (
+           SELECT i.seq, i.kind, COALESCE(edit.text, i.text) AS text
+           FROM items i
+           LEFT JOIN LATERAL (
+             SELECT r.body->>'text' AS text
+             FROM items r
+             WHERE r.tenant_id = i.tenant_id AND r.session_id = i.session_id
+               AND r.target_seq = i.seq AND r.kind = 'Retraction'
+               AND r.body->>'action' = 'edited' AND jsonb_typeof(r.body->'text') = 'string'
+               AND NULLIF(r.body->>'text', '') IS NOT NULL
+             ORDER BY r.seq DESC LIMIT 1
+           ) edit ON true
+           WHERE i.tenant_id = $5 AND i.session_id = $1
+             AND i.seq < COALESCE($2::bigint, 9223372036854775807)
+             AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
+             AND i.variant IS NULL AND i.hidden IS NOT TRUE AND ${transcriptItemPredicate("i")}
+           ORDER BY i.seq DESC LIMIT $3
+         ), sized AS (
+           SELECT *, COALESCE(octet_length(text), 0) + 1 AS bytes FROM messages
+         ), budgeted AS (
+           SELECT *, SUM(bytes) OVER (ORDER BY seq DESC) AS total_bytes FROM sized
+         )
+         SELECT seq, kind, CASE WHEN total_bytes <= $4 THEN text END AS text, bytes
+         FROM budgeted WHERE total_bytes - bytes <= $4 ORDER BY seq DESC`,
+        [sessionId, beforeSeq ?? null, limit, byteBudget, tenant.id],
+      );
+      return rows.map((row) => ({
+        seq: Number(row.seq),
+        role: row.kind === "AgentMessage" ? "assistant" : "user",
+        text: row.text as string | null,
+        bytes: Number(row.bytes),
+      }));
+    },
     getItems: (sessionId, opts) => readItems(sessionId, opts),
     async turnRoomSources(tenant, sessionId, turnId) {
       const id = normalizeTurnId(turnId);

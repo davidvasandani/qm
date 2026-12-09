@@ -477,6 +477,13 @@ export interface SessionStore {
   pinChatRoute(writer: SessionWriter, claudeCode: boolean): Promise<void>;
   consumeApprovalAndAppend(writer: SessionWriter, item: NewItem<"ElicitationResponse">): Promise<Item | null>;
   appendCopies(writer: SessionWriter, items: readonly Item[]): Promise<Item[]>;
+  claudeCodeHistoryPage(
+    tenant: Tenant,
+    sessionId: string,
+    beforeSeq: number | undefined,
+    limit: number,
+    byteBudget: number,
+  ): Promise<Array<{ seq: number; role: "user" | "assistant"; text: string | null; bytes: number }>>;
   getItems(sessionId: string, opts?: GetItemsOptions): Promise<Item[]>;
   turnRoomSources(tenant: Tenant, sessionId: string, turnId: string): Promise<ScopeId[]>;
   appendDelivery(writer: SessionWriter, item: NewItem): Promise<boolean>;

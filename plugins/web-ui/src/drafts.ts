@@ -36,7 +36,7 @@ function loadDrafts(): Map<string, Draft> {
   try {
     const parsed: unknown = JSON.parse(raw ?? "[]");
     if (Array.isArray(parsed)) {
-      for (const entry of parsed.slice(-DRAFTS_CAP)) {
+      for (const entry of parsed.slice(-2 * DRAFTS_CAP)) {
         if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
         cache.set(entry[0], {
           text: entry[1],
@@ -44,6 +44,7 @@ function loadDrafts(): Map<string, Draft> {
           ...(entry[3] === true ? { generated: true } : {}),
         });
       }
+      trimDrafts(cache);
     }
   } catch {
     void 0;
@@ -150,9 +151,20 @@ function writeDraft(key: string, draft: Draft): void {
   drafts.delete(key);
   if (draft.text.trim() || draft.regular) {
     drafts.set(key, draft);
-    while (drafts.size > DRAFTS_CAP) drafts.delete(drafts.keys().next().value as string);
+    trimDrafts(drafts);
   }
   schedulePersist();
+}
+
+function trimDrafts(drafts: Map<string, Draft>): void {
+  const withText: string[] = [];
+  const withoutText: string[] = [];
+  for (const [key, draft] of drafts) {
+    (draft.text.trim() ? withText : withoutText).push(key);
+  }
+  for (const group of [withText, withoutText]) {
+    for (const key of group.slice(0, Math.max(0, group.length - DRAFTS_CAP))) drafts.delete(key);
+  }
 }
 
 export function clearDraft(key: string): void {

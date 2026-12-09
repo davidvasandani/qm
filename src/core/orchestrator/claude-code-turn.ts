@@ -134,13 +134,16 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
     let historySizeLimited = false;
+    const markHistorySizeLimited = () => {
+      historySizeLimited = true;
+    };
     let historyFlagged = false;
     let historyDeferred = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, session.id, priorUser?.seq, signal),
+          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal, markHistorySizeLimited),
           input.text,
           promptBudget,
           async (messages) => {
@@ -187,9 +190,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             return screened.allowed;
           },
           enforceScreen ? screenChars : Infinity,
-          () => {
-            historySizeLimited = true;
-          },
+          markHistorySizeLimited,
         ),
       signal,
     );
