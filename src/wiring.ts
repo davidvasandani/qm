@@ -1556,9 +1556,7 @@ export function buildApp(
     ...(configDefault ? { defaultModelId: configDefault } : {}),
     prepareProviderKeys: refreshModels,
     resolveProviderKeys: resolveCompanyProviderKeys,
-    ...(!legacyClaudeOAuthEnabled()
-      ? { resolveAnthropicForRoute: directModelCredentials.resolveAnthropicForRoute }
-      : {}),
+    resolveAnthropicForRoute: directModelCredentials.resolveAnthropicForRoute,
     ownProviders: ownModelProviders,
     ...(gatewayTransport ? { modelGateway: gatewayTransport } : {}),
     companyModelId: (id: string) => companyModelId(id, directProviderAvailability),
