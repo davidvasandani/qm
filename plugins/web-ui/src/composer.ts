@@ -2147,12 +2147,17 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     wasGenerated: boolean,
   ): void {
     const messages = agent.state.messages;
-    const last = messages[messages.length - 1] as
-      { role?: string; sendBlocked?: string; errorMessage?: string; runId?: string } | undefined;
+    const last = messages[messages.length - 1] as AssistantWork | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
       if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId)))
-        saveDraft(sentFromThread, text, wasGenerated, last.sendBlocked.startsWith("claude_code_"));
+        saveDraft(
+          sentFromThread,
+          text,
+          wasGenerated,
+          last.sendBlocked.startsWith("claude_code_"),
+          last.recoveredAttachments,
+        );
       return;
     }
     messages.pop();
@@ -2164,7 +2169,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     renderList();
     const typedSince = composerState.draft.trim();
     composerState.draft = !typedSince || typedSince === text ? text : `${text}\n${composerState.draft}`;
-    const { kept, note } = mergeStagedAttachments(attachments, composerState.attachments);
+    const retryable = last.recoveredAttachments?.map(recoveredAttachment) ?? attachments;
+    const { kept, note } = mergeStagedAttachments(retryable, composerState.attachments);
     composerState.attachments = kept;
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
     if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);

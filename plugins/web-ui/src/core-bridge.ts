@@ -597,6 +597,7 @@ export type AssistantWork = AssistantMessage & {
   interruptedRunId?: string;
   sendBlocked?:
     "pending_approval" | "resend" | "claude_code_route_changed" | "claude_code_expired" | "claude_code_unsent";
+  recoveredAttachments?: CoreAttachment[];
   sendFailed?: "attachments";
   droppedAttachmentIds?: string[];
   continuing?: string;
@@ -1470,6 +1471,7 @@ async function drive(
   onSendIssues?: SendIssueObserver,
 ): Promise<void> {
   const gen = beginSubmit(slot);
+  let uploadedReferences: CoreAttachment[] = [];
   const partial = baseAssistant(model);
   const work: WorkBlock = { status: "thinking", activity: [] };
   (partial as AssistantWork).work = work;
@@ -1480,6 +1482,7 @@ async function drive(
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
     const { text, attachments, idempotencyKey, issues, droppedIds, retryable } = await latestUserTurn(agent);
+    uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
       work.status = "failed";
       work.finishedAt = Date.now();
@@ -1531,8 +1534,11 @@ async function drive(
     work.finishedAt = Date.now();
     notify();
     const refusal = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : undefined;
-    if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal))
-      (partial as AssistantWork).sendBlocked = "claude_code_route_changed";
+    if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal)) {
+      const blocked = partial as AssistantWork;
+      blocked.sendBlocked = "claude_code_route_changed";
+      if (uploadedReferences.length) blocked.recoveredAttachments = uploadedReferences;
+    }
     if (e instanceof TypeError) {
       const errorMessage = "Message wasn’t sent. Check your connection and try again.";
       const message = latestUserMessage(agent);
