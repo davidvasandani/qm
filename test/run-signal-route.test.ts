@@ -381,9 +381,9 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
   assert.equal((await pend(fifoRun.id)).length, 0);
   const errThread = `web:web-eve:${crypto.randomUUID()}`;
   const errRun = await finishRun(errThread);
+  built.app.turn = async (r, o) => (r.text === "e1" ? Promise.reject(new Error("e1 boom")) : turn(r, o));
   await steer(errRun.id, errThread, "e1");
   await steer(errRun.id, errThread, "e2");
-  built.app.turn = async (r, o) => (r.text === "e1" ? Promise.reject(new Error("e1 boom")) : turn(r, o));
   await assert.rejects(replay(errRun.id), /e1 boom/);
   assert.deepEqual(
     [
