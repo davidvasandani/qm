@@ -25,6 +25,7 @@ import {
   companyModelId,
   THINKING_LEVELS,
   modelServiceable,
+  hasPendingAnthropicRoute,
   resolveModel,
   type ModelProviderAvailability,
 } from "../model/pi-models.ts";
@@ -180,20 +181,11 @@ export async function runtimeConfigBody(
       offered.push(choice.modelId);
   }
   const selectedModelId = requested?.modelId ?? effective.modelId;
-  if (
-    offered.includes(selectedModelId) &&
-    resolveModel(selectedModelId)?.provider === "anthropic" &&
-    !managedKeys.anthropic
-  ) {
+  if (offered.includes(selectedModelId) && hasPendingAnthropicRoute(selectedModelId, managedKeys)) {
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
     managedKeys = classifyAvailability(managedKeys, anthropic);
   }
-  const pendingBilling = (id: string) =>
-    managedKeys.anthropicClassificationPending &&
-    !managedKeys.anthropic &&
-    resolveModel(id)?.provider === "anthropic" &&
-    prefersDirectProvider(id, true);
-  let models = serviceableModelIds(offered, managedKeys).filter((id) => !pendingBilling(id));
+  let models = serviceableModelIds(offered, managedKeys).filter((id) => !hasPendingAnthropicRoute(id, managedKeys));
   if (authorizeChoice) {
     for (const id of models.slice()) {
       const subscriptionId = codexSubscriptionModelId(id);
@@ -373,20 +365,23 @@ export async function turnModelRefusal(
   let pickerModels: string[];
   try {
     const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
+    const classifyForTurn = async () => {
+      const classification = await deps.modelCredentials?.classifyPendingAnthropic?.();
+      if (providers) providers = classifyAvailability(providers, classification);
+      return classification ?? null;
+    };
+    let classification: ReturnType<typeof classifyForTurn> | undefined;
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
       availability: async () => providers!,
-      classifyPendingAnthropic: async () => {
-        const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
-        if (providers) providers = classifyAvailability(providers, anthropic);
-        return anthropic ?? null;
-      },
+      classifyPendingAnthropic: () => (classification ??= classifyForTurn()),
     };
     const picker = async () => {
-      const choice =
-        requested.modelId || !providers?.anthropicClassificationPending
-          ? requested
-          : { ...requested, modelId: (await resolved).modelId };
+      let choice = requested;
+      if (!requested.modelId && providers?.anthropicClassificationPending) {
+        choice = { ...requested, modelId: (await resolved).modelId };
+        if (hasPendingAnthropicRoute(choice.modelId!, providers)) await modelCredentials?.classifyPendingAnthropic();
+      }
       return runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope, undefined, undefined, choice);
     };
     [runtime, { models: pickerModels }] = await Promise.all([resolved, picker()]);
@@ -394,11 +389,7 @@ export async function turnModelRefusal(
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;
   }
-  if (
-    providers?.anthropicClassificationPending &&
-    resolveModel(runtime.modelId)?.provider === "anthropic" &&
-    prefersDirectProvider(runtime.modelId, true)
-  )
+  if (hasPendingAnthropicRoute(runtime.modelId, providers))
     return "QM could not establish the Anthropic credential’s billing route.";
   if (providers && !modelServiceable(runtime.modelId, providers))
     return "that model isn't available on this deployment (its provider isn't configured)";

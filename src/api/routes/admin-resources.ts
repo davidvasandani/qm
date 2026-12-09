@@ -12,6 +12,7 @@ import {
   fastModeModelIds,
   modelSupported,
   modelServiceable,
+  hasPendingAnthropicRoute,
   resolveModel,
   resolveEmbeddingModel,
   embeddingModelCatalog,
@@ -485,7 +486,7 @@ export const ADMIN_RESOURCES: readonly AdminResource[] = [
       if (!modelId) await ctx.deps.config.setRuntimeSelection(scope, null);
       else {
         if (!modelSupported(modelId)) return { error: `model ${modelId} is not supported` };
-        if (!modelServiceable(modelId, managedKeys))
+        if (hasPendingAnthropicRoute(modelId, managedKeys) || !modelServiceable(modelId, managedKeys))
           return {
             error: `model ${modelId} isn't serviceable on this deployment: its provider key is not configured`,
           };
@@ -540,7 +541,7 @@ export const ADMIN_RESOURCES: readonly AdminResource[] = [
       if (purpose && fastMode === true && !fastModeModelIds().includes(modelId))
         return { error: `fast mode is not supported by ${modelId}` };
       const managedKeys = await ctx.deps.modelCredentials.availability(resolveModel(modelId)?.provider === "anthropic");
-      if (!modelServiceable(modelId, managedKeys))
+      if (hasPendingAnthropicRoute(modelId, managedKeys) || !modelServiceable(modelId, managedKeys))
         return {
           error: `model ${modelId} isn't serviceable on this deployment: its provider key is not configured`,
         };

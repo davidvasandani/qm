@@ -397,6 +397,15 @@ export interface ModelProviderAvailability {
   codexOAuth?: boolean;
 }
 
+export function hasPendingAnthropicRoute(id: string, providers?: ModelProviderAvailability): boolean {
+  return (
+    providers?.anthropicClassificationPending === true &&
+    !providers.anthropic &&
+    !isGatewayModelId(id) &&
+    resolveModel(id)?.provider === "anthropic"
+  );
+}
+
 export function modelServiceable(id: string, providers: ModelProviderAvailability): boolean {
   if (isGatewayModelId(id)) return Boolean(resolveGatewayModel(id) && providers.modelIds?.has(id));
   const provider = resolveModel(id)?.provider;
