@@ -124,7 +124,7 @@ import {
 import { turnDeliveryProvenance } from "../delivery/delivery-store.ts";
 import type { DirectoryStore, DirectoryMember } from "../directory/directory-store.ts";
 import { resolveEnvironmentId } from "../environments/environment-store.ts";
-import type { SessionWriter } from "../sessions/session-store.ts";
+import type { ApprovedChatInput, SessionWriter } from "../sessions/session-store.ts";
 import { ChatRouteConflict, contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
 import {
   recordPromptBody,
@@ -1163,8 +1163,13 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         ...(input.ephemeral ? { ephemeral: true as const } : {}),
         ...(input.fireAndForget ? { fireAndForget: true as const } : {}),
       };
-      const applyClaudeCodeApprovals = (session: Session, writer: SessionWriter) => {
+      const applyClaudeCodeApprovals = (
+        session: Session,
+        writer: SessionWriter,
+        approvedChatInput?: ApprovedChatInput,
+      ) => {
         const turn: ApprovalDecisionTurn = {
+          approvedChatInput,
           deps,
           input,
           actor,

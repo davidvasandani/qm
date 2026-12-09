@@ -24,7 +24,12 @@ import {
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
 import { claudeCodeDisplayReply, type Item } from "../../sessions/items.ts";
-import { ChatRouteConflict, sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
+import {
+  ChatRouteConflict,
+  sessionPrivacyLockKey,
+  type ApprovedChatInput,
+  type SessionWriter,
+} from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
@@ -56,7 +61,11 @@ interface ClaudeCodeTurn {
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;
   bindScreenSession: (sessionId: string) => Promise<void>;
-  applyApprovals: (session: Session, writer: SessionWriter) => Promise<TurnResult | undefined>;
+  applyApprovals: (
+    session: Session,
+    writer: SessionWriter,
+    approvedChatInput?: ApprovedChatInput,
+  ) => Promise<TurnResult | undefined>;
   classifyHistory: (
     payload: string,
     sessionId: string,
@@ -124,6 +133,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
   };
   let userSaved = !!priorUser;
+  let approvedInput: ApprovedChatInput | undefined;
   try {
     if (!(await whilePrivate(async () => true))) {
       return {
@@ -216,26 +226,31 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "QM could not screen earlier messages for Claude Code.",
       };
     await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
+    approvedInput = {
+      message: {
+        kind: "UserMessage",
+        author: actorId,
+        text: pgTextSafe(input.text),
+        body: { speakerId: actorId, model: CLAUDE_CODE_MODEL },
+      },
+    };
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
-      const outcome = await applyApprovals(session, writer);
+      const outcome = await whilePrivate(() =>
+        applyApprovals(session, writer, input.approval?.approved && !priorUser ? approvedInput : undefined),
+      );
+      if (outcome === null)
+        return {
+          status: "refused",
+          sessionId: session.id,
+          ...(!priorUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+          reason: "Claude Code requires a private personal chat.",
+        };
       if (outcome) return outcome;
     }
     const user =
       priorUser ??
-      (await whilePrivate(() =>
-        deps.sessions.append(
-          { ...writer, claudeCodeChat: true },
-          {
-            kind: "UserMessage",
-            author: actorId,
-            text: pgTextSafe(input.text),
-            body: {
-              speakerId: actorId,
-              model: CLAUDE_CODE_MODEL,
-            },
-          },
-        ),
-      ));
+      approvedInput.saved ??
+      (await whilePrivate(() => deps.sessions.append({ ...writer, claudeCodeChat: true }, approvedInput!.message)));
     if (!user)
       return {
         status: "refused",
@@ -341,6 +356,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       sourceAssistantEntrySeq: answer.seq,
     };
   } catch (error) {
+    userSaved ||= !!approvedInput?.saved;
     if (error instanceof ChatRouteConflict)
       return {
         status: "refused",

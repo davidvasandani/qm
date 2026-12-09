@@ -34,6 +34,11 @@ interface ContextWindow {
   totalItems: number;
 }
 
+export interface ApprovedChatInput {
+  message: NewItem<"UserMessage">;
+  saved?: Item;
+}
+
 export class ChatRouteConflict extends Error {
   constructor(message = "Start a regular chat to use a persona.") {
     super(message);
@@ -481,7 +486,11 @@ export interface SessionStore {
   appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]>;
   appendEdit(writer: SessionWriter, edit: NewItem<"Retraction">, replaces: number): Promise<Item | null>;
   saveHeldInput(writer: SessionWriter, claudeCode: boolean, id: string, record: PendingApprovalRecord): Promise<void>;
-  consumeApprovalAndAppend(writer: SessionWriter, item: NewItem<"ElicitationResponse">): Promise<Item | null>;
+  consumeApprovalAndAppend(
+    writer: SessionWriter,
+    item: NewItem<"ElicitationResponse">,
+    input?: ApprovedChatInput,
+  ): Promise<Item | null>;
   appendCopies(writer: SessionWriter, items: readonly Item[]): Promise<Item[]>;
   claudeCodeHistoryPage(
     tenant: Tenant,

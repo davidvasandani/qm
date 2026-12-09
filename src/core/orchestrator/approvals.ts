@@ -1,3 +1,4 @@
+import type { ApprovedChatInput } from "../../sessions/session-store.ts";
 import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeApprovalDigest } from "../../model/claude-code-scope.ts";
 import type { ApprovedToolCall, SteeredApproval } from "../../agent/agent.ts";
@@ -355,6 +356,7 @@ export async function createApprovalLedger(turn: {
 }
 
 export interface ApprovalDecisionTurn {
+  approvedChatInput?: ApprovedChatInput;
   deps: OrchestratorDeps;
   input: OrchestratorInput;
   actor: OrchestratorInput["actor"];
@@ -401,7 +403,9 @@ export function createApprovalDecisions(turn: ApprovalDecisionTurn) {
       },
     };
     if (claudeCodeInput) {
-      const recorded = await withManagedRosterVersion(() => deps.sessions.consumeApprovalAndAppend(writer, entry));
+      const recorded = await withManagedRosterVersion(() =>
+        deps.sessions.consumeApprovalAndAppend(writer, entry, decided.approved ? turn.approvedChatInput : undefined),
+      );
       if (!recorded) return false;
       await mirrorRunActivity(recorded);
       return true;
