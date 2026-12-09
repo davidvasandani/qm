@@ -274,7 +274,7 @@ export function createTurnMethods(
           status: "refused",
           reason: "External Slack requests require their current authenticated source context.",
         };
-      await deps.refreshModels?.();
+      if (!options.ownerClaudeCode || !isClaudeCodeModel(req.model)) await deps.refreshModels?.();
       await deps.identity.refresh();
       const personNames = createPersonNames({ users: deps.users });
       const withStoredNames = async (people: Principal[]): Promise<Principal[]> => {

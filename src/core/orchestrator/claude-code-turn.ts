@@ -133,17 +133,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const standingGuidance = await guidance();
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
-    let historySizeLimited = false;
-    const markHistorySizeLimited = () => {
-      historySizeLimited = true;
-    };
+    let historyReadLimited = false;
+    let historyScreenLimited = false;
     let historyFlagged = false;
     let historyDeferred = false;
     const screenChars = deps.securityScreener?.singlePayloadChars ?? MAX_SCREEN_CHARS;
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal, markHistorySizeLimited),
+          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal, () => {
+            historyReadLimited = true;
+          }),
           input.text,
           promptBudget,
           async (messages) => {
@@ -190,7 +190,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             return screened.allowed;
           },
           enforceScreen ? screenChars : Infinity,
-          markHistorySizeLimited,
+          () => {
+            historyScreenLimited = true;
+          },
         ),
       signal,
     );
@@ -298,7 +300,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
-    if (historySizeLimited)
+    if (historyReadLimited)
+      reply = `QM omitted some earlier messages because they did not fit within the transcript byte limit.\n\n${reply}`;
+    if (historyScreenLimited)
       reply = `QM omitted some earlier messages because they did not fit within one screening request.\n\n${reply}`;
     if (historyFlagged) reply = `QM omitted some earlier messages that did not pass screening.\n\n${reply}`;
     if (historyDeferred)

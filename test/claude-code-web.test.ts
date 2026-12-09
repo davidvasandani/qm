@@ -900,7 +900,10 @@ try {
   assert.deepEqual(boundedPage, [{ seq: oversizedReply.seq, role: "assistant", text: null, bytes: 1_200_001 }]);
   const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
   assert.equal(shortFollowUp.result?.status, "ok");
-  assert.match(shortFollowUp.result.reply ?? "", /omitted some earlier messages because they did not fit/);
+  assert.match(
+    shortFollowUp.result.reply ?? "",
+    /omitted some earlier messages because they did not fit within the transcript byte limit/,
+  );
   assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
 
   const slowHistoryThread = claimThread();
