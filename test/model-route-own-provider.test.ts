@@ -93,7 +93,7 @@ test(
       let reads = 0;
       let prepared = false;
       const otherKeysStarted = Promise.withResolvers<void>();
-      const aliases: Record<string, string> = {};
+      const aliases: Record<string, string> = key ? { [claude]: claude } : {};
       const models = createModelRoutes({
         modelGateway: {
           url: "http://gateway.invalid",
@@ -103,7 +103,8 @@ test(
         },
         async prepareProviderKeys() {
           await Promise.resolve();
-          aliases[claude] = claude;
+          if (key) delete aliases[claude];
+          else aliases[claude] = claude;
           prepared = true;
         },
         async resolveAnthropicForRoute() {
