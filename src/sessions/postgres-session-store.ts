@@ -464,6 +464,13 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
         await client.query("DELETE FROM session_llm_requests WHERE session_id = $1", [sessionId]);
         await client.query("DELETE FROM participants WHERE session_id = $1", [sessionId]);
         await client.query("DELETE FROM session_pins WHERE session_id = $1", [sessionId]);
+        const approvalsForSession = `tenant_id = ${TENANT} AND lower(json->>'sessionId') = lower($1)`;
+        if (
+          (await client.query(`SELECT 1 FROM approvals WHERE ${approvalsForSession} LIMIT 1`, [sessionId])).rowCount
+        ) {
+          await bumpDurableMapVersion(client, "approvals");
+          await client.query(`DELETE FROM approvals WHERE ${approvalsForSession}`, [sessionId]);
+        }
         await client.query("DELETE FROM sessions WHERE id = $1", [sessionId]);
       });
     },

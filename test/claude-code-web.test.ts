@@ -477,6 +477,22 @@ try {
   );
   assert.deepEqual(await refusedHiddenCleanup.json(), { deleted: true });
   assert.equal(await built.runs.get(refusedHidden.id), null);
+  const discardedHeldThread = claimThread();
+  const discardedHeld = await post("alice", {
+    threadRef: discardedHeldThread,
+    text: "!security-risk",
+    ephemeral: true,
+  }).then(waitFor);
+  const discardedHeldId = discardedHeld.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(discardedHeldId);
+  assert.ok(await built.approvals.get(discardedHeldId));
+  const discardHeld = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedHeldThread)}`, {
+    method: "DELETE",
+    headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+  });
+  assert.deepEqual(await discardHeld.json(), { deleted: true });
+  assert.equal(await built.approvals.get(discardedHeldId), null);
+
   const heldHiddenThread = claimThread();
   const heldHidden = await post("alice", {
     threadRef: heldHiddenThread,
