@@ -1066,3 +1066,41 @@ test("a queued steer retains its recovery token after acknowledgement", async ()
     await h.close();
   }
 });
+
+test("a late Hidden Chat cleanup failure leaves the next composer alone", async () => {
+  const cleanup = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/ephemeral") return Response.json({ reserved: true });
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      if (path.startsWith("/api/ephemeral?") && init?.method === "DELETE") {
+        started.resolve();
+        return cleanup.promise;
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const hidden = conversation.newTemporaryChat();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    await conversation.composer.submit("Discard me");
+    assert.notEqual(conversation.newChat(), hidden);
+    await started.promise;
+    cleanup.resolve(Response.json({ error: "The old chat cleanup failed" }, { status: 503 }));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(conversation.composer.state.error, "");
+  } finally {
+    cleanup.resolve(Response.json({ deleted: true }));
+    await h.close();
+  }
+});

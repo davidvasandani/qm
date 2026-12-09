@@ -73,7 +73,10 @@ export interface DecisionQuestion {
 export class GatewayDecisionBudgetError extends Error {}
 export type InvokeGatewayDecision = <T>(invoke: () => Promise<T>) => Promise<T>;
 
-export type RecordGatewayDecisionUsage = (inputTokens: number) => Promise<void>;
+export type RecordGatewayDecisionUsage = (
+  inputTokens: number,
+  usage?: { model: string; servedModel?: string; outputTokens: number },
+) => Promise<void>;
 
 export interface DecisionBackend {
   choose(input: {

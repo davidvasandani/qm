@@ -187,7 +187,10 @@ export type ReplyCheckFactory = (context: {
   input: string;
   turn: DecisionTurn;
   classifyMeteredProviders?: boolean;
-}) => Promise<{ enforce: boolean; requiresMetered?: boolean; usesMetered?: boolean; check: ReplyCheck } | undefined>;
+}) => Promise<
+  | { enforce: boolean; requiresMetered?: boolean; usesMetered?: boolean; check: ReplyCheck; observe?: ReplyCheck }
+  | undefined
+>;
 
 export function createReplyCheck(
   store: (Pick<DecisionStore, "rules"> & Partial<Pick<DecisionStore, "providers">>) | undefined,
@@ -201,13 +204,19 @@ export function createReplyCheck(
       ? await store?.providers?.(context.turn.tenant, [...new Set(rules.map((rule) => rule.model.provider))])
       : undefined;
     const metered = new Set(providers?.filter((provider) => !provider.baseUrl).map((provider) => provider.id));
-    return {
-      enforce: rules.some((rule) => rule.mode === "enforce"),
-      usesMetered: metered.size > 0,
-      requiresMetered: rules.some((rule) => rule.mode === "enforce" && metered.has(rule.model.provider)),
-      check: async (draft, allowMetered = true) => {
-        const selected = providers
-          ? rules.filter((rule) => allowMetered || !metered.has(rule.model.provider))
+    const enforcedRules = rules.filter((rule) => rule.mode === "enforce");
+    const enforce = enforcedRules.length > 0;
+    const enforcedGroups = new Set(enforcedRules.map(classifierKey));
+    const deferred =
+      context.classifyMeteredProviders && enforce
+        ? rules.filter((rule) => !enforcedGroups.has(classifierKey(rule)))
+        : [];
+    const immediate = deferred.length ? rules.filter((rule) => enforcedGroups.has(classifierKey(rule))) : rules;
+    const check =
+      (candidates: readonly DecisionRule[], selectRules: boolean): ReplyCheck =>
+      async (draft, allowMetered = true) => {
+        const selected = selectRules
+          ? candidates.filter((rule) => allowMetered || !metered.has(rule.model.provider))
           : undefined;
         const verdict = (
           await decide("turn_end", turnEndState({ ...context, guidance, reply: draft }), context.turn, selected)
@@ -219,7 +228,13 @@ export function createReplyCheck(
               message: verdict.message,
             }
           : undefined;
-      },
+      };
+    return {
+      enforce,
+      usesMetered: metered.size > 0,
+      requiresMetered: enforcedRules.some((rule) => metered.has(rule.model.provider)),
+      check: check(immediate, !!providers || deferred.length > 0),
+      ...(deferred.length ? { observe: check(deferred, true) } : {}),
     };
   };
 }

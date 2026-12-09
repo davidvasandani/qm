@@ -16,6 +16,7 @@ import {
   type DecisionRule,
   parseDecisionProvider,
   type DecisionProvider,
+  type RecordGatewayDecisionUsage,
 } from "../src/decisions/decisions.ts";
 import { createDecisionBackend } from "../src/decisions/providers.ts";
 import { withModelRequestContext } from "../src/model/request-context.ts";
@@ -191,7 +192,7 @@ test("runHook: highest-probability option decides; observe rules never act; erro
 const ask = (
   backend: ReturnType<typeof createDecisionBackend>,
   model: { provider: string; model: string },
-  recordGatewayUsage?: (tokens: number) => Promise<void>,
+  recordGatewayUsage?: RecordGatewayDecisionUsage,
   invokeGateway?: InvokeGatewayDecision,
 ) =>
   backend
@@ -278,7 +279,8 @@ test("decision dispatch checks a gateway budget against the selected endpoint", 
 
 test("gateway provider sends the native typesafe body and records gateway decision tokens", async () => {
   const { calls, fetchImpl } = capture({
-    usage: { prompt_tokens: 125 },
+    model: "served/model",
+    usage: { prompt_tokens: 125, completion_tokens: 17 },
     choices: [
       {
         message: {
@@ -294,16 +296,21 @@ test("gateway provider sends the native typesafe body and records gateway decisi
     fetch: fetchImpl,
   });
   const context = { sessionId: "session-1", actorId: "U1", scopeId: "channel:C1", origin: "cron" as const };
-  const chargedTokens: number[] = [];
+  const charges: Array<{ tokens: number; usage: Parameters<RecordGatewayDecisionUsage>[1] }> = [];
   assert.deepEqual(
     await withModelRequestContext(context, () =>
-      ask(backend, { provider: "gw", model: "example/decision-model" }, async (tokens) => {
-        chargedTokens.push(tokens);
+      ask(backend, { provider: "gw", model: "example/decision-model" }, async (tokens, usage) => {
+        charges.push({ tokens, usage });
       }),
     ),
     { yes: 0.8, no: 0.2 },
   );
-  assert.deepEqual(chargedTokens, [125]);
+  assert.deepEqual(charges, [
+    {
+      tokens: 125,
+      usage: { model: "example/decision-model", servedModel: "served/model", outputTokens: 17 },
+    },
+  ]);
   assert.equal(calls[0]!.url, "http://gateway:8080/chat/completions");
   assert.deepEqual(calls[0]!.headers, {
     "content-type": "application/json",
@@ -771,6 +778,49 @@ test("the reply check is armed only when a turn_end rule is active, enforces onl
     undefined,
   );
   assert.equal(guidanceReads, 4, "guidance is not read when no rule is active");
+});
+
+test("Claude Code defers distinct observer classifiers until enforced reply checking is complete", async () => {
+  const { createDecisionHooks, createReplyCheck } = await import("../src/decisions/hooks.ts");
+  const required = guidanceCheck();
+  const groupedObserver = { ...required, id: "grouped-observer", mode: "observe" as const };
+  const deferredObserver = {
+    ...groupedObserver,
+    id: "deferred-observer",
+    model: { ...required.model, model: "another-model" },
+  };
+  const rules = [deferredObserver, groupedObserver, required];
+  const calls: string[][] = [];
+  const store = { rules: async () => rules, providers: async () => PROVIDERS };
+  const check = await createReplyCheck(
+    store,
+    createDecisionHooks(
+      store as never,
+      {
+        async choose({ questions }) {
+          const ids = Object.keys(questions);
+          calls.push(ids);
+          return Object.fromEntries(ids.map((id) => [id, { ok: 1, table: 0, unfinished: 0 }]));
+        },
+      },
+      { record: () => {} } as never,
+    ),
+  )({
+    classifyMeteredProviders: true,
+    guidance: async () => "",
+    input: "Test",
+    turn: { tenant, scopeLabel: personalScope("a") },
+  });
+  assert.ok(check?.enforce);
+  assert.ok(check.observe);
+  await check.check("First draft");
+  await check.check("Revised draft");
+  assert.deepEqual(calls, [
+    [groupedObserver.id, required.id],
+    [groupedObserver.id, required.id],
+  ]);
+  await check.observe("Final reply");
+  assert.deepEqual(calls.at(-1), [deferredObserver.id]);
 });
 
 test("wildcard persona options validate, expand, and fall back to onError on lookup failure", async () => {

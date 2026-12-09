@@ -232,6 +232,13 @@ export interface ModelUtilities {
     purpose?: ModelRequestPurpose,
   ): Promise<string | undefined>;
   screenSecurity?(input: ScreenSecurityInput): Promise<SecurityScreenVerdict | undefined>;
+  prepareSecurityScreen?(): Promise<
+    | {
+        metered: boolean;
+        classify(input: ScreenSecurityInput): Promise<SecurityScreenVerdict | undefined>;
+      }
+    | undefined
+  >;
   pickAckEmoji?(text: string, candidates: readonly string[]): Promise<string | undefined>;
   generateTitle?(transcript: string): Promise<string | undefined>;
   summarizeApproval?(command: string, reason: string, purpose?: string): Promise<string | undefined>;

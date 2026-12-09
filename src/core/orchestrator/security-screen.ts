@@ -171,20 +171,25 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           signal,
         });
       }
+      const prepare = context.chargeMeteredScreening ? deps.agent.prepareSecurityScreen : undefined;
+      const prepared = await prepare?.();
+      if (prepare && !prepared) return { verdict: unscreenedVerdict() };
+      const classify = prepared?.classify ?? model!;
+      const metered = prepared?.metered !== false;
       const screenMetered = async (): Promise<Screened | undefined> => {
         signal.throwIfAborted();
-        if (await context.meteredSpendBlock?.()) return { verdict: unscreenedVerdict() };
-        const meteredBudget = context.chargeMeteredScreening ? deps.budget : undefined;
+        if (metered && (await context.meteredSpendBlock?.())) return { verdict: unscreenedVerdict() };
+        const meteredBudget = metered && context.chargeMeteredScreening ? deps.budget : undefined;
         if (meteredBudget && !(await meteredBudget.check(tenant, actorId)).allowed)
           return { verdict: unscreenedVerdict() };
         signal.throwIfAborted();
         const recordedCosts: Promise<boolean>[] = [];
-        const verdict = await model!({
+        const verdict = await classify({
           payload: request ? JSON.stringify({ request, payload }) : payload,
           signal,
           recordModelCall: (rec) => {
             const cost = estimateCostUsd(rec.inputTokens);
-            if (meteredBudget || context.recordMeteredScopeSpend)
+            if (metered && (meteredBudget || context.recordMeteredScopeSpend))
               recordedCosts.push(
                 Promise.allSettled([
                   (meteredBudget?.recordRequired ?? meteredBudget?.record)?.call(meteredBudget, tenant, actorId, cost),
@@ -195,7 +200,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
                   return !failed;
                 }),
               );
-            else if (!observe) void deps.budget?.record(tenant, actorId, cost);
+            else if (!observe && !context.chargeMeteredScreening) void deps.budget?.record(tenant, actorId, cost);
           },
           ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
         });
@@ -203,7 +208,9 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           return { verdict: unscreenedVerdict() };
         return verdict ? { verdict } : undefined;
       };
-      return context.serialMeteredCheck ? context.serialMeteredCheck(screenMetered, signal) : screenMetered();
+      return metered && context.serialMeteredCheck
+        ? context.serialMeteredCheck(screenMetered, signal)
+        : screenMetered();
     };
 
     const attempt = async (): Promise<{ requestId: string; result: Screened | undefined }> => {

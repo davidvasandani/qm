@@ -1,6 +1,8 @@
 import type { ReplyVerdict } from "../../agent/agent.ts";
 import { GatewayDecisionBudgetError, type InvokeGatewayDecision } from "../../decisions/decisions.ts";
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
+import { resolveModel } from "../../model/pi-models.ts";
+import { piUsageToCallUsage } from "../../model/model-runtime.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
@@ -61,7 +63,7 @@ interface ClaudeCodeTurn {
   guidance: ReturnType<typeof turnGuidance>;
   meteredSpendBlock?: () => Promise<string | undefined>;
   serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
-  recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
+  recordMeteredScopeSpend?: (tokens: number, costUsd?: number) => Promise<void> | undefined;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
     session: Session,
@@ -290,15 +292,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             invokeGateway,
             ...(deps.budget || recordMeteredScopeSpend
               ? {
-                  recordGatewayUsage: async (tokens: number) => {
+                  recordGatewayUsage: async (tokens, usage) => {
+                    const model =
+                      (usage?.servedModel ? resolveModel(usage.servedModel) : undefined) ??
+                      (usage ? resolveModel(usage.model) : undefined);
+                    const output = usage?.outputTokens ?? 0;
+                    const cost = model
+                      ? piUsageToCallUsage({ input: tokens, output }, model, false, undefined)!.costUsd
+                      : estimateCostUsd(tokens + output);
                     const charges = await Promise.allSettled([
-                      (deps.budget?.recordRequired ?? deps.budget?.record)?.call(
-                        deps.budget,
-                        tenant,
-                        actorId,
-                        estimateCostUsd(tokens),
-                      ),
-                      recordMeteredScopeSpend?.(tokens),
+                      (deps.budget?.recordRequired ?? deps.budget?.record)?.call(deps.budget, tenant, actorId, cost),
+                      recordMeteredScopeSpend?.(tokens, cost),
                     ]);
                     const failed = charges.find((charge) => charge.status === "rejected");
                     if (failed) throw failed.reason;
@@ -414,12 +418,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reply = pgTextSafe(await ask(prompt));
       }
     }
-    if (replyCheck && !replyCheck.enforce)
-      void withAbort(async () => {
-        const block = await replyCheckBudgetBlock();
-        signal.throwIfAborted();
-        await replyCheck.check(reply, !block);
-      }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
     const historyNotice = [
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
@@ -446,6 +444,13 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         sessionId: session.id,
         reason: "Claude Code requires a private personal chat.",
       };
+    const observeReply = replyCheck?.enforce ? replyCheck.observe : replyCheck?.check;
+    if (observeReply)
+      void withAbort(async () => {
+        const block = await replyCheckBudgetBlock();
+        signal.throwIfAborted();
+        await observeReply(reply, !block);
+      }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
     return {
       status: "ok",
       sessionId: session.id,

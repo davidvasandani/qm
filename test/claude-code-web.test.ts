@@ -146,20 +146,23 @@ try {
   });
   let screeningCalls = 0;
   const mockAgent = createMockAgent();
+  let subscriptionScreening = false;
+  const screenSecurity: NonNullable<typeof mockAgent.screenSecurity> = async (screen) => {
+    screeningCalls++;
+    if (screen.payload.includes("!metered-budget-retry")) {
+      screen.recordModelCall({ model: "test", inputTokens: 10_000_000_000, entryCount: 1 });
+      return undefined;
+    }
+    if (screen.payload.includes("!scope-spend-screen"))
+      screen.recordModelCall({ model: "test", inputTokens: 10_000, entryCount: 1 });
+    return mockAgent.screenSecurity!(screen);
+  };
   const built = buildApp(config, {
     agent: {
       ...mockAgent,
       generateTitle: async () => "Shared conversation summary",
-      screenSecurity: async (screen) => {
-        screeningCalls++;
-        if (screen.payload.includes("!metered-budget-retry")) {
-          screen.recordModelCall({ model: "test", inputTokens: 10_000_000_000, entryCount: 1 });
-          return undefined;
-        }
-        if (screen.payload.includes("!scope-spend-screen"))
-          screen.recordModelCall({ model: "test", inputTokens: 10_000, entryCount: 1 });
-        return mockAgent.screenSecurity!(screen);
-      },
+      screenSecurity,
+      prepareSecurityScreen: async () => ({ metered: !subscriptionScreening, classify: screenSecurity }),
     },
     canClaimRuns: () => claimRuns,
     decisionBackend: {
@@ -1554,6 +1557,15 @@ try {
     const refusedScreen = await post("alice", { threadRef: claimThread() }).then(waitFor);
     assert.equal(refusedScreen.result?.refusalKind, "claude_code_unsent");
     assert.equal(screeningCalls, callsBeforeScopeCap);
+    subscriptionScreening = true;
+    const screenedWithSubscription = await post("alice", {
+      threadRef: claimThread(),
+      text: "!scope-spend-screen",
+    }).then(waitFor);
+    assert.ok(screeningCalls > callsBeforeScopeCap);
+    assert.equal(await scopeSpend(), spendAfterScreen);
+    assert.equal(screenedWithSubscription.result?.status, built.decisions ? "refused" : "ok");
+    subscriptionScreening = false;
     if (built.decisions) {
       const decisionsBeforeScopeCap = checks;
       const refusedCheck = await post("alice", { approved: true }, `/api/approvals/${approvalAtScopeCap}`).then(
@@ -1564,6 +1576,7 @@ try {
       assert.ok(await built.app.getApproval(approvalAtScopeCap, "alice"));
     }
   } finally {
+    subscriptionScreening = false;
     await built.config.setSpendLimit(personalScope("alice"), null);
   }
   const failedCapRead = t.mock.method(built.config, "getSpendLimitDurable", async () => {

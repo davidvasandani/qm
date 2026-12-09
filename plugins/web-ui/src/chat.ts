@@ -597,14 +597,17 @@ export function createChatSurface(
     if (!chatState.ephemeral || !chatState.threadRef) return;
     const hasSent = (chatState.agent?.state.messages.length ?? 0) > 0 || chatState.sessionId !== null;
     if (hasSent) {
-      if (chatState.agent) {
-        discardedHiddenAgents.add(chatState.agent);
-        ctx.composer.clearHiddenQueuedRuns(chatState.agent);
+      const { agent, threadRef } = chatState;
+      if (agent) {
+        discardedHiddenAgents.add(agent);
+        ctx.composer.clearHiddenQueuedRuns(agent);
       }
-      ctx.composer.setQueuedRuns(chatState.threadRef, []);
-      void deleteEphemeralSession(chatState.threadRef, keepalive).catch((error: unknown) => {
+      ctx.composer.setQueuedRuns(threadRef, []);
+      void deleteEphemeralSession(threadRef, keepalive).catch((error: unknown) => {
+        reportHandledError("web:hidden_chat_discard", error);
+        if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
         ctx.composer.state.error = errMessage(error, "Could not confirm Hidden Chat discard.");
-        drawActiveChat(chatState.agent);
+        drawActiveChat(agent);
       });
     }
   }

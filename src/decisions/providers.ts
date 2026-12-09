@@ -199,13 +199,24 @@ export function createDecisionBackend(opts: {
         signal.throwIfAborted();
         const body = await postJson(send, url.toString(), auth, request, signal);
         if (!provider.baseUrl && recordGatewayUsage) {
-          const usage = body.usage as { prompt_tokens?: unknown; input_tokens?: unknown } | undefined;
+          const usage = body.usage as
+            | { prompt_tokens?: unknown; input_tokens?: unknown; completion_tokens?: unknown; output_tokens?: unknown }
+            | undefined;
           const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
+          const output = usage?.completion_tokens ?? usage?.output_tokens;
           try {
             await recordGatewayUsage(
               typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
                 ? tokens
                 : countTokens(JSON.stringify(request)),
+              {
+                model: model.model,
+                ...(typeof body.model === "string" ? { servedModel: body.model } : {}),
+                outputTokens:
+                  typeof output === "number" && Number.isFinite(output) && output >= 0
+                    ? output
+                    : countTokens(JSON.stringify(body.choices ?? body.output ?? body)),
+              },
             );
           } catch (error) {
             swallow("decision provider: record gateway usage", error);

@@ -1,3 +1,4 @@
+import { isClaudeSubscriptionToken } from "../model/claude-subscription.ts";
 import {
   applyFastSpeed,
   buildModelRuntime,
@@ -365,6 +366,40 @@ export function createAgent(opts?: AgentOptions): Agent {
   const servable = routes.servable;
   const sessionRoute = routes.session;
   const utilityRoute = (modelId?: string) => routes.utility(modelId, currentModelRequestContext().personalKeys);
+  const prepareSecurityScreen: NonNullable<Agent["prepareSecurityScreen"]> = async () => {
+    const route = await utilityRoute();
+    if (!route) return undefined;
+    const modelProvider = String(route.model.provider);
+    const metered =
+      route.billing === "model_gateway" ||
+      (modelProvider !== "openai-codex" &&
+        !(modelProvider === "anthropic" && isClaudeSubscriptionToken(route.keys.anthropic)));
+    return {
+      metered,
+      async classify({ payload, signal, recordModelCall, recordLlmRequest }) {
+        const systemPrompt = SECURITY_SCREEN_SYSTEM_PROMPT;
+        recordModelCall({
+          model: route.modelId,
+          inputTokens: countTokens(systemPrompt) + countTokens(payload),
+          entryCount: 1,
+        });
+        await recordLlmRequest?.({
+          turnSeq: null,
+          step: SECURITY_SCREEN_STEP,
+          model: route.modelId,
+          promptEnvelope: { system: systemPrompt, messages: [{ role: "user", content: payload }] },
+          truncated: false,
+        });
+        return parseSecurityScreenVerdict(
+          await oneShot("pi-security-screen", route.model, route.keys, systemPrompt, payload, {
+            signal,
+            modelGateway: route.gateway,
+            purpose: "security_screen",
+          }),
+        );
+      },
+    };
+  };
   const fallbackRoute = routes.fallback;
   const tempDirPrefix = opts?.tempDirPrefix ?? "pi";
   const captureRequests = opts?.captureRequests ?? true;
@@ -1218,32 +1253,13 @@ export function createAgent(opts?: AgentOptions): Agent {
       });
     },
 
-    async screenSecurity({ payload, signal, recordModelCall, recordLlmRequest }) {
-      const systemPrompt = SECURITY_SCREEN_SYSTEM_PROMPT;
+    prepareSecurityScreen,
+
+    async screenSecurity(input) {
       try {
-        const route = await utilityRoute();
-        if (!route) return undefined;
-        recordModelCall({
-          model: route.modelId,
-          inputTokens: countTokens(systemPrompt) + countTokens(payload),
-          entryCount: 1,
-        });
-        await recordLlmRequest?.({
-          turnSeq: null,
-          step: SECURITY_SCREEN_STEP,
-          model: route.modelId,
-          promptEnvelope: { system: systemPrompt, messages: [{ role: "user", content: payload }] },
-          truncated: false,
-        });
-        return parseSecurityScreenVerdict(
-          await oneShot("pi-security-screen", route.model, route.keys, systemPrompt, payload, {
-            signal,
-            modelGateway: route.gateway,
-            purpose: "security_screen",
-          }),
-        );
-      } catch (e) {
-        swallow("pi: security screen", e);
+        return await (await prepareSecurityScreen())?.classify(input);
+      } catch (error) {
+        swallow("pi: security screen", error);
         return undefined;
       }
     },

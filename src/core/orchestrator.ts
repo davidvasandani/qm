@@ -1017,7 +1017,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             }
           : undefined;
       const recordMeteredScopeSpend = claudeCode
-        ? (tokens: number) => deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, estimateCostUsd(tokens))
+        ? (tokens: number, cost = estimateCostUsd(tokens)) =>
+            deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, cost)
         : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
