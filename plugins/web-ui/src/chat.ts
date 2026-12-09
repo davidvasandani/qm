@@ -1475,8 +1475,13 @@ export function createChatSurface(
     }
     const tracked = new Set(trackedQueueIds(threadRef));
     const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
-    if (chatState.checkingDraft && active.recovery) {
+    if (chatState.checkingDraft && active.queued) {
+      const submission = chatState.checkingDraft;
       chatState.checkingDraft = undefined;
+      if (!active.recovery) {
+        ctx.composer.state.error = "Could not confirm whether this message was sent. Review your draft before sending.";
+        ctx.composer.restoreUnmatchedSend(submission, false);
+      }
       drawActiveChat(agent);
     }
     const unsaved = new Set<string>();

@@ -1108,6 +1108,35 @@ test("an unsent queued Hidden Chat message returns to the open composer only", a
   }
 });
 
+test("a core without run recovery lets the user review a retained draft", async () => {
+  const text = "Check this uncertain send";
+  const token = "send:old-core";
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/runs/active?")) return Response.json({ runId: null, run: null });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    localStorage.setItem("web-ui:drafts", JSON.stringify([[SESSION.threadRef, text, null, null, null, null, token]]));
+    const conversation = h.visibleConversation();
+    conversation.newChat(undefined, SESSION.threadRef);
+    await settle(() => conversation.composer.state.draft === text);
+    assert.equal(conversation.composer.state.draft, text);
+    assert.match(conversation.composer.state.error, /review your draft/i);
+    assert.ok(!h.requests.includes("/api/turn"));
+    assert.ok(localStorage.getItem("web-ui:drafts")?.includes(token));
+  } finally {
+    await h.close();
+  }
+});
+
 test("reloading while a submitted message is still pending keeps its retained draft", async () => {
   const thread = "web:tester:994fde33-4199-4e89-a59c-a81ae5b503d8";
   const token = "send:6c7142e5-c8f4-4e01-972e-4161eb5fc4fc";

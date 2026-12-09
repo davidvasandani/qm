@@ -189,6 +189,50 @@ test("runHook: highest-probability option decides; observe rules never act; erro
   assert.equal(failClosed.decisive?.action, "block");
 });
 
+test("a reply-check budget failure cancels undispatched groups and waits for settlement", async () => {
+  const started = Promise.withResolvers<void>();
+  const aborted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const backend: DecisionBackend = {
+    async choose({ model, questions, signal }) {
+      if (model.model === "in-flight") {
+        signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+        started.resolve();
+        await release.promise;
+        return Object.fromEntries(Object.keys(questions).map((id) => [id, { yes: 0, no: 1 }]));
+      }
+      await started.promise;
+      throw new GatewayDecisionBudgetError("cap reached");
+    },
+  };
+  const promise = runHook(
+    tenant,
+    [injection({ id: "in-flight", model: { provider: "gw", model: "in-flight" } }), injection()],
+    "tool_response",
+    "state",
+    backend,
+    new AbortController().signal,
+    undefined,
+    (run) => run(),
+  );
+  await aborted.promise;
+  try {
+    assert.equal(
+      await Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(resolve, 20, false))]),
+      false,
+    );
+  } finally {
+    release.resolve();
+  }
+  const result = await promise;
+  assert.match(result.budgetError?.message ?? "", /cap reached/);
+  assert.deepEqual(
+    result.results.map(({ ruleId }) => ruleId),
+    ["in-flight", "injection"],
+  );
+  assert.match(result.results[1]?.error ?? "", /cap reached/);
+});
+
 const ask = (
   backend: ReturnType<typeof createDecisionBackend>,
   model: { provider: string; model: string },

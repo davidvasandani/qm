@@ -144,7 +144,7 @@ export function createDecisionHooks(
         active = rules.filter((r) => !hasWildcardPersona(r));
       }
     }
-    const { results } = await runHook(
+    const { results, budgetError } = await runHook(
       turn.tenant,
       active,
       hook,
@@ -156,6 +156,7 @@ export function createDecisionHooks(
     );
     results.push(...failed);
     for (const result of results) auditDecision(audit, hook, result, turn);
+    if (budgetError) throw budgetError;
     const confidence = (r: DecisionResult) => (r.error ? -1 : (r.probabilities[r.option] ?? 0));
     return results.filter((r) => r.mode === "enforce").sort((a, b) => confidence(b) - confidence(a));
   };

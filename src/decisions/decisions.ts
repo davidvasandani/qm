@@ -374,7 +374,10 @@ export async function runHook(
   signal: AbortSignal,
   recordGatewayUsage?: RecordGatewayDecisionUsage,
   invokeGateway?: InvokeGatewayDecision,
-): Promise<{ decisive?: DecisionResult; results: DecisionResult[] }> {
+): Promise<{ decisive?: DecisionResult; results: DecisionResult[]; budgetError?: GatewayDecisionBudgetError }> {
+  const cancel = invokeGateway ? new AbortController() : undefined;
+  const checkSignal = cancel ? AbortSignal.any([signal, cancel.signal]) : signal;
+  let budgetError: GatewayDecisionBudgetError | undefined;
   const groups = new Map<string, DecisionRule[]>();
   for (const rule of rules.filter((r) => r.hook === hook)) {
     const key = classifierKey(rule);
@@ -382,7 +385,16 @@ export async function runHook(
   }
   const results = (
     await Promise.all(
-      [...groups.values()].map((g) => runGroup(tenant, g, state, backend, signal, recordGatewayUsage, invokeGateway)),
+      [...groups.values()].map(async (group) => {
+        try {
+          return await runGroup(tenant, group, state, backend, checkSignal, recordGatewayUsage, invokeGateway);
+        } catch (error) {
+          if (!(error instanceof GatewayDecisionBudgetError)) throw error;
+          budgetError ??= error;
+          cancel?.abort();
+          return group.map((rule) => settle(rule, error));
+        }
+      }),
     )
   ).flat();
   const confident = DECISION_HOOK_POINTS[hook].decide === "most_confident";
@@ -395,5 +407,5 @@ export async function runHook(
     if (result.mode !== "enforce") continue;
     if (!decisive || weight(result) > weight(decisive)) decisive = result;
   }
-  return { ...(decisive ? { decisive } : {}), results };
+  return { ...(decisive ? { decisive } : {}), results, ...(budgetError ? { budgetError } : {}) };
 }
