@@ -334,6 +334,25 @@ test("gateway provider sends the native typesafe body and records gateway decisi
   );
 });
 
+test("a dispatched gateway reply check records an estimate when its response cannot be read", async () => {
+  const { calls, fetchImpl } = capture("not a decision response");
+  const backend = createDecisionBackend({
+    providers: () => PROVIDERS,
+    gateway: { url: "http://gateway:8080/", apiKey: "gk", apiKeyHeader: "api-key", actorKey: "test-actor-key" },
+    credential: async () => null,
+    fetch: fetchImpl,
+  });
+  const charges: number[] = [];
+  await assert.rejects(
+    ask(backend, { provider: "gw", model: "example/decision-model" }, async (tokens) => {
+      charges.push(tokens);
+    }),
+    /non-object JSON body/i,
+  );
+  assert.equal(calls.length, 1);
+  assert.ok(charges[0]! > 0);
+});
+
 test("decisions protocol calls the Decisions API and reads its probability array", async () => {
   const { calls, fetchImpl } = capture({
     answers: [

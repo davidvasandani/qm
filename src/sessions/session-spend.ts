@@ -96,7 +96,7 @@ export function createSessionSpend(deps: {
     return rows.map(rowToSpendRow);
   }
 
-  async function refreshTenantSpend(): Promise<void> {
+  async function refreshTenantSpend(tenant: Tenant): Promise<void> {
     const started = Date.now();
     await withPgTransaction(await pool(), async (client) => {
       const changed = await client.query(
@@ -135,10 +135,22 @@ export function createSessionSpend(deps: {
             Number(day) * DAY_MS,
             (Number(day) + 1) * DAY_MS,
           ]);
+          const report = jsonbStringify(rows.rows);
           await client.query(
             `INSERT INTO session_spend_days(day, rows, updated_at) VALUES ($1, $2, $3)
                ON CONFLICT (tenant_id, day) DO UPDATE SET rows = EXCLUDED.rows, updated_at = EXCLUDED.updated_at`,
-            [day, jsonbStringify(rows.rows), updatedAt],
+            [day, report, updatedAt],
+          );
+          await client.query("DELETE FROM session_scope_spend_days WHERE tenant_id = $1 AND day = $2", [
+            tenant.id,
+            day,
+          ]);
+          await client.query(
+            `INSERT INTO session_scope_spend_days (tenant_id, scope_id, day, cost_usd)
+             SELECT $1, r.scope_id, $2, COALESCE(sum(r.cost_usd), 0)
+             FROM jsonb_to_recordset($3::jsonb) AS r(scope_id text, cost_usd double precision)
+             GROUP BY r.scope_id`,
+            [tenant.id, day, report],
           );
         });
       } catch (error) {
@@ -166,7 +178,7 @@ export function createSessionSpend(deps: {
     async scopeSpend(tenant, scope, range) {
       const [row] = await db.forTenant(tenant).q(
         `WITH completed_days AS MATERIALIZED (
-          SELECT c.day, c.rows FROM session_spend_days c
+          SELECT c.day FROM session_spend_days c
           WHERE c.tenant_id = $1 AND c.day >= $3::bigint / 86400000 AND c.day < $4::bigint / 86400000
             AND NOT EXISTS (
               SELECT 1 FROM session_spend_dirty d
@@ -176,9 +188,8 @@ export function createSessionSpend(deps: {
           SELECT day FROM generate_series($3 / 86400000, ($5::bigint - 1) / 86400000) day
           WHERE day NOT IN (SELECT day FROM completed_days)
         ), charges AS (
-          SELECT false AS today, (r.value->>'cost_usd')::double precision AS cost_usd
-          FROM completed_days c CROSS JOIN LATERAL jsonb_array_elements(c.rows) r
-          WHERE r.value->>'scope_id' = $2
+          SELECT false AS today, s.cost_usd
+          FROM completed_days c JOIN session_scope_spend_days s ON s.tenant_id = $1 AND s.scope_id = $2 AND s.day = c.day
           UNION ALL
           SELECT r.created_at >= $4 AS today,
             ${usageCost("COALESCE(spend_usage_json(r.usage_json), r.usage_json::jsonb)")} AS cost_usd
@@ -231,7 +242,10 @@ export function createSessionSpend(deps: {
     },
 
     async refreshSpendRollup() {
-      await claimThenBind(() => claimRows(db, "claim_dirty_spend"), refreshTenantSpend);
+      await claimThenBind(
+        () => claimRows(db, "claim_dirty_spend"),
+        (_id, tenant) => refreshTenantSpend(tenant),
+      );
     },
   };
 }

@@ -3571,6 +3571,13 @@ CREATE TABLE public.session_pins (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL
 );
 
+CREATE TABLE public.session_scope_spend_days (
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    scope_id text NOT NULL,
+    day bigint NOT NULL,
+    cost_usd double precision NOT NULL
+);
+
 CREATE TABLE public.session_shares (
     id text NOT NULL,
     json jsonb NOT NULL,
@@ -4298,6 +4305,9 @@ ALTER TABLE ONLY public.session_mailbox
 ALTER TABLE ONLY public.session_pins
     ADD CONSTRAINT session_pins_pkey PRIMARY KEY (tenant_id, id);
 
+ALTER TABLE ONLY public.session_scope_spend_days
+    ADD CONSTRAINT session_scope_spend_days_pkey PRIMARY KEY (tenant_id, scope_id, day);
+
 ALTER TABLE ONLY public.session_shares
     ADD CONSTRAINT session_shares_pkey PRIMARY KEY (tenant_id, id);
 
@@ -4722,6 +4732,8 @@ CREATE INDEX session_mailbox_wake_fold ON public.session_mailbox USING hash (low
 CREATE INDEX session_mailbox_wake_unicode ON public.session_mailbox USING btree (id) WHERE ((json ->> 'wake'::text) ~ '[^\x01-\x7f]'::text);
 
 CREATE INDEX session_pins_by_session ON public.session_pins USING btree (session_id, created_at);
+
+CREATE INDEX session_scope_spend_days_by_tenant_day ON public.session_scope_spend_days USING btree (tenant_id, day);
 
 CREATE INDEX session_shares_inbound_id ON public.session_shares USING btree (id);
 
@@ -5634,6 +5646,8 @@ ALTER TABLE public.session_mailbox ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.session_pins ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE public.session_scope_spend_days ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.session_shares ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.session_spend_days ENABLE ROW LEVEL SECURITY;
@@ -5944,6 +5958,8 @@ CREATE POLICY tenant_isolation ON public.session_mailbox USING ((tenant_id = pub
 
 CREATE POLICY tenant_isolation ON public.session_pins USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
+CREATE POLICY tenant_isolation ON public.session_scope_spend_days USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
+
 CREATE POLICY tenant_isolation ON public.session_shares USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
 CREATE POLICY tenant_isolation ON public.session_spend_days USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
@@ -6121,3 +6137,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0074-m
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-report-metered-check-spend-by-time', 'fee32ed55769cfb44af3469ec1c457eb75c1e98ac99bc0c3b4fe003d4b679c09');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-metered-check-output-tokens', '2ee645534642157a4c6cde1b6d2b7ada3097fde61633b7726e69e35fe7c11e7a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-invalidate-scope-spend-days-for-moved-sessions', 'efa7ab0dba2092a82b96b212fa346aa93d5adb8a237700e25c6e9c826d97124a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-index-completed-spend-by-scope', '311149ee50f63c6465cf12814012797a09d9d1b36cb81ddcdde1e9dcddb47441');

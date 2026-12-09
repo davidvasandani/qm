@@ -76,14 +76,18 @@ async function postJson(
   headers: Record<string, string>,
   body: unknown,
   signal: AbortSignal,
+  onDispatch?: () => void,
 ) {
-  const response = await fetchImpl(url, {
+  signal.throwIfAborted();
+  const pending = fetchImpl(url, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
     redirect: "error",
     signal,
   });
+  onDispatch?.();
+  const response = await pending;
   const text = await readCapped(response);
   if (!response.ok) throw new Error(`classifier HTTP ${response.status}: ${text.slice(0, 300)}`);
   return parseJson(text);
@@ -196,34 +200,47 @@ export function createDecisionBackend(opts: {
       url.pathname = posix.join(url.pathname, wire.path);
       const request = wire.request(model.model, questions, state);
       const requestDecision = async () => {
-        signal.throwIfAborted();
-        const body = await postJson(send, url.toString(), auth, request, signal);
-        if (!provider.baseUrl && recordGatewayUsage) {
-          const usage = body.usage as
-            | { prompt_tokens?: unknown; input_tokens?: unknown; completion_tokens?: unknown; output_tokens?: unknown }
-            | undefined;
-          const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
-          const output = usage?.completion_tokens ?? usage?.output_tokens;
-          try {
-            await recordGatewayUsage(
-              typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
-                ? tokens
-                : countTokens(JSON.stringify(request)),
-              {
-                model: model.model,
-                ...(typeof body.model === "string" ? { servedModel: body.model } : {}),
-                outputTokens:
-                  typeof output === "number" && Number.isFinite(output) && output >= 0
-                    ? output
-                    : countTokens(JSON.stringify(body.choices ?? body.output ?? body)),
-              },
-            );
-          } catch (error) {
-            swallow("decision provider: record gateway usage", error);
-            if (invokeGateway) throw new GatewayDecisionBudgetError("QM could not record metered reply-check usage.");
+        let dispatched = false;
+        let body: Record<string, unknown> | undefined;
+        try {
+          body = await postJson(send, url.toString(), auth, request, signal, () => {
+            dispatched = true;
+          });
+          return body;
+        } finally {
+          if (dispatched && !provider.baseUrl && recordGatewayUsage) {
+            const usage = body?.usage as
+              | {
+                  prompt_tokens?: unknown;
+                  input_tokens?: unknown;
+                  completion_tokens?: unknown;
+                  output_tokens?: unknown;
+                }
+              | undefined;
+            const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
+            const output = usage?.completion_tokens ?? usage?.output_tokens;
+            try {
+              await recordGatewayUsage(
+                typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+                  ? tokens
+                  : countTokens(JSON.stringify(request)),
+                {
+                  model: model.model,
+                  ...(typeof body?.model === "string" ? { servedModel: body.model } : {}),
+                  outputTokens:
+                    typeof output === "number" && Number.isFinite(output) && output >= 0
+                      ? output
+                      : body
+                        ? countTokens(JSON.stringify(body.choices ?? body.output ?? body))
+                        : 0,
+                },
+              );
+            } catch (error) {
+              swallow("decision provider: record gateway usage", error);
+              if (invokeGateway) throw new GatewayDecisionBudgetError("QM could not record metered reply-check usage.");
+            }
           }
         }
-        return body;
       };
       const body = !provider.baseUrl && invokeGateway ? await invokeGateway(requestDecision) : await requestDecision();
       const answers = wire.answers(body);
