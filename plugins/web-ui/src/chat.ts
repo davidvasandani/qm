@@ -591,14 +591,18 @@ export function createChatSurface(
     connectedConnectors.clear();
   }
 
+  const discardedHiddenAgents = new WeakSet<Agent>();
+
   function cleanupEphemeral(keepalive = false): void {
     if (!chatState.ephemeral || !chatState.threadRef) return;
     const hasSent = (chatState.agent?.state.messages.length ?? 0) > 0 || chatState.sessionId !== null;
-    if (hasSent)
+    if (hasSent) {
+      if (chatState.agent) discardedHiddenAgents.add(chatState.agent);
       void deleteEphemeralSession(chatState.threadRef, keepalive).catch((error: unknown) => {
         ctx.composer.state.error = errMessage(error, "Could not confirm Hidden Chat discard.");
         drawActiveChat(chatState.agent);
       });
+    }
   }
 
   function newTemporaryChat(): string {
@@ -942,7 +946,10 @@ export function createChatSurface(
       ...(chatState.ephemeral
         ? {
             ephemeral: true,
-            discardIfDetached: () => agent !== chatState.agent || threadRef !== chatState.threadRef,
+            discardIfDetached: () =>
+              agent !== chatState.agent ||
+              threadRef !== chatState.threadRef ||
+              (agent !== null && discardedHiddenAgents.has(agent)),
             ...(threadRef && !chatState.sessionId
               ? { reserveEphemeral: () => reserveEphemeralSession(threadRef) }
               : {}),
@@ -1044,10 +1051,16 @@ export function createChatSurface(
     drawActiveChat();
   });
   const onPageHide = () => cleanupEphemeral(true);
+  const onPageShow = (event: PageTransitionEvent) => {
+    const agent = chatState.agent;
+    if (event.persisted && chatState.ephemeral && agent && discardedHiddenAgents.has(agent)) newTemporaryChat();
+  };
   window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
 
   function dispose(): void {
     window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("pageshow", onPageShow);
     syncSubagentRowsRefresh(null);
     redrawHooks.delete(redrawForConnector);
     stopAvatarWatch();

@@ -134,3 +134,19 @@ test("the reaper leaves an expired lease of a tenant that is not serving alone",
   assert.ok(reaped.includes(`thread:${serving}`));
   assert.ok(!reaped.includes(`thread:${parked}`));
 });
+
+test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alone", { skip }, async () => {
+  const sessions = createPostgresSessionStore(url);
+  for (const tenantId of [serving, parked]) {
+    const ref = `discarded:${tenantId}`;
+    await withTenant(tenantId, async (tenant) => {
+      await runtime.runs.enqueue({ sessionId: ref, request: { ...turn(ref), ephemeral: true } });
+      await sessions.recordEphemeralDiscard(tenant, ref);
+    });
+  }
+  assert.equal(await sessions.reapDiscardedEphemeralRuns(10), 1);
+  const repaired = await owner.query(
+    "SELECT tenant_id::text AS tenant_id FROM runs WHERE session_id LIKE 'discarded:%'",
+  );
+  assert.deepEqual(repaired.rows, [{ tenant_id: parked }]);
+});

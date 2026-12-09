@@ -437,6 +437,7 @@ CREATE FUNCTION public.claim_discarded_ephemeral_run_candidates(lim integer) RET
       WHERE (SELECT has_table_privilege(
         COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'SELECT'
       )) AND r.status IN ('pending', 'done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
+        AND r.tenant_id IN (SELECT qm_serving_tenants())
       ORDER BY d.discarded_at, r.id LIMIT $1
     $_$;
 
@@ -6079,3 +6080,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0064-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0065-index-ephemeral-admission-expiry', '1e1834c5fba1667fe1efd2758fbd2bb4466f2ffb3eefe9300556baddd8b690fb');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0066-reap-ephemeral-admissions', 'de153ad14df07b4185165738de44688df8aeed5e0424ce5d09b6da1df721ba61');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0067-reap-pending-discarded-ephemeral-runs', 'f0dbc9515143c60132d5a8fdc5ce9734621591c5fcb2fe7f6b4508dcc9c6102e');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0068-limit-discarded-run-sweep-to-serving-tenants', 'bdf01e7073bbb66a3b5bcdfade1b6b89df1f74209fc5ba25d5dcf405991ab37a');

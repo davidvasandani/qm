@@ -863,3 +863,45 @@ test("reopening a Hidden Chat keeps recovery out of browser draft storage", asyn
     await h.close();
   }
 });
+
+test("a Hidden Chat reservation arriving after pagehide cannot resume the send", async () => {
+  const reservation = Promise.withResolvers<Response>();
+  const preparing = Promise.withResolvers<void>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/ephemeral" && init?.method === "POST") {
+        preparing.resolve();
+        return reservation.promise;
+      }
+      if (path.startsWith("/api/ephemeral?")) return Response.json({ deleted: true });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const thread = conversation.newTemporaryChat();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    const sending = conversation.composer.submit("message that must remain discarded");
+    await preparing.promise;
+    window.dispatchEvent(new Event("pagehide"));
+    reservation.resolve(Response.json({ reserved: true }));
+    await sending;
+    assert.ok(!h.requests.includes("/api/turn"));
+    assert.equal(h.requests.filter((path) => path.startsWith("/api/ephemeral?")).length, 2);
+    const restored = Object.assign(new Event("pageshow"), { persisted: true });
+    window.dispatchEvent(restored);
+    assert.notEqual(conversation.state.threadRef, thread);
+    assert.equal(conversation.state.ephemeral, true);
+  } finally {
+    reservation.resolve(Response.json({ reserved: true }));
+    await h.close();
+  }
+});
