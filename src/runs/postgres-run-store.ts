@@ -36,11 +36,15 @@ export function createPostgresRunStore(
   opts?: {
     maxClaims?: number;
     claudeCodeTenant?: string;
+    claudeCodeMaxAgeMs?: number;
     privacy?: Parameters<typeof withPrivateClaudeCodeSession>[0];
   },
 ): PostgresRuntime {
   const maxClaims = opts?.maxClaims ?? Number.POSITIVE_INFINITY;
   const claudeCodeTenant = opts?.claudeCodeTenant ?? null;
+  const claudeCodeMaxAgeMs = opts?.claudeCodeMaxAgeMs;
+  const claudeCreatedAfter = (now: number): number | null =>
+    claudeCodeTenant && claudeCodeMaxAgeMs !== undefined ? Math.floor(now - claudeCodeMaxAgeMs) : null;
   const privacy = opts?.privacy;
 
   const pg = createPgPool(connectionString);
@@ -131,13 +135,22 @@ export function createPostgresRunStore(
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
              AND CASE WHEN qm_run_uses_claude_code(candidate.request)
-               THEN candidate.tenant_id=$6::uuid AND qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
+               THEN candidate.tenant_id=$6::uuid AND ($7::bigint IS NULL OR candidate.created_at > $7)
+                 AND qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
            attempts=attempts+1, started_at=COALESCE(started_at,$3)
          FROM picked WHERE runs.id = picked.id RETURNING runs.*`,
-        [now + ttlMs, workerId, now, target.runId ?? null, target.limit ?? 1, claudeCodeTenant],
+        [
+          now + ttlMs,
+          workerId,
+          now,
+          target.runId ?? null,
+          target.limit ?? 1,
+          claudeCodeTenant,
+          claudeCreatedAfter(now),
+        ],
       );
       return rows.map(rowToRun);
     } catch (err) {
@@ -183,12 +196,17 @@ export function createPostgresRunStore(
 
     async claim(workerId, ttlMs, limit = 1) {
       const now = Date.now();
-      const claimed = await claimRows(pg, "claim_runs", [now + ttlMs, workerId, now, limit, claudeCodeTenant]).catch(
-        (err: unknown) => {
-          if (isUniqueViolation(err)) return [];
-          throw err;
-        },
-      );
+      const claimed = await claimRows(pg, "claim_runs", [
+        now + ttlMs,
+        workerId,
+        now,
+        limit,
+        claudeCodeTenant,
+        claudeCreatedAfter(now),
+      ]).catch((err: unknown) => {
+        if (isUniqueViolation(err)) return [];
+        throw err;
+      });
       return loaded(async () => claimed);
     },
     claimById: async (runId, workerId, ttlMs) => (await claim(workerId, ttlMs, { runId }))[0] ?? null,

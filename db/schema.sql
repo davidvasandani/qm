@@ -1020,6 +1020,13 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
     $_$;
 
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT * FROM public.claim_runs($1, $2, $3, $4, $5, NULL::bigint)
+    $_$;
+
+CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$
@@ -1041,6 +1048,7 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
         FROM runs pending
         WHERE pending.tenant_id=$5 AND $5=ANY(serving_ids)
           AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          AND ($6 IS NULL OR pending.created_at > $6)
           AND pending.retry_after <= $3 AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(pending, $3, false))
           AND qm_claude_code_slot_available($5, true)
         ORDER BY pending.claim_priority, pending.created_at, pending.seq LIMIT 1
@@ -1057,6 +1065,7 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
             SELECT candidate.tenant_id, candidate.id FROM runs candidate
             WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
               AND candidate.retry_after <= $3 AND qm_run_uses_claude_code(candidate.request)
+              AND ($6 IS NULL OR candidate.created_at > $6)
               AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
             FOR UPDATE SKIP LOCKED
           )
@@ -6080,3 +6089,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0065-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0066-reap-ephemeral-admissions', 'de153ad14df07b4185165738de44688df8aeed5e0424ce5d09b6da1df721ba61');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0067-reap-pending-discarded-ephemeral-runs', 'f0dbc9515143c60132d5a8fdc5ce9734621591c5fcb2fe7f6b4508dcc9c6102e');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0068-limit-discarded-run-sweep-to-serving-tenants', 'bdf01e7073bbb66a3b5bcdfade1b6b89df1f74209fc5ba25d5dcf405991ab37a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0069-respect-claude-code-queue-expiry', '54f97aa72709bef96b11cad5bc9f91444bb2324ad8ff8ad2045ba6a5147701db');

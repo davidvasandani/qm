@@ -52,6 +52,40 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       sessionId,
     ]);
 
+  it("workers skip expired Claude Code work before the reaper settles it", async () => {
+    const maxAgeMs = 60_000;
+    const claimant = createPostgresRunStore(db.appDatabaseUrl, {
+      claudeCodeTenant: A,
+      claudeCodeMaxAgeMs: maxAgeMs,
+    });
+    try {
+      const [expired, regular, fresh] = await withTenant(A, async () =>
+        Promise.all([
+          claimant.runs.enqueue({ sessionId: "expired-cli", request: { ...turn(A), model: "claude-code" } }),
+          claimant.runs.enqueue({ sessionId: "old-regular", request: turn(A) }),
+          claimant.runs.enqueue({ sessionId: "fresh-cli", request: { ...turn(A), model: "claude-code" } }),
+        ]),
+      );
+      await db.owner.q("UPDATE runs SET created_at = $1 WHERE id = ANY($2::text[])", [
+        Date.now() - maxAgeMs - 1_000,
+        [expired.run.id, regular.run.id],
+      ]);
+      assert.equal(await withTenant(A, () => claimant.runs.claimById(expired.run.id, "targeted", 60_000)), null);
+      const claimed = await claimant.runs.claim("batch", 60_000, 5);
+      assert.deepEqual(new Set(claimed.map(({ id }) => id)), new Set([regular.run.id, fresh.run.id]));
+      await withTenant(A, async () => {
+        assert.equal((await claimant.runs.get(expired.run.id))?.status, "pending");
+        for (const run of claimed) await claimant.runs.complete(run.id, run.leaseToken!, { status: "silent" });
+      });
+      await claimant.runs.reapExpired({ maxAgeMs });
+      await withTenant(A, async () => {
+        assert.equal((await claimant.runs.get(expired.run.id))?.result?.refusalKind, "claude_code_expired");
+      });
+    } finally {
+      await claimant.close();
+    }
+  });
+
   it("one worker claims both tenants' runs in the same session id and runs each under its own tenant", async () => {
     await withTenant(A, () => store.runs.enqueue({ sessionId: "w", request: turn(A), maxAttempts: 1 }));
     await withTenant(B, () => store.runs.enqueue({ sessionId: "w", request: turn(B), maxAttempts: 1 }));
