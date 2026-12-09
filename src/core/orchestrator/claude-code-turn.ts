@@ -117,9 +117,15 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     storedSession ?? (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
     withPrivateClaudeCodeSession(deps, tenant.id, session.id, scopeId, actorId, signal, fn);
+  let userSaved = !!priorUser;
   try {
     if (!(await whilePrivate(async () => true))) {
-      return { status: "refused", sessionId: session.id, reason: "Claude Code requires a private personal chat." };
+      return {
+        status: "refused",
+        sessionId: session.id,
+        ...(!userSaved ? { refusalKind: "claude_code_route_changed" as const } : {}),
+        reason: "Claude Code requires a private personal chat.",
+      };
     }
     const writer: SessionWriter = {
       sessionId: session.id,
@@ -234,8 +240,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       return {
         status: "refused",
         sessionId: session.id,
+        refusalKind: "claude_code_route_changed",
         reason: "Claude Code requires a private personal chat.",
       };
+    userSaved = true;
     if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
     if (!session.title && !session.ephemeral) await titleSession(session);
     const ask = (prompt: string) =>
@@ -346,6 +354,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     return {
       status: "refused",
       sessionId: session.id,
+      ...(!userSaved ? { refusalKind: "claude_code_unsent" as const } : {}),
       reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
     };
   }

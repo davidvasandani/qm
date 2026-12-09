@@ -2293,6 +2293,7 @@ export function buildApp(
     resolution,
     config: configStore,
     defaultTurnWallClockMs: config.turnWallClockMs,
+    runMaxAgeMs: config.runMaxAgeMs,
     userModelCredentials,
     brandingDefault: config.brandingDefault,
     surfaces,

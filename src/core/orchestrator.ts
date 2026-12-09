@@ -2,7 +2,7 @@ import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
-import { claudeCodeForTenant } from "../config.ts";
+import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
   claudeCodeApprovalDigest,
@@ -1061,10 +1061,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         : input.cancel;
       const wallClockMs =
         input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-      const deadline =
-        claudeCode && wallClockMs > 0
-          ? AbortSignal.timeout(Math.min(2_147_483_647, Math.ceil(wallClockMs)))
-          : undefined;
+      const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
+      const deadline = claudeCode
+        ? AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))))
+        : undefined;
       const claudeSignal = claudeCode
         ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
         : undefined;
@@ -1074,6 +1074,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         return {
           status: "refused",
           sessionId,
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
           reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
         };
       };

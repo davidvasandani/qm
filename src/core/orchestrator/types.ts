@@ -114,6 +114,7 @@ export interface OrchestratorDeps {
   resolution: ResolutionService;
   config: ScopedConfigStore;
   defaultTurnWallClockMs: number;
+  runMaxAgeMs?: number;
   userModelCredentials?: UserModelCredentialStore;
   brandingDefault?: OrgBranding;
   surfaces: SurfaceRegistry;

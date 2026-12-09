@@ -82,6 +82,7 @@ import {
   saveDraft,
   draftFullyPersisted,
   updateQueuedRecovery,
+  queuedRecoveryIds,
 } from "./drafts";
 import { canFire, FIRE_AND_FORGET, nextPaint, sentFrom } from "./fire-and-forget";
 import { tip } from "./tooltip";
@@ -2147,10 +2148,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   ): void {
     const messages = agent.state.messages;
     const last = messages[messages.length - 1] as
-      { role?: string; sendBlocked?: string; errorMessage?: string } | undefined;
+      { role?: string; sendBlocked?: string; errorMessage?: string; runId?: string } | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread) saveDraft(sentFromThread, text, wasGenerated, last.sendBlocked.startsWith("claude_code_"));
+      if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId)))
+        saveDraft(sentFromThread, text, wasGenerated, last.sendBlocked.startsWith("claude_code_"));
       return;
     }
     messages.pop();
@@ -2168,6 +2170,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);
     generatedDraft = wasGenerated;
     persistDraft(last.sendBlocked.startsWith("claude_code_"));
+    if (
+      sentFromThread &&
+      last.runId &&
+      last.sendBlocked.startsWith("claude_code_") &&
+      draftFullyPersisted(sentFromThread, composerState.draft, recoveredRefs(composerState.attachments))
+    )
+      updateQueuedRecovery(sentFromThread, [], [last.runId]);
     ctx.chat.drawActiveChat(agent);
   }
 

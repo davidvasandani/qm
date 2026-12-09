@@ -1,3 +1,4 @@
+import { updateQueuedRecovery } from "./drafts.ts";
 import { desktopTurnId, desktopTurnName, webClientSurface } from "./desktop-computer.ts";
 import { appPageTurnFields } from "./app-page.ts";
 import { CLIENT_SURFACE_HEADER } from "../../chassis/src/client-surface.ts";
@@ -1492,12 +1493,16 @@ async function drive(
     }
     if (issues.length) onSendIssues?.(issues, retryable);
 
+    const turn = turnRequestBody(threadRef, text, model?.id, getTurnOptions, { idempotencyKey, attachments });
     const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
-      ...turnRequestBody(threadRef, text, model?.id, getTurnOptions, { idempotencyKey, attachments }),
+      ...turn,
       midTurn: "queue",
     });
 
     if (submit.runId) {
+      if (turn.expectedChatRoute === "claude-code" && turn.ephemeral !== true)
+        updateQueuedRecovery(threadRef, [submit.runId]);
+      (partial as AssistantWork).runId = submit.runId;
       const userMessages = agent.state.messages.filter(
         (message) => message.role === "user" || message.role === "user-with-attachments",
       );
