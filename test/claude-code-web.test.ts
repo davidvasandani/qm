@@ -2255,33 +2255,38 @@ test(
   },
 );
 
-test("an unrecognized CLI result retains redacted stderr in the operator log", async (t) => {
+test("structured CLI errors are bounded and redacted whether the process exits zero or nonzero", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "qm-claude-diagnostic-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const bin = join(home, "claude");
-  await writeFile(
-    bin,
-    `#!${process.execPath}
-console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_error:true,errors:["fixture failure"]}));
-console.error("unexpected opaque-secret-value");
-process.exitCode = 1;
-`,
-    { mode: 0o700 },
-  );
   const warning = t.mock.method(console, "warn");
-  await assert.rejects(
-    runClaudeCode({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT }, "test", {
-      authChecked: true,
-      signal: new AbortController().signal,
-      dispatch: async (launch) => launch(),
-    }),
-    /did not complete/,
-  );
-  const failure = warning.mock.calls.find(({ arguments: [message] }) => message === "[claude-code] process failed");
-  assert.ok(failure);
-  const diagnostic = JSON.stringify(failure.arguments[1]);
-  assert.match(diagnostic, /redactedDiagnostic/);
-  assert.doesNotMatch(diagnostic, /opaque-secret-value/);
+  for (const code of [0, 1]) {
+    await writeFile(
+      bin,
+      `#!${process.execPath}
+console.log(JSON.stringify({
+  type: "result",
+  subtype: "error_during_execution",
+  is_error: true,
+  errors: ["wrapper nonpublic-value failed"],
+}));
+process.exitCode = ${code};
+`,
+      { mode: 0o700 },
+    );
+    await assert.rejects(
+      runClaudeCode({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT }, "test", {
+        authChecked: true,
+        signal: new AbortController().signal,
+        dispatch: async (launch) => launch(),
+      }),
+      /did not (complete|return a reply)/,
+    );
+    const diagnostic = JSON.stringify(warning.mock.calls.at(-1)?.arguments[1]);
+    assert.match(diagnostic, /"resultSubtype":"error_during_execution"/);
+    assert.match(diagnostic, /wrapper \[redacted\] failed/);
+    assert.doesNotMatch(diagnostic, /nonpublic-value/);
+  }
 });
 
 test(

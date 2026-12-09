@@ -227,9 +227,10 @@ async function invoke(
           if (!auth && lineBytes) recordLine("", true);
           if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && output))) {
             const spawnCode = spawnError?.code ?? cliSpawnError;
+            const result = auth ? undefined : terminalResult(output);
             const diagnostic =
               (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
-              resultDiagnostic(terminalResult(output)) ??
+              resultDiagnostic(result) ??
               cliDiagnostic(stderr);
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
@@ -237,6 +238,7 @@ async function invoke(
               signal: cliSignal ?? killedBy,
               ...(diagnostic === "unsupported CLI option" ? { rejectedOption: rejectedCliOption(stderr, args) } : {}),
               diagnostic: diagnostic ?? (output && !auth ? "CLI returned an error result" : "unclassified CLI failure"),
+              ...structuredFailure(result),
               ...(!diagnostic && stderr
                 ? {
                     redactedDiagnostic: redactedCliDiagnostic(stderr),
@@ -377,8 +379,37 @@ function resultDiagnostic(result: CliResult | undefined): string | undefined {
   if (!result) return undefined;
   if (result.subtype === "error_max_budget_usd" || result.subtype === "error_max_turns")
     return "CLI usage limit reached";
-  const message = Array.isArray(result.errors) ? result.errors.find((text) => typeof text === "string") : result.result;
-  return typeof message === "string" ? cliDiagnostic(message) : undefined;
+  const message = resultError(result);
+  return message ? cliDiagnostic(message) : undefined;
+}
+
+function resultError(result: CliResult): string | undefined {
+  const message = Array.isArray(result.errors) ? result.errors.find((text) => typeof text === "string") : undefined;
+  const text =
+    message ??
+    (result.is_error === true || (typeof result.subtype === "string" && result.subtype.startsWith("error_"))
+      ? result.result
+      : undefined);
+  return typeof text === "string" ? text.slice(0, 1024) : undefined;
+}
+
+const CLI_RESULT_SUBTYPES = new Set([
+  "success",
+  "error_during_execution",
+  "error_max_turns",
+  "error_max_budget_usd",
+  "error_max_structured_output_retries",
+]);
+
+function structuredFailure(result: CliResult | undefined) {
+  if (!result) return {};
+  const error = resultError(result);
+  return {
+    ...(typeof result.subtype === "string"
+      ? { resultSubtype: CLI_RESULT_SUBTYPES.has(result.subtype) ? result.subtype : "unrecognized" }
+      : {}),
+    ...(error ? { resultError: redactedCliDiagnostic(error), resultErrorId: hashId([error], 16) } : {}),
+  };
 }
 
 const authChecks = new Map<string, Promise<void>>();
@@ -565,6 +596,7 @@ export async function runClaudeCode(
   const diagnostic = resultDiagnostic(result);
   console.warn("[claude-code] chat returned no reply", {
     diagnostic: diagnostic ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
+    ...structuredFailure(result),
   });
   if (diagnostic === "CLI authentication failed") throw new ClaudeCodeSignInError(CLAUDE_CODE_SIGN_IN);
   throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
