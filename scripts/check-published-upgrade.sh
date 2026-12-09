@@ -8,15 +8,18 @@ cd "$root"
 
 base=${1:-${QM_UPGRADE_FROM:-}}
 if [ -z "$base" ]; then
-  git fetch --quiet --force origin 'refs/tags/v*:refs/tags/v*'
-  base=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -1)
-fi
-if [ -z "$base" ]; then
-  upstream=https://github.com/yc-software/qm
-  base=$(git ls-remote --tags --refs "$upstream" 'refs/tags/v[0-9]*.[0-9]*.[0-9]*' | cut -f2 | sort -V | tail -1)
-  [ -n "$base" ] || { echo "no published release tag found" >&2; exit 1; }
-  git fetch --quiet --depth 1 "$upstream" "$base:$base"
-  base=${base#refs/tags/}
+  release_remote=origin
+  latest_release() {
+    git ls-remote --tags --refs "$1" 'refs/tags/v[0-9]*.[0-9]*.[0-9]*' | cut -f2 | sort -V | tail -1
+  }
+  release_ref=$(latest_release "$release_remote")
+  if [ -z "$release_ref" ]; then
+    release_remote=https://github.com/yc-software/qm
+    release_ref=$(latest_release "$release_remote")
+  fi
+  [ -n "$release_ref" ] || { echo "no published release tag found" >&2; exit 1; }
+  git fetch --quiet --no-tags --depth 1 "$release_remote" "$release_ref:$release_ref"
+  base=${release_ref#refs/tags/}
 fi
 
 worktree=$(mktemp -d)
