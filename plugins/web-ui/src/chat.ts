@@ -1286,7 +1286,8 @@ export function createChatSurface(
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
     if (page.session && page.session.id === chatState.sessionId) {
-      chatState.forkSession = page.session;
+      if (chatState.forkSession || page.session.forkedFrom || page.session.sideChat)
+        chatState.forkSession = page.session;
       if (chatState.scopeId !== page.session.scopeId) {
         chatState.scopeId = page.session.scopeId;
         chatState.contextName = page.session.channelName ?? null;
