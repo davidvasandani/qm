@@ -187,12 +187,14 @@ export function createPostgresRunStore(
 
     async withCurrentLease(tenant, runId, leaseToken, work) {
       return pg.forTenant(tenant).transaction(async (client) => {
-        const current = await client.query(
-          `SELECT 1 FROM runs WHERE tenant_id=$1 AND id=$2 AND lease_token=$3 AND status='running'
-             AND lease_expires_at > $4 FOR SHARE`,
-          [tenant.id, runId, leaseToken, Date.now()],
+        const {
+          rows: [current],
+        } = await client.query(
+          `SELECT lease_expires_at FROM runs WHERE tenant_id=$1 AND id=$2 AND lease_token=$3
+             AND status='running' FOR SHARE`,
+          [tenant.id, runId, leaseToken],
         );
-        if (!current.rowCount) return false;
+        if (!current || Number(current.lease_expires_at) <= Date.now()) return false;
         work();
         return true;
       });

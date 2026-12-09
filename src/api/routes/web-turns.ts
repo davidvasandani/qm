@@ -289,7 +289,11 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
   } as TurnRequest;
   const browser = turn.clientSurface === "browser" && usesBrowserSession(ctx.req, { browser: "embed" });
-  if (!browser && isClaudeCodeModel(turn.model))
+  const automaticClaudeCode = p.automaticClaudeCode === true && !turn.model;
+  if (
+    turn.model === AUTOMATIC_CLAUDE_CODE_MODEL ||
+    (!browser && (automaticClaudeCode || isClaudeCodeModel(turn.model)))
+  )
     return sendJson(ctx.res, 403, {
       error: "forbidden",
       message: "Claude Code is reserved for the owner’s personal web chat.",
@@ -321,14 +325,12 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
   if (!ownerClaudeCode) {
-    if (
-      resolved.stored &&
-      !approval &&
-      !ctx.actor?.imp &&
-      turn.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
-      samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user)
-    )
-      turn.model = undefined;
+    if (automaticClaudeCode && !samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user)) {
+      return sendJson(ctx.res, 503, {
+        error: "claude_code_unavailable",
+        message: "Claude Code is unavailable for this chat.",
+      });
+    }
     return submitTurn(ctx, turn);
   }
   return submitTurn(
