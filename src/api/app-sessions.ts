@@ -1620,24 +1620,35 @@ export function createSessionMethods(
     },
 
     async deleteEphemeralSession(tenant, threadRef, principalId) {
-      const session = await deps.sessions.getByThread(threadRef);
-      if (!session?.ephemeral) return { deleted: false, reason: "not_found" };
-      const visible = await sessionForViewer(session.id, principalId);
-      if (!visible) return { deleted: false, reason: "not_found" };
-      await deps.sessions.markEphemeralExpired(tenant, session.id);
-      const active = await deps.runs.inFlightForThread(threadRef);
-      for (const run of active) {
-        if (run.status === "pending") await deps.runs.withdraw(run.id);
-        else if (deps.signals) await deps.signals.send(run.id, { kind: "abort" });
-      }
-      if (active.some((r) => r.status === "running")) {
+      const stopping = await deps.advisoryLock.withLock("session-tree-admission", async () => {
+        const session = await deps.sessions.getByThread(threadRef);
+        if (session && (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))) return null;
+        const active = (await deps.runs.inFlightForThread(threadRef)).filter(
+          (run) => run.request.ephemeral && samePerson(run.request.actor.id, principalId),
+        );
+        if (!session && !active.length) return null;
+        if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
+        for (const run of active) {
+          if (run.status === "pending" && (await deps.runs.withdraw(run.id))) continue;
+          await deps.signals?.send(run.id, { kind: "abort" });
+        }
+        return active.length > 0;
+      });
+      if (stopping == null) return { deleted: false, reason: "not_found" };
+      if (stopping)
         await waitForNoRunningRun(deps.runs, threadRef, 5_000).catch((err: unknown) =>
           reportFailure("ephemeral.delete.wait", err),
         );
-      }
-      if ((await deps.runs.inFlightForThread(threadRef)).length) return { deleted: false, reason: "in_flight" };
-      await purgeSession(tenant, session.id, threadRef);
-      return { deleted: true };
+      return deps.advisoryLock.withLock("session-tree-admission", async () => {
+        if ((await deps.runs.inFlightForThread(threadRef)).length) return { deleted: false, reason: "in_flight" };
+        const session = await deps.sessions.getByThread(threadRef);
+        if (session) {
+          if (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))
+            return { deleted: false, reason: "not_found" };
+          await purgeSession(tenant, session.id, threadRef);
+        } else await deps.runs.deleteByThread(tenant, threadRef);
+        return { deleted: true };
+      });
     },
 
     async purgeExpiredEphemeralSessions(cutoffMs, opts) {

@@ -460,6 +460,17 @@ try {
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
   claimRuns = false;
+  const queuedHidden = `web:alice:${randomUUID()}`;
+  const hiddenSend = await post("alice", { threadRef: queuedHidden, ephemeral: true });
+  assert.equal(hiddenSend.status, 202);
+  const hiddenRunId = ((await hiddenSend.json()) as { runId: string }).runId;
+  assert.equal(await built.sessions.getByThread(queuedHidden), null);
+  const hiddenCleanup = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(queuedHidden)}`, {
+    method: "DELETE",
+    headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+  });
+  assert.deepEqual(await hiddenCleanup.json(), { deleted: true });
+  assert.equal(await built.runs.get(hiddenRunId), null);
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
   const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });
