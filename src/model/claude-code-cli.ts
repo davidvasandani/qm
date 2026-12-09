@@ -28,19 +28,18 @@ type Dispatch = (start: () => Promise<void>) => Promise<void>;
 const CLAUDE_CODE_SUPERVISOR = `
   const { spawn } = require("node:child_process");
   const { rmSync, writeFileSync } = require("node:fs");
-  const { join } = require("node:path");
+  const { dirname, join } = require("node:path");
   const [bin, ...args] = process.argv.slice(1);
+  const cwd = process.cwd();
   let child;
-  let guidanceFile;
   let finished = false;
-  function removeGuidance() {
-    if (!guidanceFile) return;
-    try { rmSync(guidanceFile, { force: true }); } catch (error) {
+  function stop() {
+    try {
+      process.chdir(dirname(cwd));
+      rmSync(cwd, { recursive: true, force: true });
+    } catch (error) {
       if (process.connected) process.send?.({ cleanupError: error.code });
     }
-  }
-  function stop() {
-    removeGuidance();
     if (finished) return;
     if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
     else child?.kill("SIGKILL");
@@ -50,7 +49,7 @@ const CLAUDE_CODE_SUPERVISOR = `
   else process.once("message", ({ guidance }) => {
     if (!process.connected) return stop();
     if (guidance) {
-      guidanceFile = join(process.cwd(), "standing-guidance.txt");
+      const guidanceFile = join(cwd, "standing-guidance.txt");
       try {
         writeFileSync(guidanceFile, guidance, { mode: 0o600 });
         args.push("--append-system-prompt-file", guidanceFile);
@@ -169,7 +168,7 @@ async function invoke(
           cliSignal ??= validatedErrorCode(diagnostic?.signal);
           setupError ??= validatedErrorCode(diagnostic?.setupError);
           if (diagnostic?.cleanupError)
-            console.warn("[claude-code] could not remove temporary guidance", {
+            console.warn("[claude-code] could not remove the supervisor working directory", {
               code: validatedErrorCode(diagnostic.cleanupError) ?? "UNKNOWN",
             });
         });

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { access, chmod, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { signRequest } from "../src/auth/source-auth.ts";
 import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
@@ -1506,6 +1506,7 @@ test(
       const stat = await readFile(`/proc/${cliPid}/stat`, "utf8").catch(() => null);
       if (!stat || stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ")) {
         await assert.rejects(readFile(guide), { code: "ENOENT" });
+        await assert.rejects(access(dirname(guide)), { code: "ENOENT" });
         return;
       }
       await delay(20);
