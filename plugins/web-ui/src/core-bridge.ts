@@ -1,4 +1,4 @@
-import { updateQueuedRecovery } from "./drafts.ts";
+import { pruneInactiveQueuedRecovery, updateQueuedRecovery } from "./drafts.ts";
 import { desktopTurnId, desktopTurnName, webClientSurface } from "./desktop-computer.ts";
 import { appPageTurnFields } from "./app-page.ts";
 import { CLIENT_SURFACE_HEADER } from "../../chassis/src/client-surface.ts";
@@ -1247,6 +1247,16 @@ export async function activeRunForThread(
       });
     }),
   );
+  if (!hidden) {
+    void pruneInactiveQueuedRecovery(threadRef, async (thread, ids) => {
+      const q = new URLSearchParams({ threadRef: thread, recoverOnly: "1" });
+      for (const id of ids) q.append("recover", id);
+      const result = await api<Pick<ActiveRun, "recovery">>(`/api/runs/active?${q.toString()}`, {
+        signal: AbortSignal.timeout(RUN_REQUEST_TIMEOUT_MS),
+      });
+      return result.recovery;
+    }).catch((error: unknown) => swallow("web-ui: check inactive queued sends", error));
+  }
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
   const recovery = r.recovery && {
     settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),

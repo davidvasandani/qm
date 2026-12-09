@@ -14,6 +14,7 @@ import {
   markDraftSubmission,
   newChatDraftKey,
   queuedRecoveryIds,
+  pruneInactiveQueuedRecovery,
   updateQueuedRecovery,
   saveDraft,
   storedDraft,
@@ -47,6 +48,33 @@ test("acknowledged run recovery survives activity in other chats until reconcili
   updateQueuedRecovery(previous, [], ["run-a"]);
   assert.deepEqual(queuedRecoveryIds(previous), []);
   assert.deepEqual(queuedRecoveryIds(current), ["run-b"]);
+});
+
+test("inactive recovery pruning removes only sends confirmed to have no remaining draft", async () => {
+  const previous = "web:me:previous";
+  const current = "web:me:current";
+  const aged = Date.now() - 31 * 86_400_000;
+  const entries = [
+    [previous, "settled", aged],
+    [previous, "rejected", aged],
+    [previous, "pending", aged],
+    [previous, "send:retained", aged],
+    [previous, "send:retry", aged],
+    [previous, "recent", Date.now()],
+    [current, "current", aged],
+  ];
+  store.set("web-ui:queued-run-recovery", JSON.stringify(entries));
+  saveDraft(previous, "text awaiting confirmation");
+  markDraftSubmission(previous, draftRevision(previous), "send:retained");
+  await pruneInactiveQueuedRecovery(current, async (thread, ids) => {
+    assert.equal(thread, previous);
+    assert.deepEqual(ids, ["settled", "rejected", "pending", "send:retry"]);
+    updateQueuedRecovery(previous, ["send:retry"]);
+    return { settled: ["settled", "rejected"], missing: ["send:retry"], drafts: [{ id: "rejected" }] };
+  });
+  assert.deepEqual(queuedRecoveryIds(previous), ["rejected", "pending", "send:retained", "recent", "send:retry"]);
+  assert.deepEqual(queuedRecoveryIds(current), ["current"]);
+  assert.equal(storedDraft(previous), "text awaiting confirmation");
 });
 
 test("a saved draft comes back for its conversation and not others", () => {

@@ -4,6 +4,8 @@ import { appState } from "./shell-state.ts";
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const UNMATCHED_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
+const INACTIVE_RECOVERY_CHECK_INTERVAL_MS = 60_000;
+const INACTIVE_RECOVERY_BATCH_SIZE = 120;
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
@@ -20,6 +22,8 @@ const impersonatedDrafts = new Map<string, Draft>();
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let nextInactiveRecoveryCheck = 0;
+const checkedInactiveRecoveryIds = new Set<string>();
 
 export function newChatDraftKey(
   user: string | null | undefined,
@@ -32,6 +36,8 @@ export function newChatDraftKey(
 
 export function clearAllDrafts(): void {
   impersonatedDrafts.clear();
+  nextInactiveRecoveryCheck = 0;
+  checkedInactiveRecoveryIds.clear();
   if (appState.me?.impersonatedBy) return;
   dropPendingPersist();
   cache = null;
@@ -72,7 +78,7 @@ export function updateQueuedRecovery(threadRef: string, add: readonly string[], 
   const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
   for (const id of add) {
     const existing = entries.find(([thread, token]) => thread === threadRef && token === id);
-    next.push(existing ?? [threadRef, id, Date.now()]);
+    next.push(existing && !id.startsWith("send:") ? existing : [threadRef, id, Date.now()]);
   }
   try {
     localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next));
@@ -88,6 +94,55 @@ export function forgottenQueuedRecoveryIds(threadRef: string, missing: readonly 
   return queuedRecoveryEntries().flatMap(([thread, id, createdAt]) =>
     thread === threadRef && absent.has(id) && typeof createdAt === "number" && createdAt <= cutoff ? [id] : [],
   );
+}
+
+export async function pruneInactiveQueuedRecovery(
+  currentThread: string,
+  lookup: (
+    threadRef: string,
+    ids: readonly string[],
+  ) => Promise<{ settled: string[]; missing: string[]; drafts: Array<{ id: string }> } | undefined>,
+): Promise<void> {
+  const viewer = appState.me;
+  const checkedAt = Date.now();
+  if (viewer?.impersonatedBy || checkedAt < nextInactiveRecoveryCheck) return;
+  nextInactiveRecoveryCheck = checkedAt + INACTIVE_RECOVERY_CHECK_INTERVAL_MS;
+  const cutoff = checkedAt - UNMATCHED_SEND_RETENTION_MS;
+  const drafts = loadDrafts();
+  const eligible = queuedRecoveryEntries().filter(
+    ([thread, id, createdAt]) =>
+      thread !== currentThread &&
+      (createdAt ?? 0) <= cutoff &&
+      !checkedInactiveRecoveryIds.has(id) &&
+      drafts.get(thread)?.submission !== id,
+  );
+  const thread = eligible[0]?.[0];
+  if (!thread) {
+    checkedInactiveRecoveryIds.clear();
+    return;
+  }
+  const ids = eligible
+    .filter(([candidate]) => candidate === thread)
+    .slice(0, INACTIVE_RECOVERY_BATCH_SIZE)
+    .map(([, id]) => id);
+  for (const id of ids) checkedInactiveRecoveryIds.add(id);
+  const outcome = await lookup(thread, ids);
+  if (!outcome || viewer !== appState.me) return;
+  const remaining = new Set(outcome.drafts.map(({ id }) => id));
+  const reconciled = new Set([...outcome.settled, ...outcome.missing]);
+  const submission = draftSubmission(thread);
+  const queried = new Set(ids);
+  const removed = queuedRecoveryEntries().flatMap(([candidate, id, createdAt]) =>
+    candidate === thread &&
+    (createdAt ?? 0) <= cutoff &&
+    queried.has(id) &&
+    reconciled.has(id) &&
+    !remaining.has(id) &&
+    id !== submission
+      ? [id]
+      : [],
+  );
+  updateQueuedRecovery(thread, [], removed);
 }
 
 function loadDrafts(): Map<string, Draft> {
