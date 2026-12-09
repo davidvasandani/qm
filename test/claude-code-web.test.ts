@@ -51,8 +51,9 @@ import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdir
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
 assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
-assert.deepEqual(readdirSync(process.cwd()), []);
 const args = process.argv.slice(2);
+const guidanceIndex = args.indexOf("--append-system-prompt-file");
+assert.deepEqual(readdirSync(process.cwd()), guidanceIndex === -1 ? [] : ["standing-guidance.txt"]);
 if (args[0] === "auth") {
   appendFileSync(process.env.HOME + "/auth-checks", "check\\n");
   while (existsSync(process.env.HOME + "/pause-auth")) await new Promise(resolve => setTimeout(resolve, 20));
@@ -73,7 +74,9 @@ const messages = JSON.parse(stdin);
 const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
 const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
 if (existsSync(process.env.HOME + "/expect-guidance")) {
-  assert.ok(messages.some(message => message.role === "system" && message.text.includes("Answer precisely.")));
+  assert.ok(guidanceIndex >= 0);
+  assert.ok(readFileSync(args[guidanceIndex + 1], "utf8").includes("Answer precisely."));
+  assert.ok(!messages.some(message => message.role === "system"));
 }
 appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
 assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
@@ -765,6 +768,14 @@ try {
       await delay(20);
     }
     await access(join(home, "chat-active"));
+    const nativeFollowUp = await post(
+      "alice",
+      { kind: "steer", threadRef: queuedThread, text: "unsupported follow-up" },
+      `/api/runs/${runId}/signal`,
+      "desktop",
+    );
+    assert.equal(nativeFollowUp.status, 409);
+    assert.match(await nativeFollowUp.text(), /Start a new chat/);
     const forged = await built.app.signalRun(
       runId,
       {
@@ -1039,14 +1050,14 @@ test("Claude Code screening bounds transcript reads before tokenization", async 
     reads++;
     yield { role: "assistant" as const, text: "unread" };
   }
-  const prompt = await claudeCodePrompt(entries(), "follow up", Infinity, undefined, undefined, 250);
+  const prompt = await claudeCodePrompt(entries(), "follow up", Infinity, undefined, 250);
   assert.equal(reads, 2);
   assert.deepEqual(JSON.parse(prompt!), [
     { role: "assistant", text: "recent" },
     { role: "user", text: "follow up" },
   ]);
   const text = "long ".repeat(100);
-  const currentOnly = await claudeCodePrompt(entries(), text, Infinity, undefined, undefined, 250);
+  const currentOnly = await claudeCodePrompt(entries(), text, Infinity, undefined, 250);
   assert.equal(reads, 3);
   assert.deepEqual(JSON.parse(currentOnly!), [{ role: "user", text }]);
 });
@@ -1056,7 +1067,7 @@ test("Claude Code reply revisions drop older history before dropping the require
     { role: "assistant" as const, text: "recent" },
     { role: "user" as const, text: "older ".repeat(100) },
   ];
-  const prepared = await claudeCodePrompt(messages, "current", Infinity, undefined, "guidance");
+  const prepared = await claudeCodePrompt(messages, "current", Infinity);
   assert.ok(prepared);
   const revised = claudeCodeRevisionPrompt(
     prepared,
@@ -1068,7 +1079,6 @@ test("Claude Code reply revisions drop older history before dropping the require
   assert.deepEqual(
     (JSON.parse(revised) as Array<{ text: string }>).map(({ text }) => text),
     [
-      "guidance",
       "recent",
       "current",
       "draft",

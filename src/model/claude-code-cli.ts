@@ -1,7 +1,7 @@
 import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
 import type { ReplyVerdict } from "../agent/agent.ts";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -62,11 +62,17 @@ async function invoke(
   prompt?: string,
   dispatch?: Dispatch,
   idleMs?: number,
+  guidance?: string,
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
   const auth = args[0] === "auth";
   const outputLimit = 4 * 1024 * 1024;
   try {
+    if (guidance?.trim()) {
+      const guidanceFile = join(cwd, "standing-guidance.txt");
+      await writeFile(guidanceFile, guidance.trim(), { mode: 0o600 });
+      args = [...args, "--append-system-prompt-file", guidanceFile];
+    }
     let stopLaunched: ((reason: unknown) => void) | undefined;
     let pendingDispatch: Promise<void> | undefined;
     const response = new Promise<string>((resolve, reject) => {
@@ -328,13 +334,11 @@ export async function claudeCodePrompt(
   text: string,
   maxTokens: number,
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
-  guidance?: string,
   historyScreenChars = Infinity,
   onHistorySizeLimit?: () => void,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
-  const instructions = guidance?.trim() ? [JSON.stringify({ role: "system", text: guidance })] : [];
-  const envelope = (prior: readonly string[]) => `[${[...instructions, ...prior, current].join(",")}]`;
+  const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
   let tokens = countTokens(required);
   if (tokens > maxTokens) return null;
@@ -389,11 +393,13 @@ export async function runClaudeCode(
     dispatch,
     idleMs,
     authChecked,
+    guidance,
   }: {
     signal: AbortSignal;
     dispatch: Dispatch;
     idleMs?: number;
     authChecked?: boolean;
+    guidance?: string;
   },
 ) {
   if (!authChecked) await withAbort(() => checkClaudeCodeAuth(config), signal);
@@ -423,6 +429,7 @@ export async function runClaudeCode(
     prompt,
     dispatch,
     idleMs,
+    guidance,
   );
   const result = terminalResult(stdout);
   if (

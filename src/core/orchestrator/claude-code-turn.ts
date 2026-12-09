@@ -28,6 +28,7 @@ import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
+import { countTokens } from "../../util/tokens.ts";
 import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
@@ -127,6 +128,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
     const standingGuidance = await guidance();
+    const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
     let historySizeLimited = false;
     let historyFlagged = false;
@@ -137,7 +139,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         claudeCodePrompt(
           claudeCodeHistory(deps.sessions, session.id, priorUser?.seq, signal),
           input.text,
-          MAX_CONTEXT_TOKENS,
+          promptBudget,
           async (messages) => {
             if (securityPolicy.screening === "off") return messages;
             const current = JSON.stringify({ role: "user", text: input.text });
@@ -179,7 +181,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             historyFlagged = !historyDeferred && screened.allowed.length < window.length;
             return screened.allowed;
           },
-          standingGuidance,
           enforceScreen ? screenChars : Infinity,
           () => {
             historySizeLimited = true;
@@ -236,6 +237,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           const reply = await runClaudeCode(claudeCode, prompt, {
             signal,
             authChecked,
+            guidance: standingGuidance,
             idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
             dispatch: async (spawn) => {
               const dispatched = await whilePrivate(async () => {
@@ -274,7 +276,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, MAX_CONTEXT_TOKENS)
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget)
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;

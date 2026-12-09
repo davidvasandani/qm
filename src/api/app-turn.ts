@@ -1,5 +1,5 @@
-import { claudeCodeRoute } from "../model/claude-code-scope.ts";
-import { isSystemActor, personaSlackAccount } from "../types.ts";
+import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
+import { isSystemActor, personaSlackAccount, personalScope } from "../types.ts";
 import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
 import { externalSlackRequestAllowed } from "../resolution/external-slack.ts";
 import { createPersonNames } from "../identity/person-names.ts";
@@ -1015,14 +1015,24 @@ export function createTurnMethods(
           return { accepted: false, reason: "queued_started" };
         }
         if (signal.queuedRunId || !request) return { accepted: false, reason: "not_steerable", why: route.reason };
+        const stored =
+          viewer && isClaudeCodeModel(run.request.model)
+            ? await deps.sessions.getByThread(run.request.conversation.threadRef)
+            : null;
+        if (
+          stored &&
+          viewer &&
+          clientSurface !== "browser" &&
+          isPinnedPrivateClaudeCodeChat(stored, personalScope(viewer))
+        )
+          return {
+            accepted: false,
+            reason: "not_steerable",
+            why: "Start a new chat for this request. This chat uses Claude Code.",
+          };
         const claudeRoute =
           viewer && clientSurface === "browser" && isClaudeCodeModel(run.request.model)
-            ? claudeCodeRoute(
-                run.tenantId,
-                viewer,
-                { ...request, clientSurface },
-                await deps.sessions.getByThread(run.request.conversation.threadRef),
-              )
+            ? claudeCodeRoute(run.tenantId, viewer, { ...request, clientSurface }, stored)
             : "regular";
         if (claudeRoute === "unavailable") return { accepted: false, reason: "Claude Code is unavailable." };
         if (claudeRoute === "incompatible") return { accepted: false, reason: "not_steerable" };
