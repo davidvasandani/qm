@@ -1543,12 +1543,13 @@ try {
   const savedStatus = await built.app.getRun(savedReply.id, "alice");
   assert.equal(savedStatus?.status, "pending");
   assert.equal(savedStatus.waitingForClaudeCode, undefined);
-  for (const key of Object.keys(env)) delete process.env[key];
+  process.env.CLAUDE_CODE_OWNER = "bob";
   try {
     const halted = await post("alice", { threadRef: pairedThread, text: "Stop!", expectedChatRoute: "claude-code" });
     assert.equal(halted.status, 200);
     assert.deepEqual(await halted.json(), { status: "silent", steered: true, stopped: true });
     assert.equal(await built.runs.get(pendingAtDisable), null);
+    for (const key of Object.keys(env)) delete process.env[key];
     const idle = await post("alice", { threadRef: pairedThread, text: "stop" }, "/api/turn", "desktop");
     assert.deepEqual(await idle.json(), { status: "silent", steered: true, stopped: false });
     claimRuns = true;
