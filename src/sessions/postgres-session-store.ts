@@ -539,7 +539,9 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
           `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (tenant_id, thread_ref) DO UPDATE
-             SET discarded_at = excluded.discarded_at, unstarted_owner = excluded.unstarted_owner`,
+             SET discarded_at = excluded.discarded_at,
+                 unstarted_owner = CASE WHEN ephemeral_chat_discards.unstarted_owner IS NOT NULL
+                   THEN excluded.unstarted_owner END`,
           [tenant.id, threadRef, now(), unstartedOwner ?? null],
         );
         if (unstartedOwner)

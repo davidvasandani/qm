@@ -515,9 +515,7 @@ export async function runClaudeCode(
     prompt,
     dispatch,
     guidance,
-  ).catch((error: unknown) => {
-    throw error;
-  });
+  );
   const result = terminalResult(stdout);
   if (
     result?.subtype === "success" &&

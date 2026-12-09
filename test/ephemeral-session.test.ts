@@ -182,6 +182,15 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     });
     assert.equal(await runs.get(claimedAtQuota.id), null);
     assert.deepEqual(await runActivity.list(claimedAtQuota.id), []);
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), terminalAtQuotaRef, quotaOwner), {
+      deleted: true,
+    });
+    const [retriedMarker] = (
+      await pool.query("SELECT unstarted_owner FROM ephemeral_chat_discards WHERE thread_ref = $1", [
+        terminalAtQuotaRef,
+      ])
+    ).rows;
+    assert.equal(retriedMarker?.unstarted_owner, null);
 
     const pendingAtQuotaRef = "web:unstarted-quota:pending-with-signal";
     const pendingAtQuota = await runs.enqueue({
