@@ -524,6 +524,20 @@ test("scope spend retains clean completed days and accounts for a session moved 
     today: 2,
     month: 6,
   });
+  assert.deepEqual(await store.scopeSpend!(testTenant, destination, { ...range, today: month + day + 6 }), {
+    today: 2,
+    month: 9,
+  });
+  assert.deepEqual(await store.scopeSpend!(testTenant, destination, { ...range, to: range.today + 1 }), {
+    today: 0,
+    month: 7,
+  });
+  assert.deepEqual(
+    (await store.spendReport!(range)).rows
+      .filter(({ scopeId, model }) => scopeId === destination && model === null)
+      .map(({ costUsd }) => costUsd),
+    [3, 4, 2],
+  );
   const { default: pg } = await import("pg");
   const raw = new pg.Pool({ connectionString: URL });
   try {
