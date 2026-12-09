@@ -1202,6 +1202,19 @@ test(
   },
 );
 
+test("fail-closed chunk screening stops when a later batch is unavailable", async () => {
+  const checked: string[] = [];
+  await screenChunks(
+    ["strict", "unavailable", "never sent"],
+    async (chunk) => {
+      checked.push(chunk);
+      return chunk === "strict" ? { decision: "strict" } : undefined;
+    },
+    { stopOnStrict: false, stopOnUnavailable: true },
+  );
+  assert.deepEqual(checked, ["strict", "unavailable"]);
+});
+
 test("history screening rechecks the same payload after a policy change", async () => {
   let calls = 0;
   const messages = ["first", "blocked", "last"];

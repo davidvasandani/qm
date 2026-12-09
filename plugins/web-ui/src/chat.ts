@@ -605,8 +605,12 @@ export function createChatSurface(
     if (ctx.ownsUrl) appState.currentView = "chats";
     renderSidebarTop();
     const user = appState.me?.user ?? "anon";
-    const carried = storedDraft(newChatDraftKey(user));
-    if (carried) saveDraft(threadRef, carried);
+    const carriedKey = newChatDraftKey(user);
+    const carried = storedDraft(carriedKey);
+    if (carried) {
+      saveDraft(threadRef, carried);
+      if (isRegularDraft(carriedKey)) markRegularDraft(threadRef);
+    }
     ctx.composer.resetComposer();
     forkOriginController.reset();
     mountContinuable(threadRef, null, context?.scopeId ?? null, [], context?.name ?? null);
@@ -842,8 +846,12 @@ export function createChatSurface(
   function useRegularChat(): void {
     if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
     regularChat = true;
-    if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral)
+    if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral) {
       markRegularDraft(chatState.threadRef);
+      const carriedKey = newChatDraftKey(appState.me?.user);
+      const draft = ctx.composer.state.draft;
+      if (draft && storedDraft(carriedKey) === draft) markRegularDraft(carriedKey);
+    }
     claudeCodeLookup = undefined;
     chatState.claudeCodeRoute = "standard";
     const selected = ctx.composer.currentModelOption();

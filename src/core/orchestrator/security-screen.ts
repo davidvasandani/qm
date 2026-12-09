@@ -236,11 +236,13 @@ export async function screenChunks(
     batch = 1,
     stopUnclean = false,
     stopOnStrict = true,
+    stopOnUnavailable = false,
     signal,
   }: {
     batch?: number;
     stopUnclean?: boolean;
     stopOnStrict?: boolean;
+    stopOnUnavailable?: boolean;
     signal?: AbortSignal;
   } = {},
 ): Promise<SecurityScreenVerdict> {
@@ -251,7 +253,10 @@ export async function screenChunks(
     verdicts.push(...settled);
     if (
       settled.some(
-        (verdict) => (stopOnStrict && verdict?.decision === "strict") || (stopUnclean && !cleanVerdict(verdict)),
+        (verdict) =>
+          (stopOnStrict && verdict?.decision === "strict") ||
+          (stopOnUnavailable && (!verdict || verdict.unscreened === true)) ||
+          (stopUnclean && !cleanVerdict(verdict)),
       )
     )
       break;
@@ -459,7 +464,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
             if (cleanVerdict(chunkVerdict) || chunkVerdict?.decision === "strict") classified += 1;
             return chunkVerdict;
           },
-          { batch: 4, stopOnStrict: !turn.failClosed },
+          { batch: 4, stopOnStrict: !turn.failClosed, stopOnUnavailable: turn.failClosed },
         );
       screenedClean = cleanVerdict(verdict);
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;

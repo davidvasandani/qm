@@ -72,7 +72,14 @@ import { bumpSessionActivity, dropPendingSession, refreshSessions, renderList } 
 import { appState, freshThreadRef, personasState } from "./shell-state";
 import { base64ToBytes, base64ToText, bytesToBase64, insertIntoDraft, pasteChipLabel } from "./paste-text";
 import { dataUrl, mediaKind, openMediaViewer, videoThumb, type MediaItem } from "./media";
-import { clearDraft, newChatDraftKey, saveDraft } from "./drafts";
+import {
+  clearDraft,
+  forgetRegularDraftRoute,
+  isRegularDraft,
+  markRegularDraft,
+  newChatDraftKey,
+  saveDraft,
+} from "./drafts";
 import { canFire, FIRE_AND_FORGET, nextPaint, sentFrom } from "./fire-and-forget";
 import { tip } from "./tooltip";
 import { isCompactLayout } from "./viewport";
@@ -324,7 +331,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
     saveDraft(ctx.chat.state.threadRef, composerState.draft, generatedDraft);
-    if (!generatedDraft && isUnsentNewChat()) saveDraft(newChatDraftKey(appState.me?.user), composerState.draft);
+    if (!generatedDraft && isUnsentNewChat()) {
+      const carried = newChatDraftKey(appState.me?.user);
+      saveDraft(carried, composerState.draft);
+      if (composerState.draft.trim() && isRegularDraft(ctx.chat.state.threadRef)) markRegularDraft(carried);
+      else forgetRegularDraftRoute(carried);
+    }
   }
 
   function clearActiveDraft(): void {
