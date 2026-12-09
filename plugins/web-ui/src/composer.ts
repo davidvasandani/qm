@@ -2659,7 +2659,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     restoreQueuedSend: (runId, text, refs, reason, routeChanged) => {
       const thread = ctx.chat.state.threadRef;
       const ephemeral = ctx.chat.state.ephemeral;
-      const ids = ephemeral ? [...recoveredEphemeralRuns] : thread ? storedRecoveredDraftIds(thread) : [];
+      const ids = ephemeral ? [...recoveredEphemeralRuns] : storedRecoveredDraftIds(thread ?? "");
       if (!ids.includes(runId)) {
         const { kept, note } = mergeStagedAttachments(composerState.attachments, refs.map(recoveredAttachment));
         if (note) {
