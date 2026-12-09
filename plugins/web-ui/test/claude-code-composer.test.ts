@@ -1053,8 +1053,8 @@ test("a queued steer retains its recovery token after acknowledgement", async ()
     input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
     const agent = conversation.state.agent;
     assert.ok(agent);
-    await settle(() => conversation.composer.waitingSteers(agent).some(({ ts }) => ts === steerTs));
-    assert.ok(conversation.composer.waitingSteers(agent).some(({ ts }) => ts === steerTs));
+    await settle(() => conversation.composer.waitingSteers(agent).some(({ text }) => text === "Steer this run"));
+    assert.ok(conversation.composer.waitingSteers(agent).some(({ text }) => text === "Steer this run"));
     assert.equal(steer?.midTurn, "steer");
     assert.ok(steer?.idempotencyKey);
     const recovery = localStorage.getItem("web-ui:queued-run-recovery");
