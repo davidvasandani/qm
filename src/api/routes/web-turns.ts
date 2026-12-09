@@ -6,6 +6,7 @@ const FAILURE_HEADER_LINES = 5;
 import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
 import { isWebThread } from "../../sessions/session-store.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
+import { isHalt } from "../../wake/route-incoming.ts";
 import { personalScope, type Session, type TurnRequest } from "../../types.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { claudeCodeForTenant } from "../../config.ts";
@@ -257,6 +258,19 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     return sendJson(ctx.res, 403, { error: "forbidden", message: "ephemeral chats are only available in your own DM" });
   if (ephemeral) {
     if (resolved.stored && !resolved.stored.ephemeral) return sendJson(ctx.res, 409, { error: "not_ephemeral" });
+  }
+  if (
+    privateConversation &&
+    !ctx.actor?.imp &&
+    resolved.stored &&
+    isPinnedPrivateClaudeCodeChat(resolved.stored, personalScope(user)) &&
+    !approval &&
+    !attachments.length &&
+    !proactiveOpener &&
+    isHalt(text)
+  ) {
+    const turn = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);
+    return postTurn({ ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) }, false, false, true);
   }
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
   const fireAndForget = p.fireAndForget === true;

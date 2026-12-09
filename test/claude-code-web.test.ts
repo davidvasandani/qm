@@ -1451,8 +1451,19 @@ try {
   const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);
   const declineId = beforeDisable.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(declineId);
+  claimRuns = false;
+  const pendingAtDisableResponse = await rawPost("alice", { threadRef: pairedThread, text: "work to stop" });
+  assert.equal(pendingAtDisableResponse.status, 202, await pendingAtDisableResponse.clone().text());
+  const { runId: pendingAtDisable } = (await pendingAtDisableResponse.json()) as { runId: string };
   for (const key of Object.keys(env)) delete process.env[key];
   try {
+    const halted = await post("alice", { threadRef: pairedThread, text: "Stop!", expectedChatRoute: "claude-code" });
+    assert.equal(halted.status, 200);
+    assert.deepEqual(await halted.json(), { status: "silent", steered: true, stopped: true });
+    assert.equal(await built.runs.get(pendingAtDisable), null);
+    const idle = await post("alice", { threadRef: pairedThread, text: "stop" }, "/api/turn", "desktop");
+    assert.deepEqual(await idle.json(), { status: "silent", steered: true, stopped: false });
+    claimRuns = true;
     await built.config.setIndividualModelAuth(true);
     try {
       const ownerWithoutProfile = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
@@ -1480,6 +1491,7 @@ try {
     assert.equal(unavailableChat.status, 503);
     assert.match(await unavailableChat.text(), /Claude Code is unavailable/);
   } finally {
+    claimRuns = true;
     Object.assign(process.env, env);
   }
   const replacementThread = claimThread();

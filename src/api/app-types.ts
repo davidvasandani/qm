@@ -353,7 +353,13 @@ export interface App {
   personaHandover?: PersonaHandover;
   turn(
     req: TurnRequest,
-    options?: { signalDedupKey?: string; ownerClaudeCode?: boolean; tenant?: Tenant; reserveEphemeral?: boolean },
+    options?: {
+      signalDedupKey?: string;
+      ownerClaudeCode?: boolean;
+      tenant?: Tenant;
+      reserveEphemeral?: boolean;
+      stopPinnedChat?: boolean;
+    },
   ): Promise<TurnResult>;
   getApproval(
     requestId: string,

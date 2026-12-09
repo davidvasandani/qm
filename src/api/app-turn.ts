@@ -277,7 +277,8 @@ export function createTurnMethods(
           status: "refused",
           reason: "External Slack requests require their current authenticated source context.",
         };
-      if (!options.ownerClaudeCode || !isClaudeCodeModel(req.model)) await deps.refreshModels?.();
+      if (!options.stopPinnedChat && (!options.ownerClaudeCode || !isClaudeCodeModel(req.model)))
+        await deps.refreshModels?.();
       await deps.identity.refresh();
       const personNames = createPersonNames({ users: deps.users });
       const withStoredNames = async (people: Principal[]): Promise<Principal[]> => {
@@ -305,6 +306,12 @@ export function createTurnMethods(
       }
       const access = await conversationWriteAccess(deps, h, req, actor, Boolean(replay));
       if (!access.ok) return { status: "refused", reason: access.reason };
+      if (options.stopPinnedChat) {
+        const { threadRef } = req.conversation;
+        const active = await deps.runs.activeForThread(threadRef);
+        const stopped = await stopThread(threadRef, active ?? undefined, true);
+        return { status: "silent", steered: true, stopped };
+      }
       const roster = access.roster;
       const conversationRef = req.conversation.channelRef;
       let sessionParticipantIds = roster ? [...roster.memberIds] : undefined;
