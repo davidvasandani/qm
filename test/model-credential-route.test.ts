@@ -877,3 +877,36 @@ test("deleting an Anthropic credential during classification leaves the gateway 
     assert.deepEqual(await credentials.resolveAnthropicForRoute(), { key: null, preferDirect: false });
   }
 });
+
+test("an unavailable Anthropic credential recheck never switches billing to the gateway", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const backing = testMap<StoredModelCredential>();
+  await backing.put("anthropic", { provider: "anthropic", secretEnc: "old", updatedAt: 1, updatedBy: "admin" });
+  let databaseUnavailable = false;
+  const credentials = createModelCredentialStore({
+    backing: {
+      ...backing,
+      async get(id) {
+        if (databaseUnavailable) throw new Error("database unavailable");
+        return backing.get(id);
+      },
+    },
+    keyMaterial: "shared-model-key",
+    secrets: () => ({
+      async get() {
+        databaseUnavailable = true;
+        throw new Error("secret store unavailable");
+      },
+      async put() {
+        return "unused";
+      },
+      async delete() {},
+    }),
+  });
+  assert.deepEqual(await credentials.resolveAnthropicForRoute(), { key: null, preferDirect: true });
+});

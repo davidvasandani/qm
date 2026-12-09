@@ -137,7 +137,14 @@ export function createModelCredentialStore(input: {
     if (!legacyClaudeOAuthEnabled() && saved?.secretEnc && !saved.disabled) {
       if (saved.legacyClaudeSubscription === undefined) {
         const classified = await classify(saved);
-        const current = classified ? classified.current : await record("anthropic");
+        const current = classified
+          ? classified.current
+          : await record("anthropic").catch((error: unknown) => {
+              console.warn("[model] Could not recheck the stored Anthropic credential", {
+                reason: credentialReadFailure(error),
+              });
+              return saved;
+            });
         if (!current || current.disabled || current.legacyClaudeSubscription === true)
           return { key: null, preferDirect: false };
         if (!classified || current.secretEnc !== saved.secretEnc)
