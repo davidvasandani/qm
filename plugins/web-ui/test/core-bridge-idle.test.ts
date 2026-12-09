@@ -52,8 +52,9 @@ afterEach(() => {
   globalThis.setTimeout = realSetTimeout;
 });
 
-function instantSleep(): void {
-  globalThis.setTimeout = ((fn: (...a: unknown[]) => void) => {
+function instantSleep(delays?: number[]): void {
+  globalThis.setTimeout = ((fn: (...a: unknown[]) => void, delay = 0) => {
+    delays?.push(delay);
     queueMicrotask(() => fn());
     return 0 as unknown as ReturnType<typeof setTimeout>;
   }) as typeof setTimeout;
@@ -119,6 +120,19 @@ test("Claude Code can stay queued past the browser idle window", async () => {
   await pollRun(stream, blankAssistant(), "queued-run", freshAcc(clock));
   assert.equal(polls, 3);
   assert.equal((await drain(stream)).stopReason, "stop");
+});
+
+test("Claude Code queue polling backs off and returns to the normal interval when running", async () => {
+  const delays: number[] = [];
+  instantSleep(delays);
+  stubRuns([
+    ...Array.from({ length: 8 }, () => ({ status: "pending", waitingForClaudeCode: true })),
+    { status: "running", alive: true },
+    { status: "done", result: { status: "ok", reply: "done" } },
+  ]);
+  const stream = createAssistantMessageEventStream();
+  await pollRun(stream, blankAssistant(), "queued-run", freshAcc(Date.now()));
+  assert.deepEqual(delays, [500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 500]);
 });
 
 test("a pending regular run still times out when no worker claims it", async () => {

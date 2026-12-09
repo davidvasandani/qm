@@ -57,6 +57,7 @@ export function fileContentUrl(id: string, name?: string): string {
 
 const POLL_MS = 500;
 const POLL_RETRY_MAX_MS = 5_000;
+const QUEUED_CLAUDE_CODE_POLL_MAX_MS = 30_000;
 export const RUN_IDLE_MS = 6 * 60_000;
 const STALE_GRACE_MS = 10 * 60_000;
 const SSE_OPEN_TIMEOUT_MS = 4_000;
@@ -1874,6 +1875,7 @@ export async function pollRun(
     fail(stream, partial, "Timed out waiting for the agent to respond.");
   };
   let consecutiveFailures = 0;
+  let pollDelay = POLL_MS;
   for (;;) {
     if (signal?.aborted) return abortStream(stream, partial);
     let run: RunPoll;
@@ -1892,7 +1894,7 @@ export async function pollRun(
       if (e instanceof ApiError && e.status >= 400 && e.status < 500) return fail(stream, partial, e.message);
       consecutiveFailures++;
       if (now() - st.lastProgressAt > RUN_IDLE_MS) return failIdle();
-      await sleep(Math.min(POLL_MS * 2 ** Math.min(consecutiveFailures, 4), POLL_RETRY_MAX_MS));
+      await sleep(Math.min(POLL_MS * 2 ** Math.min(consecutiveFailures, 4), POLL_RETRY_MAX_MS), signal);
       continue;
     }
     if (applyRun(stream, partial, st, run, notify) === "terminal") return;
@@ -1905,7 +1907,9 @@ export async function pollRun(
     )
       st.lastProgressAt = now();
     if (now() - st.lastProgressAt > RUN_IDLE_MS) return failIdle();
-    await sleep(POLL_MS);
+    if (run.waitingForClaudeCode !== true) pollDelay = POLL_MS;
+    await sleep(pollDelay, signal);
+    if (run.waitingForClaudeCode === true) pollDelay = Math.min(pollDelay * 2, QUEUED_CLAUDE_CODE_POLL_MAX_MS);
   }
 }
 
@@ -2154,8 +2158,17 @@ function deliveredFilesFromAttachments(
     }));
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const complete = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", complete);
+      resolve();
+    };
+    const timer = setTimeout(complete, ms);
+    signal?.addEventListener("abort", complete, { once: true });
+  });
 }
 
 const ACTIVITY_KINDS = new Set<Item["kind"]>([
