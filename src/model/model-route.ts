@@ -137,21 +137,26 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
     const provider = String(model.provider);
+    const resolveAnthropic = opts.resolveAnthropicForRoute;
     const prepared = personalKeys ? undefined : opts.prepareProviderKeys?.();
     const anthropic =
-      !personalKeys &&
-      opts.resolveAnthropicForRoute &&
-      provider === "anthropic" &&
-      opts.modelGateway?.models[model.id] &&
-      !isGatewayModelId(model.id)
-        ? Promise.resolve(prepared).then(() => opts.resolveAnthropicForRoute!())
+      !personalKeys && resolveAnthropic && provider === "anthropic" && !isGatewayModelId(model.id)
+        ? Promise.resolve(prepared).then(() => (opts.modelGateway?.models[model.id] ? resolveAnthropic() : undefined))
         : undefined;
+    const resolvedKeys = async () => {
+      const credential = await anthropic;
+      return companyKeys(provider, credential ? Promise.resolve(credential) : undefined);
+    };
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
       : await Promise.all([
-          Promise.resolve(prepared).then(() => companyKeys(provider, anthropic)),
-          anthropic?.then(({ preferDirect }) => (preferDirect ? undefined : opts.modelGateway)) ??
-            companyGateway(model),
+          Promise.resolve(prepared).then(resolvedKeys),
+          anthropic
+            ? anthropic.then((credential) => {
+                if (!credential) return companyGateway(model);
+                return credential.preferDirect ? undefined : opts.modelGateway;
+              })
+            : companyGateway(model),
         ]);
     return {
       modelId,
