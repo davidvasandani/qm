@@ -743,7 +743,10 @@ test("credential classification distinguishes read and write failures without lo
     keyMaterial: "shared-model-key",
     secrets: () => ({
       async get() {
-        if (readFails) throw new Error("sensitive secret backend detail");
+        if (readFails)
+          throw new Error("sensitive secret backend detail", {
+            cause: Object.assign(new Error("sensitive TLS detail"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
+          });
         return "sk-ant-oat-test";
       },
       async put() {
@@ -760,7 +763,7 @@ test("credential classification distinguishes read and write failures without lo
     [
       [
         "[model] Could not read the stored Anthropic credential for classification",
-        { reason: "credential backend read failed" },
+        { reason: "credential backend error ERR_TLS_CERT_ALTNAME_INVALID" },
       ],
       ["[model] Could not save the Anthropic credential classification", { reason: "database SQLSTATE 40001" }],
     ],

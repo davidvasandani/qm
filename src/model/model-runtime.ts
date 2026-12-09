@@ -410,16 +410,14 @@ export function withRequestHeaders(model: Model<Api>, direct: boolean, fast: boo
   const api = String((model as { api?: unknown }).api ?? "").toLowerCase();
   if (api.startsWith("openai") || !direct) return model;
   const identity = claudeSubscriptionHeaders(apiKey);
-  const betas = [...(thinkingBindingApplies(model) ? [THINKING_BINDING_BETA] : []), ...(fast ? [FAST_MODE_BETA] : [])];
+  const betas = [
+    ...claudeSubscriptionBetas(apiKey),
+    ...(thinkingBindingApplies(model) ? [THINKING_BINDING_BETA] : []),
+    ...(fast ? [FAST_MODE_BETA] : []),
+  ];
   if (!betas.length) return identity ? { ...model, headers: { ...model.headers, ...identity } } : model;
   const prior = model.headers?.["anthropic-beta"];
-  const beta = [
-    ...new Set([
-      ...claudeSubscriptionBetas(apiKey),
-      ...(prior ? prior.split(",").map((value) => value.trim()) : []),
-      ...betas,
-    ]),
-  ].join(",");
+  const beta = [...new Set([...(prior ? prior.split(",").map((value) => value.trim()) : []), ...betas])].join(",");
   return { ...model, headers: { ...model.headers, ...identity, "anthropic-beta": beta } };
 }
 

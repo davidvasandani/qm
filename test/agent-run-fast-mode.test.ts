@@ -584,6 +584,35 @@ test("a metered Anthropic fallback installs the key resolved for that provider",
   );
 });
 
+test("a legacy Claude fallback includes the subscription beta headers", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const { betas } = await runTurn(
+    "fallback-subscription-anthropic",
+    "gpt-6-sol",
+    false,
+    (payload) =>
+      payload.model === "claude-sonnet-5"
+        ? anthropicReply("recovered", ANTHROPIC_WIRE_USAGE)
+        : new Response(JSON.stringify({ error: { code: "invalid_api_key", message: "invalid API key" } }), {
+            status: 401,
+          }),
+    false,
+    {
+      resolveFallbackRuntime: () => ({ modelId: "claude-sonnet-5" }),
+      resolveProviderKeys: async (provider) =>
+        provider === "anthropic" ? { anthropic: "sk-ant-oat-fallback-test" } : { openai: "sk-openai-test" },
+    },
+  );
+  assert.equal(betas[0], null);
+  assert.ok(betas[1]?.split(",").includes("oauth-2025-04-20"));
+  assert.ok(betas[1]?.split(",").includes("claude-code-20250219"));
+});
+
 test("an in-stream overload falls back to the configured runtime and stays retryable when that fails too", async () => {
   const models: unknown[] = [];
   const respond = (payload: Record<string, unknown>) => {

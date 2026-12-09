@@ -799,7 +799,7 @@ export function createAgent(opts?: AgentOptions): Agent {
               await entry.agentSession.modelRuntime.setRuntimeApiKey(provider, fallbackKey, { allowNetwork: false });
             const wantFast = wantsFastMode(fallback.runtime.fastMode ?? turn.runtime?.fastMode, fallback.modelId);
             await entry.agentSession.setModel(
-              withRequestHeaders(fallback.model, fallback.billing !== "model_gateway", wantFast),
+              withRequestHeaders(fallback.model, fallback.billing !== "model_gateway", wantFast, fallbackKey),
             );
             entry.ref.fast = wantFast;
             entry.ref.effortLevel =

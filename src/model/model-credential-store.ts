@@ -40,7 +40,20 @@ export interface ModelCredentialStore {
 }
 
 function credentialReadFailure(error: unknown): string {
-  if (error instanceof VaultError) return `Vault HTTP ${error.status}`;
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; cause = cause.cause, depth++) {
+    if (cause instanceof VaultError) return `Vault HTTP ${cause.status}`;
+    const code = (cause as Error & { code?: unknown }).code;
+    if (
+      typeof code === "string" &&
+      /^(?:EAI_AGAIN|ENOTFOUND|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_[A-Z_]{1,40}|ERR_OSSL_[A-Z_]{1,40}|ERR_CRYPTO_[A-Z_]{1,40}|UND_ERR_[A-Z_]{1,40})$/.test(
+        code,
+      )
+    )
+      return `credential backend error ${code}`;
+    if (cause.message === "malformed encrypted secret") return "malformed encrypted credential";
+    if (cause.message === "Unsupported state or unable to authenticate data") return "could not decrypt credential";
+    if (cause.name === "TimeoutError") return "credential backend timed out";
+  }
   return "credential backend read failed";
 }
 
