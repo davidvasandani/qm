@@ -1437,6 +1437,21 @@ async function settleNoReplay(threadRef: string): Promise<void> {
   }
 }
 
+test("orphan replay reads pending signals once when the tenant is known", async (t) => {
+  const threadRef = `t-orphan-known-tenant-${crypto.randomUUID()}`;
+  const { run } = await built.runs.enqueue({ sessionId: threadRef, request: request("hi", threadRef) });
+  await built.signals.send(run.id, { kind: "abort" });
+  const read = t.mock.method(built.signals, "pending");
+  try {
+    await built.app.replayOrphanedRunSignals(run.id, testTenant);
+    assert.equal(read.mock.calls.filter(({ arguments: args }) => args[0] === run.id).length, 1);
+    assert.deepEqual(await built.signals.pending(run.id), []);
+  } finally {
+    read.mock.restore();
+    await built.runs.withdraw(run.id);
+  }
+});
+
 test("orphan replay drops a late client_result instead of starting a turn", async () => {
   const threadRef = `t-client-orphan-${crypto.randomUUID()}`;
   const { run } = await built.runs.enqueue({ sessionId: threadRef, request: request("hi", threadRef) });

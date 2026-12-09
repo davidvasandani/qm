@@ -1638,7 +1638,7 @@ export function createSessionMethods(
       });
     },
 
-    async deleteEphemeralSession(tenant, threadRef, principalId) {
+    async deleteEphemeralSession(tenant, threadRef, principalId, confirmAbsent = false) {
       if (!ownsWebThread(threadRef, principalId)) return { deleted: false, reason: "not_found" };
       const key = ephemeralDiscardLockKey(tenant.id, threadRef);
       const stopping = await deps.advisoryLock.withLock(key, async () => {
@@ -1653,7 +1653,8 @@ export function createSessionMethods(
           !(await deps.sessions.wasEphemeralDiscarded(tenant, threadRef)) &&
           !(await deps.sessions.hasEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))) &&
           !(await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId))) &&
-          (!freshWebThread(threadRef, principalId) ||
+          (!confirmAbsent ||
+            !freshWebThread(threadRef, principalId) ||
             !(await deps.sessions.reserveEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))))
         )
           return null;

@@ -560,6 +560,7 @@ export interface App {
     tenant: Tenant,
     threadRef: string,
     principalId: string,
+    confirmAbsent?: boolean,
   ): Promise<{ deleted: true } | { deleted: false; reason: "not_found" | "in_flight" }>;
   purgeExpiredEphemeralSessions(cutoffMs: number, opts?: { deadline?: number; stop?: () => boolean }): Promise<number>;
   sessionParticipants(sessionId: string, principalId: string): Promise<ChatMembers | null>;

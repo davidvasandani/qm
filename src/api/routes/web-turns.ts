@@ -526,7 +526,12 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
   if (ctx.actor?.imp) return refuseImpersonated(ctx.res);
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
   if (!threadRef || !ownsWebThread(threadRef, user)) return sendJson(ctx.res, 403, { error: "forbidden" });
-  const result = await ctx.app.deleteEphemeralSession(tenantOf(ctx), threadRef, user);
+  const result = await ctx.app.deleteEphemeralSession(
+    tenantOf(ctx),
+    threadRef,
+    user,
+    ctx.url.searchParams.get("confirmAbsent") === "1",
+  );
   return sendJson(ctx.res, 200, result);
 }
 

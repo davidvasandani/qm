@@ -919,7 +919,12 @@ export function createTurnMethods(
           : {}),
         ...(surfacePosted ? { surfacePosted: true } : {}),
         ...(alive ? { alive: true } : {}),
-        ...(run.status === "pending" && isClaudeCodeModel(run.request.model) ? { waitingForClaudeCode: true } : {}),
+        ...(run.status === "pending" &&
+        isClaudeCodeModel(run.request.model) &&
+        run.request.approval?.approved !== false &&
+        !run.claudeCodeReplySaved
+          ? { waitingForClaudeCode: true }
+          : {}),
         ...(stale ? { stale: true } : {}),
         ...(replying ? { replying: true } : {}),
         ...(replyComplete ? { replyComplete: true } : {}),

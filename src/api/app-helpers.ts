@@ -1405,10 +1405,6 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     };
     if (!deps.signals) return empty;
     const signals = deps.signals;
-    const [first] = await signals.pending(runId);
-    if (!first) return empty;
-    const tenantId = tenant?.id ?? first.tenantId ?? (await deps.runs.get(runId))?.tenantId;
-    if (!tenantId) return empty;
     const replay = (tenant: Tenant) =>
       deps.advisoryLock.withLock(`run-signal-replay:${runId}`, async () => {
         const errors = new Map<string, unknown>();
@@ -1544,7 +1540,11 @@ export function createAppHelpers(deps: AppDeps, app: App) {
         }
         return { errors, deferred };
       });
-    return tenant ? replay(tenant) : inTenant(tenantId, replay);
+    if (tenant) return replay(tenant);
+    const [first] = await signals.pending(runId);
+    if (!first) return empty;
+    const tenantId = first.tenantId ?? (await deps.runs.get(runId))?.tenantId;
+    return tenantId ? inTenant(tenantId, replay) : empty;
   }
 
   return {

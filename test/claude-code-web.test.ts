@@ -677,7 +677,7 @@ try {
   claimRuns = false;
   const reservationFreeHidden = `web:alice:${randomUUID()}`;
   const discardBeforeLegacySend = await fetch(
-    `${url}/api/ephemeral?threadRef=${encodeURIComponent(reservationFreeHidden)}`,
+    `${url}/api/ephemeral?threadRef=${encodeURIComponent(reservationFreeHidden)}&confirmAbsent=1`,
     {
       method: "DELETE",
       headers: { cookie: browserSessionCookie("alice"), origin: browserSessionDeps.portalUrl },
@@ -1485,6 +1485,18 @@ try {
   const pendingAtDisableResponse = await rawPost("alice", { threadRef: pairedThread, text: "work to stop" });
   assert.equal(pendingAtDisableResponse.status, 202, await pendingAtDisableResponse.clone().text());
   const { runId: pendingAtDisable } = (await pendingAtDisableResponse.json()) as { runId: string };
+  const queuedAtDisable = await built.runs.get(pendingAtDisable);
+  assert.ok(queuedAtDisable);
+  assert.equal((await built.app.getRun(pendingAtDisable, "alice"))?.waitingForClaudeCode, true);
+  const savedReply = (
+    await built.runs.enqueue({
+      sessionId: pairedThread,
+      request: { ...queuedAtDisable.request, ...{ claudeCodeReplySaved: true } },
+    })
+  ).run;
+  const savedStatus = await built.app.getRun(savedReply.id, "alice");
+  assert.equal(savedStatus?.status, "pending");
+  assert.equal(savedStatus.waitingForClaudeCode, undefined);
   for (const key of Object.keys(env)) delete process.env[key];
   try {
     const halted = await post("alice", { threadRef: pairedThread, text: "Stop!", expectedChatRoute: "claude-code" });
@@ -1504,7 +1516,15 @@ try {
       await built.config.setIndividualModelAuth(false);
     }
     assert.equal((await post("alice", { approved: true }, `/api/approvals/${declineId}`, "desktop")).status, 403);
-    const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`, "desktop").then(waitFor);
+    claimRuns = false;
+    const declineResponse = await post("alice", { approved: false }, `/api/approvals/${declineId}`, "desktop");
+    assert.equal(declineResponse.status, 202, await declineResponse.clone().text());
+    const { runId: declineRunId } = (await declineResponse.clone().json()) as { runId: string };
+    const declineStatus = await built.app.getRun(declineRunId, "alice");
+    assert.equal(declineStatus?.status, "pending");
+    assert.equal(declineStatus.waitingForClaudeCode, undefined);
+    claimRuns = true;
+    const declined = await waitFor(declineResponse);
     assert.equal(declined.result?.status, "refused");
     assert.match(declined.result.reason ?? "", /declined/i);
     const pinnedTranscript = await fetch(`${url}/api/sessions/${paired.result?.sessionId}`, {
