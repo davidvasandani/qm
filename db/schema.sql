@@ -1416,7 +1416,11 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
     AS $_$
       WITH expired AS (
         SELECT pending.tenant_id, pending.id FROM runs pending
-        WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+        WHERE (SELECT has_table_privilege(
+          COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
+          'public.runs',
+          'UPDATE'
+        )) AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
           AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
         ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
         FOR UPDATE SKIP LOCKED LIMIT 100
@@ -5884,8 +5888,6 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
-
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
@@ -5939,3 +5941,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-authorize-cli-queue-expiry', '5323d692dbf18b4c277a558492eaebd6523a92e98c36a9d0d93ce4e4a099535d');

@@ -704,8 +704,10 @@ test("a metered Anthropic route becomes available after the credential upgrade",
   });
   assert.equal(await credentials.resolve("anthropic"), null);
   assert.equal(reads, 1);
+  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
+  assert.equal(reads, 1);
+  assert.equal(await credentials.backfillLegacyAnthropicCredential(), true);
   assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
-  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
   const { built, close } = start();
   t.after(close);
   const picker = await runtimeConfigBody(
