@@ -1249,6 +1249,20 @@ export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
 
 export const PENDING_APPROVAL_REASON = "Approve or decline the pending call to continue.";
 
+async function submitChatTurn<T extends { runId?: string }>(
+  threadRef: string,
+  options: TurnOptions,
+  turn: ReturnType<typeof turnRequestBody> & { midTurn: "steer" | "queue" },
+): Promise<T> {
+  if (options.discardIfDetached?.()) throw new DOMException("Hidden Chat was discarded.", "AbortError");
+  const submit = await postTurn<T>(turn);
+  if (submit.runId && options.discardIfDetached?.()) {
+    await deleteEphemeralSession(threadRef);
+    throw new DOMException("Hidden Chat was discarded.", "AbortError");
+  }
+  return submit;
+}
+
 export async function queueTurn(
   threadRef: string,
   text: string,
@@ -1259,14 +1273,15 @@ export async function queueTurn(
   midTurn: "steer" | "queue" = "queue",
 ): Promise<QueuedRun & { steered?: boolean; steerTs?: string }> {
   const modelId = typeof model === "string" ? model : model?.state.model?.id;
-  const submit = await postTurn<{
+  const options = getTurnOptions?.() ?? {};
+  const submit = await submitChatTurn<{
     status?: string;
     runId?: string;
     reason?: string;
     steered?: boolean;
     steerTs?: string;
-  }>({
-    ...turnRequestBody(threadRef, text, modelId, getTurnOptions, { idempotencyKey, attachments }),
+  }>(threadRef, options, {
+    ...turnRequestBody(threadRef, text, modelId, () => options, { idempotencyKey, attachments }),
     midTurn,
   });
   if (submit.status === "pending_approval") throw new Error(submit.reason ?? PENDING_APPROVAL_REASON);
@@ -1540,7 +1555,6 @@ async function drive(
     }
     if (issues.length) onSendIssues?.(issues, retryable);
 
-    if (options.discardIfDetached?.()) return abortStream(stream, partial);
     const turn = turnRequestBody(threadRef, text, model?.id, () => options, { idempotencyKey, attachments });
     if (
       (turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) &&
@@ -1551,22 +1565,18 @@ async function drive(
       updateQueuedRecovery(threadRef, [recoveryNonce]);
     }
     const admitted = recoveryNonce ? retained?.(recoveryNonce, attachments) : undefined;
-    const submit = await postTurn<{
+    const submit = await submitChatTurn<{
       status?: string;
       runId?: string;
       steered?: boolean;
       reply?: string;
       reason?: string;
-    }>({
+    }>(threadRef, options, {
       ...turn,
       midTurn: "queue",
     });
 
     if (submit.runId) {
-      if (options.discardIfDetached?.()) {
-        await deleteEphemeralSession(threadRef);
-        return abortStream(stream, partial);
-      }
       admitted?.();
       if (recoveryNonce) updateQueuedRecovery(threadRef, [submit.runId], [recoveryNonce]);
       const followed = partial as AssistantWork;
@@ -1598,6 +1608,7 @@ async function drive(
     notify();
     finish(stream, partial, { acc: "", startOffset: 0, lastProgressAt: now() }, submit.reply ?? "");
   } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return abortStream(stream, partial);
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();

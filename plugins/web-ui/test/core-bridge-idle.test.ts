@@ -8,6 +8,7 @@ import type { AssistantMessage, Model, Api } from "@earendil-works/pi-ai";
 import {
   makeRunResumeStreamFn,
   pollRun,
+  queueTurn,
   setClock,
   RUN_IDLE_MS,
   type Acc,
@@ -133,6 +134,46 @@ test("Claude Code queue polling backs off and returns to the normal interval whe
   const stream = createAssistantMessageEventStream();
   await pollRun(stream, blankAssistant(), "queued-run", freshAcc(Date.now()));
   assert.deepEqual(delays, [500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 500]);
+});
+
+test("queued Hidden Chat sends stop before submission or confirm discard after admission", async (t) => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  t.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  const thread = "web:tester:queued-hidden";
+  const requests: [string, string | undefined][] = [];
+  let detached = true;
+  const admitted = Promise.withResolvers<Response>();
+  const posted = Promise.withResolvers<void>();
+  globalThis.fetch = (async (input, init) => {
+    requests.push([String(input), init?.method]);
+    if (init?.method === "POST") {
+      posted.resolve();
+      return admitted.promise;
+    }
+    return Response.json({ deleted: true });
+  }) as typeof fetch;
+  const queue = () =>
+    queueTurn(thread, "secret follow-up", undefined, () => ({
+      ephemeral: true,
+      discardIfDetached: () => detached,
+    }));
+  await assert.rejects(queue(), { name: "AbortError" });
+  assert.equal(requests.length, 0);
+  detached = false;
+  const sending = queue();
+  await posted.promise;
+  detached = true;
+  admitted.resolve(Response.json({ runId: "late-hidden-run" }));
+  await assert.rejects(sending, { name: "AbortError" });
+  assert.deepEqual(
+    requests.map(([, method]) => method),
+    ["POST", "DELETE"],
+  );
+  assert.match(requests[1]![0], /ephemeral.*queued-hidden/);
 });
 
 test("a pending regular run still times out when no worker claims it", async () => {
