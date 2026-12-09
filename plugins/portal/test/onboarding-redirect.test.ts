@@ -6,6 +6,7 @@ import { startWithFakeCore, type CoreHit } from "./fake-core.ts";
 
 let providerConfigured = false;
 let chatEntryUnavailable = false;
+let legacyChatEntry = false;
 const claudeTenant = "a2c8e6ec-dfa0-48cd-9813-8b1bee6465bc";
 
 const upstream = createServer((req: IncomingMessage, res) => {
@@ -34,6 +35,7 @@ const upstream = createServer((req: IncomingMessage, res) => {
       Date.now(),
     );
     res.writeHead(200, { "content-type": "application/json" });
+    if (legacyChatEntry) return void res.end(JSON.stringify({ user: session?.sub ?? "" }));
     return void res.end(JSON.stringify({ canOpenChat: session?.t === claudeTenant && session.sub === "U-owner" }));
   }
   if (req.url?.startsWith("/v1/admin/whoami")) {
@@ -157,6 +159,20 @@ test("a failed chat-entry check reports unavailability instead of redirecting to
     assert.match(await response.text(), /Could not verify chat access/);
   } finally {
     chatEntryUnavailable = false;
+  }
+});
+
+test("an older core keeps the onboarding redirect when there is no regular provider", async () => {
+  legacyChatEntry = true;
+  try {
+    const response = await fetch(`${base}/`, {
+      headers: { accept: "text/html", cookie: sessionCookie("U-admin") },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), "/settings/onboarding");
+  } finally {
+    legacyChatEntry = false;
   }
 });
 

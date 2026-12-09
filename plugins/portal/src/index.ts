@@ -1179,8 +1179,9 @@ async function canOpenClaudeCodeChat(req: IncomingMessage): Promise<boolean | nu
       signal: AbortSignal.timeout(CORE_IDENTITY_TIMEOUT_MS),
     });
     if (!response.ok) return null;
-    const result = (await response.json()) as { canOpenChat?: unknown };
-    return typeof result.canOpenChat === "boolean" ? result.canOpenChat : null;
+    const result = (await response.json()) as { canOpenChat?: unknown; user?: unknown };
+    if (typeof result.canOpenChat === "boolean") return result.canOpenChat;
+    return typeof result.user === "string" ? false : null;
   } catch (error) {
     console.warn(`[portal] Claude Code chat entry check failed: ${errMessage(error)}`);
     return null;
