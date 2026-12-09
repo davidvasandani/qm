@@ -6,6 +6,9 @@ import { createAgentTools } from "../src/agent/agent-tools.ts";
 import { createApp } from "../src/api/app.ts";
 import { createInsecureTestServer } from "../src/api/server.ts";
 import { CONTROL_PLANE_AUD, mintCapabilityToken } from "../src/auth/capability-token.ts";
+import { createPostgresAdvisoryLock } from "../src/persistence/advisory-lock.ts";
+import { createPgPool } from "../src/persistence/pg-pool.ts";
+import { ephemeralDiscardLockKey } from "../src/sessions/session-store.ts";
 import { createMemoryBlobTransferStore } from "../src/persistence/blob-transfer.ts";
 import { createPostgresRunActivityStore } from "../src/runs/postgres-run-activity-store.ts";
 import { createPostgresRunStore } from "../src/runs/postgres-run-store.ts";
@@ -58,6 +61,8 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
   const { runs } = createPostgresRunStore(url);
   const runActivity = createPostgresRunActivityStore(url);
   const pool = new pg.Pool({ connectionString: url });
+  const lockPool = createPgPool(url);
+  const lock = createPostgresAdvisoryLock(lockPool);
   try {
     const user = "alice@example.com";
     const personal = scopeId("personal", user);
@@ -105,7 +110,7 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       sessions,
       runs,
       runActivity,
-      advisoryLock: { withLock: async (_key: string, work: () => Promise<unknown>) => work() },
+      advisoryLock: lock,
       orchestrator: { handleTurn: async () => ({ status: "ok", sessionId: session.id, reply: "ok" }) } as never,
       surfaces: new Map(),
       directory: {
@@ -365,11 +370,18 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       ambientTenant(),
     );
     await sessions.addParticipant(expired.id, user);
-    assert.equal(await app.purgeExpiredEphemeralSessions(Date.now() + 10_000), 1);
+    const cutoffWithExpiredSession = Date.now() + 10_000;
+    const otherLocker = createPostgresAdvisoryLock(lockPool);
+    await otherLocker.withLock(ephemeralDiscardLockKey(ambientTenant().id, expiredRef), async () => {
+      assert.equal(await app.purgeExpiredEphemeralSessions(cutoffWithExpiredSession), 0);
+      assert.ok(await sessions.get(expired.id));
+    });
+    assert.equal(await app.purgeExpiredEphemeralSessions(cutoffWithExpiredSession), 1);
     assert.equal(await sessions.get(expired.id), null);
     assert.ok(await sessions.get(stuck.id), "in-flight ephemeral session must not be purged while active");
   } finally {
     await pool.end();
+    await lockPool.close();
     await runActivity.close?.();
     await runs.close?.();
   }

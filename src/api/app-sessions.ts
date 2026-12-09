@@ -1707,9 +1707,12 @@ export function createSessionMethods(
           async (id: string, tenant: Tenant) => {
             const session = await deps.sessions.get(id);
             if (!session?.ephemeral) return;
-            if ((await deps.runs.inFlightForThread(session.threadRef)).length) return;
-            await purgeSession(tenant, session.id, session.threadRef);
-            purged++;
+            await deps.advisoryLock.tryWithLocks([ephemeralDiscardLockKey(tenant.id, session.threadRef)], async () => {
+              if (!(await deps.sessions.isEphemeralExpired(tenant, session.id, session.threadRef, cutoffMs))) return;
+              if ((await deps.runs.inFlightForThread(session.threadRef)).length) return;
+              await purgeSession(tenant, session.id, session.threadRef);
+              purged++;
+            });
           },
         );
         if (count < batchSize || lastId === afterId) break;
