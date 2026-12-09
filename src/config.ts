@@ -456,7 +456,14 @@ export function claudeCodeConfig(env = process.env) {
   if (!bin || !isAbsolute(bin) || !home || !isAbsolute(home) || !owner?.trim()) {
     throw new Error("Claude Code requires absolute binary and home paths, and an owner.");
   }
-  return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
+  return {
+    bin,
+    home,
+    owner: owner.trim(),
+    path: env.PATH,
+    tenant,
+    ...(env.CLAUDE_CODE_DIRECT_STDIN === "true" ? { directStdin: true } : {}),
+  };
 }
 
 export function claudeCodeForTenant(tenant: string) {

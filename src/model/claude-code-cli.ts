@@ -482,14 +482,15 @@ export async function claudeCodePrompt(
   maxTokens: number,
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
   historyScreenChars = Infinity,
-  onHistoryLimit?: (limit: "screen" | "context") => void,
+  onHistoryLimit?: (limit: "screen" | "context" | "stdin") => void,
+  maxBytes = MAX_PROMPT_BYTES,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
   let tokens = countFullTokens(required);
   let bytes = Buffer.byteLength(required);
-  if (tokens > maxTokens || bytes > MAX_PROMPT_BYTES) return null;
+  if (tokens > maxTokens || bytes > maxBytes) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
   for await (const item of history) {
@@ -503,8 +504,8 @@ export async function claudeCodePrompt(
     }
     tokens += countFullTokens(`${message},`);
     bytes += Buffer.byteLength(message) + 1;
-    if (tokens > maxTokens || bytes > MAX_PROMPT_BYTES) {
-      onHistoryLimit?.("context");
+    if (tokens > maxTokens || bytes > maxBytes) {
+      onHistoryLimit?.(tokens > maxTokens ? "context" : "stdin");
       break;
     }
     candidates.push(message);
@@ -522,7 +523,8 @@ export function claudeCodeRevisionPrompt(
   draft: string,
   verdict: ReplyVerdict,
   maxTokens: number,
-  onHistoryLimit?: () => void,
+  onHistoryLimit?: (limit: "context" | "stdin") => void,
+  maxBytes = MAX_PROMPT_BYTES,
 ) {
   const revision = JSON.stringify({
     role: "user",
@@ -538,12 +540,11 @@ export function claudeCodeRevisionPrompt(
   const instructions = guidance ? [JSON.stringify(guidance)] : [];
   const history = messages.map((message) => JSON.stringify(message));
   const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) =>
-    Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countFullTokens(prompt) <= maxTokens;
+  const fits = (prompt: string) => Buffer.byteLength(prompt) <= maxBytes && countFullTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;
-  onHistoryLimit?.();
+  onHistoryLimit?.(Buffer.byteLength(full) > maxBytes ? "stdin" : "context");
   return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }
 

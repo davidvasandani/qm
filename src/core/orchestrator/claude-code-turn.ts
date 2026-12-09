@@ -266,6 +266,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     let historyUnavailable = false;
     let historyScreenLimited = false;
     let historyContextLimited = false;
+    let historyStdinLimited = false;
+    const maxStdinBytes = claudeCode.directStdin ? Infinity : undefined;
     let historyFlagged = false;
     let historyDeferred = false;
     const screenChars = MAX_SCREEN_CHARS;
@@ -324,8 +326,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           enforceScreen ? screenChars : Infinity,
           (limit) => {
             if (limit === "screen") historyScreenLimited = true;
+            else if (limit === "stdin") historyStdinLimited = true;
             else historyContextLimited = true;
           },
+          maxStdinBytes,
         ),
       signal,
     );
@@ -490,9 +494,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, () => {
-                historyContextLimited = true;
-              })
+            ? claudeCodeRevisionPrompt(
+                prepared,
+                reply,
+                verdict,
+                promptBudget,
+                (limit) => {
+                  if (limit === "stdin") historyStdinLimited = true;
+                  else historyContextLimited = true;
+                },
+                maxStdinBytes,
+              )
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;
@@ -510,6 +522,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
       historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
+      historyStdinLimited && "QM omitted some earlier messages to fit the Claude Code stdin limit.",
       historyContextLimited && "QM omitted some earlier messages to fit Claude Code’s context limit.",
     ]
       .filter(Boolean)

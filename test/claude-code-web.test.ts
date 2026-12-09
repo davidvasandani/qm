@@ -2115,7 +2115,10 @@ try {
   );
   const contextLimited = await post("alice", { threadRef: subscription.request.conversation.threadRef }).then(waitFor);
   assert.equal(contextLimited.result?.status, "ok");
-  assert.match(contextLimited.result?.reply ?? "", /omitted some earlier messages to fit Claude Code’s context limit/);
+  assert.match(
+    contextLimited.result?.reply ?? "",
+    /omitted some earlier messages to fit (?:Claude Code’s context|the Claude Code stdin) limit/,
+  );
   const compactHistory = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.ok(compactHistory.result?.sessionId);
   await built.sessions.append(
@@ -2255,6 +2258,7 @@ test("Claude Code rejects prompts within the token budget that exceed the broker
   assert.ok(Buffer.byteLength(expected) > 512 * 1024);
   assert.ok(countTokens(expected) < 120_000);
   assert.equal(await claudeCodePrompt([], text, 120_000), null);
+  assert.equal(await claudeCodePrompt([], text, 120_000, undefined, undefined, undefined, Infinity), expected);
 });
 
 test("Claude Code counts dense text after a low-token prompt prefix", async () => {
