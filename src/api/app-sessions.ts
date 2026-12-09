@@ -1,3 +1,4 @@
+import { ephemeralDiscardLockKey } from "../sessions/session-store.ts";
 import { isPersonalClaudeCodeSession, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSideChatAnchor } from "../sessions/side-chat.ts";
 import { composeSoul } from "../resolution/resolution-service.ts";
@@ -31,7 +32,7 @@ import { supportsProcessSessions } from "../sandbox/sandbox.ts";
 import { ProcessSessionGoneError } from "../sandbox/exec-process-session.ts";
 import { cronIsActive, cronTiedTo } from "../cron/cron-store.ts";
 import { cronRef, deployRef, encodeRef, fileRef, parseRef, skillRef } from "../acl/resource-ref.ts";
-import { personIds, personKey, samePerson } from "../directory/person.ts";
+import { ownsWebThread, personIds, personKey, samePerson } from "../directory/person.ts";
 import { AdminError } from "../admin/admin-service.ts";
 import { swallowAs } from "../util/errors.ts";
 import { waitForNoRunningRun, type Run } from "../runs/run-store.ts";
@@ -1620,9 +1621,12 @@ export function createSessionMethods(
     },
 
     async deleteEphemeralSession(tenant, threadRef, principalId) {
-      const stopping = await deps.advisoryLock.withLock("session-tree-admission", async () => {
+      if (!ownsWebThread(threadRef, principalId)) return { deleted: false, reason: "not_found" };
+      const key = ephemeralDiscardLockKey(tenant.id, threadRef);
+      const stopping = await deps.advisoryLock.withLock(key, async () => {
         const session = await deps.sessions.getByThread(threadRef);
         if (session && (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))) return null;
+        await deps.sessions.recordEphemeralDiscard(tenant, threadRef);
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
@@ -1638,7 +1642,7 @@ export function createSessionMethods(
         await waitForNoRunningRun(deps.runs, threadRef, 5_000).catch((err: unknown) =>
           reportFailure("ephemeral.delete.wait", err),
         );
-      return deps.advisoryLock.withLock("session-tree-admission", async () => {
+      return deps.advisoryLock.withLock(key, async () => {
         const session = await deps.sessions.getByThread(threadRef);
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),

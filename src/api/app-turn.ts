@@ -1,3 +1,4 @@
+import { ephemeralDiscardLockKey } from "../sessions/session-store.ts";
 import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSystemActor, personaSlackAccount, personalScope } from "../types.ts";
 import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
@@ -704,20 +705,33 @@ export function createTurnMethods(
           };
       }
 
-      const enqueued = await withCurrentProjectRoster(async () => {
-        const queued = await deps.runs.enqueue({
+      const enqueue = async () =>
+        deps.runs.enqueue({
           sessionId: conversation.threadRef,
           request,
           maxAttempts: request.cronScriptTrial ? 1 : deps.maxAttempts,
           ...(dedupKey ? { dedupKey } : {}),
         });
-        if (queued.deduped && queued.run.sessionId !== conversation.threadRef) return queued;
+      const enqueueTenant = options.tenant;
+      const enqueued = await withCurrentProjectRoster(async () => {
+        const queued =
+          request.ephemeral && enqueueTenant
+            ? await deps.advisoryLock.withLock(
+                ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
+                async () =>
+                  (await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef))
+                    ? (false as const)
+                    : enqueue(),
+              )
+            : await enqueue();
+        if (!queued || (queued.deduped && queued.run.sessionId !== conversation.threadRef)) return queued;
         if (botTurn)
           await stopRun(botTurn, false, true).catch(
             reportFailureAs("turn: stop the bot's turn behind a queued Steer", false, `run=${botTurn.id}`),
           );
         return queued;
       });
+      if (enqueued === false) return { status: "refused", reason: "This Hidden Chat was discarded. Start a new chat." };
       if (!enqueued) return rosterChanged();
       const { run, deduped } = enqueued;
       if (deduped && redeliveryKey && run.dedupKey === redeliveryKey) return { status: "silent" };

@@ -172,7 +172,7 @@ export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<vo
         : {}),
       async: wantAsync,
     },
-    ownerClaudeCode ? { ownerClaudeCode } : undefined,
+    { ...(ownerClaudeCode ? { ownerClaudeCode } : {}), ...(body.ephemeral ? { tenant: tenantOf(ctx) } : {}) },
   );
   if (result.status === "queued") return sendJson(res, 202, result);
   const status = result.status === "refused" ? 403 : 200;

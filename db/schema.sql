@@ -443,9 +443,21 @@ CREATE FUNCTION public.claim_egress_policies_tenants() RETURNS TABLE(tenant_id u
 CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT tenant_id, id FROM sessions
-        WHERE ephemeral = true AND COALESCE(last_activity, created_at) < $1 AND id > $3
-        ORDER BY id LIMIT $2 $_$;
+    AS $_$
+        WITH pruned AS (
+            DELETE FROM ephemeral_chat_discards discarded
+            WHERE $3 = ''
+              AND discarded.discarded_at < LEAST($1, EXTRACT(EPOCH FROM statement_timestamp()) * 1000 - 86400000)
+              AND (SELECT has_table_privilege(
+                COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
+                'public.ephemeral_chat_discards',
+                'DELETE'
+              ))
+        )
+        SELECT sessions.tenant_id, sessions.id FROM sessions
+        WHERE ephemeral = true AND COALESCE(last_activity, created_at) < $1 AND sessions.id > $3
+        ORDER BY sessions.id LIMIT $2
+    $_$;
 
 CREATE FUNCTION public.claim_expired_file_uploads(bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -2836,6 +2848,12 @@ CREATE TABLE public.environments (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL
 );
 
+CREATE TABLE public.ephemeral_chat_discards (
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    thread_ref text NOT NULL,
+    discarded_at bigint NOT NULL
+);
+
 CREATE TABLE public.error_events (
     id bigint NOT NULL,
     ts bigint NOT NULL,
@@ -3970,6 +3988,9 @@ ALTER TABLE ONLY public.environment_attachments
 ALTER TABLE ONLY public.environments
     ADD CONSTRAINT environments_pkey PRIMARY KEY (tenant_id, id);
 
+ALTER TABLE ONLY public.ephemeral_chat_discards
+    ADD CONSTRAINT ephemeral_chat_discards_pkey PRIMARY KEY (tenant_id, thread_ref);
+
 ALTER TABLE ONLY public.error_events
     ADD CONSTRAINT error_events_pkey PRIMARY KEY (tenant_id, id);
 
@@ -4422,6 +4443,8 @@ CREATE INDEX egress_events_by_scope_ts ON public.egress_events USING btree (scop
 CREATE INDEX egress_events_by_ts ON public.egress_events USING btree (ts DESC);
 
 CREATE INDEX environment_attachments_by_env ON public.environment_attachments USING btree (environment_id);
+
+CREATE INDEX ephemeral_chat_discards_by_age ON public.ephemeral_chat_discards USING btree (discarded_at);
 
 CREATE INDEX error_events_by_scope_ts ON public.error_events USING btree (scope_label, ts DESC);
 
@@ -5372,6 +5395,8 @@ ALTER TABLE public.environment_attachments ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.environments ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE public.ephemeral_chat_discards ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.error_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.external_members ENABLE ROW LEVEL SECURITY;
@@ -5676,6 +5701,8 @@ CREATE POLICY tenant_isolation ON public.environment_attachments USING ((tenant_
 
 CREATE POLICY tenant_isolation ON public.environments USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
+CREATE POLICY tenant_isolation ON public.ephemeral_chat_discards USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
+
 CREATE POLICY tenant_isolation ON public.error_events USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
 CREATE POLICY tenant_isolation ON public.external_members USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
@@ -5942,3 +5969,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-authorize-cli-queue-expiry', '5323d692dbf18b4c277a558492eaebd6523a92e98c36a9d0d93ce4e4a099535d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-record-discarded-ephemeral-chats', 'c34018f0db6f190dabe38286c96177af63cd927755822af0b0b8a69c31c34bf1');

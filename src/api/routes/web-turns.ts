@@ -248,7 +248,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   )
     return refuseImpersonated(ctx.res);
   const privateConversation = ownsWebThread(threadRef, user) && resolved.conversation.kind === "dm";
-  const ephemeral = p.ephemeral === true;
+  const ephemeral = p.ephemeral === true || resolved.stored?.ephemeral === true;
   if (ephemeral && (!privateConversation || ctx.actor?.imp))
     return sendJson(ctx.res, 403, { error: "forbidden", message: "ephemeral chats are only available in your own DM" });
   if (ephemeral) {

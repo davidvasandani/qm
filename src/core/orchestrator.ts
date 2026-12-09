@@ -1058,7 +1058,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           await deps.sessions.recordLlmRequest(screenSession.id, {
             ...rec,
             scopeLabel: scopeId,
-            ...(claudeCode && input.ephemeral ? { promptEnvelope: undefined } : {}),
+            ...(claudeCode && (input.ephemeral || storedSession?.ephemeral) ? { promptEnvelope: undefined } : {}),
           });
         } catch (err) {
           reportFailure("orchestrator: persist security screen request snapshot", err);

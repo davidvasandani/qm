@@ -446,6 +446,21 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return claimRows(db, "claim_expired_ephemeral_sessions", [cutoff, limit, afterId]);
     },
 
+    async recordEphemeralDiscard(tenant, threadRef) {
+      await db.forTenant(tenant).q(
+        `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
+         ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
+        [tenant.id, threadRef, now()],
+      );
+    },
+
+    async wasEphemeralDiscarded(tenant, threadRef) {
+      const rows = await db
+        .forTenant(tenant)
+        .q("SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2", [tenant.id, threadRef]);
+      return rows.length > 0;
+    },
+
     async markEphemeralExpired(tenant, sessionId) {
       await db
         .forTenant(tenant)

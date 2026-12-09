@@ -488,6 +488,9 @@ try {
   });
   assert.deepEqual(await hiddenCleanup.json(), { deleted: true });
   assert.equal(await built.runs.get(hiddenRunId), null);
+  const lateHidden = await post("alice", { threadRef: queuedHidden, ephemeral: true });
+  assert.equal(lateHidden.status, 403);
+  assert.match(await lateHidden.text(), /Hidden Chat was discarded/);
   const newMixedThread = `web:alice:${randomUUID()}`;
   const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
   const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });

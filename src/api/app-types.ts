@@ -351,7 +351,10 @@ export interface App {
   swarms?: SwarmService;
   personas?: PersonaService;
   personaHandover?: PersonaHandover;
-  turn(req: TurnRequest, options?: { signalDedupKey?: string; ownerClaudeCode?: boolean }): Promise<TurnResult>;
+  turn(
+    req: TurnRequest,
+    options?: { signalDedupKey?: string; ownerClaudeCode?: boolean; tenant?: Tenant },
+  ): Promise<TurnResult>;
   getApproval(
     requestId: string,
     viewer?: string,

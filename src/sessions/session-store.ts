@@ -45,6 +45,10 @@ export class ChatRouteConflict extends Error {
   }
 }
 
+export function ephemeralDiscardLockKey(tenantId: string, threadRef: string): string {
+  return `ephemeral-discard:${tenantId}:${threadRef}`;
+}
+
 export function sessionPrivacyLockKey(tenantId: string, sessionId: string): string {
   return `session-privacy:${tenantId}:${sessionId}`;
 }
@@ -536,6 +540,8 @@ export interface SessionStore {
 
   dependentsOf(tenant: Tenant, sessionId: string): Promise<Array<Pick<Session, "id" | "threadRef">>>;
   deleteSession(sessionId: string): Promise<void>;
+  recordEphemeralDiscard(tenant: Tenant, threadRef: string): Promise<void>;
+  wasEphemeralDiscarded(tenant: Tenant, threadRef: string): Promise<boolean>;
   markEphemeralExpired(tenant: Tenant, sessionId: string): Promise<void>;
   deleteSessionIfEmpty(sessionId: string): Promise<boolean>;
   claimExpiredEphemeral(
