@@ -1540,7 +1540,7 @@ export function createAppHelpers(deps: AppDeps, app: App) {
         }
         return { errors, deferred };
       });
-    if (tenant) return (await signals.hasPending(runId)) ? replay(tenant) : empty;
+    if (tenant) return (await signals.hasPending(tenant, runId)) ? replay(tenant) : empty;
     const [first] = await signals.pending(runId);
     if (!first) return empty;
     const tenantId = first.tenantId ?? (await deps.runs.get(runId))?.tenantId;

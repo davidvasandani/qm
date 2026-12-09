@@ -1,5 +1,6 @@
 import type { ClientToolResult, StopScope, TurnRequest, TurnResult } from "../types.ts";
 import { swallowAs } from "../util/errors.ts";
+import type { Tenant } from "../tenants/context.ts";
 import type { ClaimedRow } from "../tenants/claim.ts";
 
 export type RunSignalKind = "abort" | "steer" | "client_result";
@@ -42,7 +43,7 @@ export function classifySteerResult(steered: Pick<SteerResult, "terminal" | "out
 export interface RunSignalStore {
   send(runId: string, signal: RunSignal): Promise<string | undefined>;
   runForDedupeKey(dedupeKey: string): Promise<string | undefined>;
-  hasPending(runId: string): Promise<boolean>;
+  hasPending(tenant: Tenant, runId: string): Promise<boolean>;
   pending(runId: string): Promise<Array<{ id: string; tenantId?: string; signal: RunSignal }>>;
   acknowledge(runId: string, id: string, replayOutcome?: SignalReplayOutcome): Promise<void>;
   outcome(runId: string, ref: SignalLookupRef): Promise<SignalOutcome | undefined>;
