@@ -25,7 +25,7 @@ import { errMessage, swallowAs } from "../../util/errors.ts";
 import { normalizeInboundExpiresAt } from "../expiry.ts";
 import { sendJson, sendRedirect } from "../http.ts";
 import { audit, isObj, requirePersonAuthority, resolveSelfRead } from "./shared.ts";
-import type { ApiCtx, BaseCtx, Route } from "./route.ts";
+import { tenantOf, type ApiCtx, type BaseCtx, type Route } from "./route.ts";
 import { forInboxLoopsPeople } from "./loops.ts";
 import { returnPathSession } from "../../connectors/connection-wake.ts";
 
@@ -194,12 +194,15 @@ async function oauthCallback(ctx: BaseCtx): Promise<void> {
       scopeLabel: state.principalId,
     });
     if (!linkedBefore)
-      deps.connectionWake({
-        principal: state.principalId,
-        connector: oauthProvider(provider)?.label ?? provider,
-        linkId: `oauth:${state.nonce}`,
-        sessionId: returnPathSession(state.returnTo),
-      });
+      deps.connectionWake(
+        {
+          principal: state.principalId,
+          connector: oauthProvider(provider)?.label ?? provider,
+          linkId: `oauth:${state.nonce}`,
+          sessionId: returnPathSession(state.returnTo),
+        },
+        tenantOf(ctx),
+      );
     if (state.consentLinkId && deps.consentLinks) {
       await deps.consentLinks.redeem(state.consentLinkId).catch(swallowAs("connectors: redeem consent link", null));
     }

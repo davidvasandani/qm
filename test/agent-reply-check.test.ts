@@ -97,6 +97,7 @@ function memorySignals(): RunSignalStore {
       return id;
     },
     runForDedupeKey: async () => undefined,
+    hasPending: async (runId) => Boolean(queued.get(runId)?.length),
     pending: async (runId) => [...(queued.get(runId) ?? [])],
     acknowledge: async (runId, id) =>
       void queued.set(

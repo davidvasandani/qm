@@ -569,12 +569,15 @@ export interface ComposioReturn {
 
 export function wakeComposioLink(ctx: ApiCtx, saved: ComposioReturn | null): void {
   if (saved?.wake)
-    ctx.deps.connectionWake({
-      principal: saved.wake.principal,
-      connector: saved.toolkit,
-      linkId: `composio:${saved.wake.accountId}`,
-      sessionId: saved.wake.sessionId,
-    });
+    ctx.deps.connectionWake(
+      {
+        principal: saved.wake.principal,
+        connector: saved.toolkit,
+        linkId: `composio:${saved.wake.accountId}`,
+        sessionId: saved.wake.sessionId,
+      },
+      tenantOf(ctx),
+    );
 }
 
 async function wakeConfirmedLinks(
@@ -826,12 +829,15 @@ async function completeSlack(ctx: ApiCtx): Promise<void> {
       workspace: slack.team ?? slack.team_id!,
     });
     if (firstLink)
-      deps.connectionWake({
-        principal: access.principal,
-        connector: "slack",
-        linkId: `composio:${proof.accountId}`,
-        sessionId: typeof proof.sessionId === "string" ? proof.sessionId : null,
-      });
+      deps.connectionWake(
+        {
+          principal: access.principal,
+          connector: "slack",
+          linkId: `composio:${proof.accountId}`,
+          sessionId: typeof proof.sessionId === "string" ? proof.sessionId : null,
+        },
+        tenantOf(ctx),
+      );
     return sendJson(res, 200, { connected: true, user: slack.user, workspace: slack.team });
   } catch (error) {
     return sendJson(res, error instanceof PrincipalLinkError ? 409 : 502, {

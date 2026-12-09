@@ -42,6 +42,7 @@ export function classifySteerResult(steered: Pick<SteerResult, "terminal" | "out
 export interface RunSignalStore {
   send(runId: string, signal: RunSignal): Promise<string | undefined>;
   runForDedupeKey(dedupeKey: string): Promise<string | undefined>;
+  hasPending(runId: string): Promise<boolean>;
   pending(runId: string): Promise<Array<{ id: string; tenantId?: string; signal: RunSignal }>>;
   acknowledge(runId: string, id: string, replayOutcome?: SignalReplayOutcome): Promise<void>;
   outcome(runId: string, ref: SignalLookupRef): Promise<SignalOutcome | undefined>;

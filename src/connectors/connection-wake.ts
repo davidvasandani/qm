@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { runTrigger, type TriggerDeps } from "../triggers/run-trigger.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 import { buildEventWakeEnvelope } from "../wake/wake-envelope.ts";
-import { scopeId } from "../types.ts";
+import { scopeId, type TurnRequest, type TurnResult } from "../types.ts";
+import type { Tenant } from "../tenants/context.ts";
 import { reportFailureAs } from "../util/errors.ts";
 
 interface NewConnection {
@@ -12,7 +13,7 @@ interface NewConnection {
   sessionId?: string | null;
 }
 
-export type ConnectionWake = (connection: NewConnection) => void;
+export type ConnectionWake = (connection: NewConnection, tenant: Tenant) => void;
 
 type WakeSessions = Pick<
   SessionStore,
@@ -37,7 +38,12 @@ function connectionWakeText(connector: string, at = new Date()): string {
   });
 }
 
-export function createConnectionWake(deps: TriggerDeps & { sessions: WakeSessions }): ConnectionWake {
+export function createConnectionWake(
+  deps: Omit<TriggerDeps, "run"> & {
+    sessions: WakeSessions;
+    run: (request: TurnRequest, tenant: Tenant) => Promise<TurnResult>;
+  },
+): ConnectionWake {
   const conversation = async (principal: string, sessionId: string | null): Promise<string> => {
     const home = scopeId("personal", principal);
     const from = sessionId ? await deps.sessions.getForParticipant(sessionId, principal) : null;
@@ -60,18 +66,21 @@ export function createConnectionWake(deps: TriggerDeps & { sessions: WakeSession
     await deps.sessions.addParticipant(created.id, principal);
     return created.threadRef;
   };
-  return (connection) =>
+  return (connection, tenant) =>
     void conversation(connection.principal, connection.sessionId ?? null)
       .then((threadRef) =>
-        runTrigger(deps, {
-          owner: connection.principal,
-          ownerScopeId: scopeId("personal", connection.principal),
-          input: connectionWakeText(connection.connector),
-          displayText: `Connected ${connection.connector}`,
-          fireKey: `connection:${connection.linkId}`,
-          surface: "connection",
-          threadRef,
-        }),
+        runTrigger(
+          { ...deps, run: (request) => deps.run(request, tenant) },
+          {
+            owner: connection.principal,
+            ownerScopeId: scopeId("personal", connection.principal),
+            input: connectionWakeText(connection.connector),
+            displayText: `Connected ${connection.connector}`,
+            fireKey: `connection:${connection.linkId}`,
+            surface: "connection",
+            threadRef,
+          },
+        ),
       )
       .then((outcome) => {
         if (outcome.note) console.warn(`[connection-wake] ${connection.connector}: ${outcome.note}`);

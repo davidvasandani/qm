@@ -336,10 +336,12 @@ try {
 
   await writeFile(join(home, "signed-out"), "");
   try {
+    const priorScreeningCalls = screeningCalls;
     const changedProfileFailure = await send("profile expired after a successful reply");
     assert.equal(changedProfileFailure.result?.status, "refused");
     assert.match(changedProfileFailure.result.reason ?? "", /Sign in to Claude Code/);
     assert.equal((await send("retry after expiry")).result?.refusalKind, "claude_code_unsent");
+    assert.equal(screeningCalls, priorScreeningCalls);
     assert.equal((await readFile(authChecks, "utf8")).slice(checksBeforeFollowUp.length), "check\ncheck\ncheck\n");
   } finally {
     await unlink(join(home, "signed-out"));
@@ -432,8 +434,10 @@ try {
   assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
   await writeFile(join(home, "signed-out"), "");
   try {
+    const priorScreeningCalls = screeningCalls;
     const signedOutApproval = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
     assert.equal(signedOutApproval.result?.status, "refused");
+    assert.equal(screeningCalls, priorScreeningCalls);
     assert.ok(await built.app.getApproval(approvalId, "alice"));
   } finally {
     await unlink(join(home, "signed-out"));
@@ -1046,10 +1050,7 @@ try {
   const signedOutThread = claimThread();
   const refused = await post("alice", { threadRef: signedOutThread }).then(waitFor);
   assert.equal(refused.result?.refusalKind, "claude_code_unsent");
-  const unpinned = await built.sessions.getByThread(signedOutThread);
-  assert.ok(unpinned);
-  assert.equal(unpinned.claudeCodeChat, undefined);
-  assert.deepEqual(await built.sessions.getItems(unpinned.id, { messagesOnly: true }), []);
+  assert.equal(await built.sessions.getByThread(signedOutThread), null);
   assert.match(
     refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
     /Sign in to Claude Code/,
@@ -1477,14 +1478,14 @@ try {
   const historyTimeout = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
   assert.equal(historyTimeout.result?.status, "refused");
   assert.match(historyTimeout.result.reason ?? "", /turn's time limit/);
-  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  assert.equal((await readFile(authChecks, "utf8")).slice(beforeScreenTimeout.length), "check\n");
   const inboundTimeout = await post("alice", {
     threadRef: claimThread(),
     text: "!security-screen-hang",
   }).then(waitFor);
   assert.equal(inboundTimeout.result?.status, "refused");
   assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
-  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  assert.equal((await readFile(authChecks, "utf8")).slice(beforeScreenTimeout.length), "check\ncheck\n");
   const declineThread = claimThread();
   const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);
   const declineId = beforeDisable.result?.pendingApprovals?.[0]?.requestId;
@@ -1654,14 +1655,17 @@ try {
     }
     return session;
   });
-  const connectorTurn = built.app.turn({
-    actor: { externalId: "alice" },
-    surface: "connection",
-    origin: { kind: "automation", fire: true },
-    conversation: { kind: "dm", threadRef: connectorThread },
-    text: "Connected a tool",
-    async: true,
-  });
+  const connectorTurn = built.app.turn(
+    {
+      actor: { externalId: "alice" },
+      surface: "connection",
+      origin: { kind: "automation", fire: true },
+      conversation: { kind: "dm", threadRef: connectorThread },
+      text: "Connected a tool",
+      async: true,
+    },
+    { tenant: testTenant },
+  );
   try {
     await checkedConnectorTarget.promise;
     assert.equal(await built.app.deleteSession(testTenant, connectorSession.id, "alice", async () => true), "deleted");

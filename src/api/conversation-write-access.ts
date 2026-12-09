@@ -81,13 +81,10 @@ export async function conversationWriteAccess(
   }
   const threadRef = req.conversation.threadRef;
   if (req.surface !== "web") {
-    if (!isWebThread(threadRef) || parseScopeId(claimed).kind !== "personal") return access;
+    if (req.surface !== "connection" || !isWebThread(threadRef)) return access;
     const existing = await deps.sessions.getByThread(threadRef);
-    if (!existing)
-      return req.surface === "connection"
-        ? { ok: false, reason: "This conversation was deleted. Start a new chat." }
-        : access;
-    if (parseScopeId(existing.scopeId).kind !== "personal") return access;
+    if (!existing || existing.scopeId !== claimed)
+      return { ok: false, reason: "This conversation was deleted. Start a new chat." };
     return { ...access, existingSessionId: existing.id, guardSessionDeletion: true };
   }
   const elsewhere = { ok: false as const, reason: "that conversation lives in a different context" };

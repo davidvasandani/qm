@@ -5,6 +5,7 @@ import { createDeliveryStore } from "../src/delivery/delivery-store.ts";
 import { createIdempotencyStore } from "../src/idempotency/idempotency-store.ts";
 import { createIdentityService } from "../src/identity/identity-service.ts";
 import { personalScope, type Session, type TurnRequest } from "../src/types.ts";
+import { testTenant } from "./support/test-tenant.ts";
 import { testMap } from "./support/test-database.ts";
 
 const known: Record<string, Partial<Session>> = {
@@ -42,7 +43,7 @@ function harness(recent: string[]) {
   const next = (link: Parameters<typeof wake>[0]) =>
     new Promise<TurnRequest>((resolve) => {
       arrived = () => resolve(turns.at(-1)!);
-      wake(link);
+      wake(link, testTenant);
     });
   return { next, turns };
 }

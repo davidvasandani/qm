@@ -1,4 +1,3 @@
-import { ambientTenant } from "../tenants/context.ts";
 import { ephemeralDiscardLockKey } from "../sessions/session-store.ts";
 import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSystemActor, personaSlackAccount, personalScope } from "../types.ts";
@@ -722,7 +721,7 @@ export function createTurnMethods(
           maxAttempts: request.cronScriptTrial ? 1 : deps.maxAttempts,
           ...(dedupKey ? { dedupKey } : {}),
         });
-      const enqueueTenant = options.tenant ?? (access.guardSessionDeletion ? ambientTenant() : undefined);
+      const enqueueTenant = options.tenant;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
           (access.guardSessionDeletion || request.ephemeral || request.approval || replay) && enqueueTenant

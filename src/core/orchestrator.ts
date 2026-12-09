@@ -1,5 +1,11 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
-import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
+import {
+  AUTOMATIC_CLAUDE_CODE_MODEL,
+  CLAUDE_CODE_MODEL,
+  checkClaudeCodeAuth,
+  ClaudeCodeError,
+  isClaudeCodeModel,
+} from "../model/claude-code-cli.ts";
 import {
   applyClaudeCodeApprovalDecisions,
   ClaudeCodeSetupCancelled,
@@ -1100,6 +1106,19 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               approvalRecord.request?.model !== CLAUDE_CODE_MODEL)))
       )
         return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
+      if (claudeCode && claudeLifecycle) {
+        try {
+          await withAbort(() => checkClaudeCodeAuth(claudeCode), claudeSignal);
+        } catch (error) {
+          if (!claudeLifecycle.signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
+          audit({
+            action: "model.claude-code",
+            resource: storedSession?.id ?? conversation.threadRef,
+            status: "refused",
+          });
+          return claudeLifecycle.result(storedSession?.id, !!priorClaudeUser, error);
+        }
+      }
       const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
       const screenInbound =
         securityPolicy.screening !== "off" && !replaysHeldInput && input.approval?.approved !== false;

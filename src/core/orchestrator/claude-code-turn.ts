@@ -10,7 +10,6 @@ import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
 import {
   CLAUDE_CODE_MODEL,
   ClaudeCodeError,
-  checkClaudeCodeAuth,
   claudeCodePrompt,
   claudeCodeRevisionPrompt,
   runClaudeCode,
@@ -403,7 +402,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           ...(!priorUser && !input.approval ? { refusalKind: "claude_code_unsent" as const } : {}),
         };
     }
-    await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     approvedInput = {
       message: {
         kind: "UserMessage",

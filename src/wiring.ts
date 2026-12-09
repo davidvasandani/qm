@@ -2816,10 +2816,10 @@ export function buildApp(
   orchestratorDeps.channelPolicy = channelPolicy;
   orchestratorDeps.surfaceCache = surfaceCache;
   const resolveRecipient = (query: string) => app.resolveRecipient(query);
-  const runTriggered = async (req: TurnRequest): Promise<TurnResult> => {
+  const runTriggered = async (req: TurnRequest, tenant?: Tenant): Promise<TurnResult> => {
     const session = req.surfaceOrigin ? undefined : await sessions.getByThread(req.conversation.threadRef);
     const bound = session?.surface === "slack" ? session.surfaceBinding : undefined;
-    if (!bound) return app.turn(req);
+    if (!bound) return app.turn(req, { tenant });
     if (bound.audience === "internal") return app.turn({ ...req, surfaceOrigin: bound });
     const { access: _access, ...internal } = bound;
     return app.turn({ ...req, surfaceOrigin: { ...internal, audience: "internal" } });

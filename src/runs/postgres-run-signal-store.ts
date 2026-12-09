@@ -92,6 +92,11 @@ export function createPostgresRunSignalStore(connectionString: string): RunSigna
       return [...new Set(ids)];
     },
 
+    async hasPending(runId) {
+      const { rows } = await q("SELECT 1 FROM run_signals WHERE run_id=$1 AND consumed_at IS NULL LIMIT 1", [runId]);
+      return rows.length > 0;
+    },
+
     async pending(runId) {
       const { rows } = await q(
         "SELECT id, tenant_id, kind, text, payload FROM run_signals WHERE run_id=$1 AND consumed_at IS NULL ORDER BY id",
