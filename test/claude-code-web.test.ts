@@ -65,6 +65,10 @@ if (args[0] === "auth") {
   console.log(JSON.stringify({ loggedIn, authMethod, apiProvider: "firstParty" }));
   process.exit(loggedIn ? 0 : 1);
 }
+if (existsSync(process.env.HOME + "/signed-out")) {
+  console.log(JSON.stringify({ type: "result", subtype: "error", is_error: true, errors: ["Not logged in"] }));
+  process.exit(1);
+}
 assert.equal(args[args.indexOf("--tools") + 1], "");
 assert.equal(args[args.indexOf("--setting-sources") + 1], "");
 assert.ok(args.includes("--strict-mcp-config"));
@@ -260,6 +264,20 @@ try {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });
   assert.equal(((await nativeAfterPin.json()) as { claudeCodeOwner?: boolean }).claudeCodeOwner, true);
+  const checksBeforeFollowUp = await readFile(authChecks, "utf8");
+  assert.equal((await send()).result?.status, "ok");
+  assert.equal(await readFile(authChecks, "utf8"), checksBeforeFollowUp);
+
+  await writeFile(join(home, "signed-out"), "");
+  try {
+    const cachedProfileFailure = await send("profile expired after a successful reply");
+    assert.equal(cachedProfileFailure.result?.status, "refused");
+    assert.match(cachedProfileFailure.result.reason ?? "", /Sign in to Claude Code/);
+    assert.equal((await send("retry after expiry")).result?.refusalKind, "claude_code_unsent");
+    assert.equal((await readFile(authChecks, "utf8")).slice(checksBeforeFollowUp.length), "check\n");
+  } finally {
+    await unlink(join(home, "signed-out"));
+  }
   const desktopTranscript = await fetch(`${url}/api/sessions/${finished.result.sessionId}`, {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });

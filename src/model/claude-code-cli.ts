@@ -228,7 +228,11 @@ async function invoke(
                   }
                 : {}),
             });
-            return reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
+            return reject(
+              !auth && diagnostic === "CLI authentication failed"
+                ? new ClaudeCodeSignInError(CLAUDE_CODE_SIGN_IN)
+                : new ClaudeCodeError("Claude Code on this server did not complete the request."),
+            );
           }
           if (oversize && (auth || !output))
             return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
@@ -352,12 +356,27 @@ function resultDiagnostic(result: CliResult | undefined): string | undefined {
 }
 
 const authChecks = new Map<string, Promise<void>>();
+const AUTH_REUSE_MS = 30_000;
+let recentAuth: { key: string; expiresAt: number } | undefined;
 
-export function checkClaudeCodeAuth(config: Config): Promise<void> {
-  const key = JSON.stringify([config.bin, config.home, config.path]);
+function authKey(config: Config): string {
+  return JSON.stringify([config.bin, config.home, config.path]);
+}
+
+function forgetAuth(key: string): void {
+  if (recentAuth?.key === key) recentAuth = undefined;
+}
+
+export function checkClaudeCodeAuth(config: Config, reuseRecent = false): Promise<void> {
+  const key = authKey(config);
   const existing = authChecks.get(key);
   if (existing) return existing;
+  if (reuseRecent && recentAuth?.key === key && recentAuth.expiresAt > Date.now()) return Promise.resolve();
+  forgetAuth(key);
   const check = probeClaudeCodeAuth(config)
+    .then(() => {
+      recentAuth = { key, expiresAt: Date.now() + AUTH_REUSE_MS };
+    })
     .catch((error: unknown) => {
       if (!(error instanceof ClaudeCodeError)) {
         const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -507,7 +526,10 @@ export async function runClaudeCode(
     prompt,
     dispatch,
     guidance,
-  );
+  ).catch((error: unknown) => {
+    forgetAuth(authKey(config));
+    throw error;
+  });
   const result = terminalResult(stdout);
   if (
     result?.subtype === "success" &&
@@ -516,8 +538,11 @@ export async function runClaudeCode(
     result.result.trim()
   )
     return result.result;
+  const diagnostic = resultDiagnostic(result);
+  forgetAuth(authKey(config));
   console.warn("[claude-code] chat returned no reply", {
-    diagnostic: resultDiagnostic(result) ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
+    diagnostic: diagnostic ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
   });
+  if (diagnostic === "CLI authentication failed") throw new ClaudeCodeSignInError(CLAUDE_CODE_SIGN_IN);
   throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
 }

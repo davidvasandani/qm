@@ -196,7 +196,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "QM could not screen earlier messages for Claude Code.",
       };
-    await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
+    const establishedChat = storedSession?.claudeCodeChat === true && !input.approval;
+    await withAbort(() => checkClaudeCodeAuth(claudeCode, establishedChat), signal);
     approvedInput = {
       message: {
         kind: "UserMessage",
