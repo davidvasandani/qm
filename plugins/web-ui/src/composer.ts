@@ -48,6 +48,7 @@ import {
   type CoreSession,
   type PendingApproval,
   type QueuedRun,
+  type TurnOptions,
   alwaysSteer,
   botRouting,
   switchedDefault,
@@ -77,6 +78,7 @@ import {
   clearDraft,
   forgetRegularDraftRoute,
   isRegularDraft,
+  isGeneratedDraft,
   markRegularDraft,
   newChatDraftKey,
   saveDraft,
@@ -1705,9 +1707,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const typed = composerState.draft.trim();
     const text = wired(typed);
     const staged = composerState.attachments;
-    const generated = generatedDraft;
-    const ephemeral = ctx.chat.state.ephemeral;
     if ((!text && !staged.length) || !threadRef) return;
+    const turnOptions = ctx.chat.currentTurnOptions();
+    const steer = willSteer(agent, flipSteer);
+    const wasGenerated = generatedDraft;
     clearActiveDraft();
     composerState.draft = "";
     composerState.attachments = [];
@@ -1715,34 +1718,41 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.drawActiveChat(agent);
     clearComposerDom(agent);
     const { uploaded, skipped } = await uploadAttachments(staged);
-    const stillHere = (): boolean => ctx.chat.state.threadRef === threadRef;
-    const restoreQueueDraft = (note: string): void => {
-      if (stillHere()) {
-        const retryFiles = [...uploaded.map(recoveredAttachment), ...sendable.filter((a) => transientIds.has(a.id))];
-        restoreStagedOnFailure(typed, retryFiles, note);
-        persistDraft(true);
-        return;
-      }
-      if (ephemeral) return;
-      const merged = [...new Set([typed, storedDraft(threadRef)].filter(Boolean))].join("\n");
-      const refs = [
-        ...new Map(
-          [...storedDraftAttachments(threadRef), ...uploaded].map((ref) => [recoveredAttachment(ref).id, ref]),
-        ).values(),
-      ];
-      saveDraft(threadRef, merged, generated, true, refs);
-    };
+    const stillHere = (): boolean => ctx.chat.state.threadRef === threadRef && ctx.chat.state.agent === agent;
     if (skipped.length && stillHere()) composerState.error = skipped.map((s) => s.note).join(" ");
     const droppedIds = new Set(skipped.filter((s) => s.permanent).flatMap((s) => (s.id ? [s.id] : [])));
     const transientIds = new Set(skipped.filter((s) => !s.permanent).flatMap((s) => (s.id ? [s.id] : [])));
     const sendable = staged.filter((a) => !droppedIds.has(a.id));
     if ((!text && !uploaded.length) || transientIds.size) {
-      restoreQueueDraft(composerState.error || "Could not queue the files.");
+      if (stillHere()) {
+        const retryFiles = [
+          ...uploaded.map(recoveredAttachment),
+          ...sendable.filter((attachment) => transientIds.has(attachment.id)),
+        ];
+        restoreStagedOnFailure(typed, retryFiles, composerState.error || "Could not queue the files.");
+        persistDraft(true);
+      } else if (!turnOptions.ephemeral) {
+        mergeStoredRefusedDraft(threadRef, typed, wasGenerated, true, uploaded);
+      }
       return ctx.chat.drawActiveChat(agent);
     }
-    const steer = willSteer(agent, flipSteer);
-    if (!(await enqueueTurn(agent, threadRef, text, uploaded, queuedFilesKey(sendable), steer, sendable))) {
-      restoreQueueDraft(composerState.error);
+    const failed = await enqueueTurn(
+      agent,
+      threadRef,
+      text,
+      turnOptions,
+      uploaded,
+      queuedFilesKey(sendable),
+      steer,
+      sendable,
+    );
+    if (failed) {
+      if (stillHere()) {
+        restoreStagedOnFailure(typed, uploaded.map(recoveredAttachment), failed);
+        persistDraft(true);
+      } else if (!turnOptions.ephemeral) {
+        mergeStoredRefusedDraft(threadRef, typed, wasGenerated, true, uploaded);
+      }
     }
     ctx.chat.drawActiveChat(agent);
   }
@@ -1759,20 +1769,21 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     agent: Agent,
     threadRef: string,
     text: string,
+    turnOptions: TurnOptions,
     attachments: CoreAttachment[] = [],
     filesKey = "",
     steer = false,
     staged: Attachment[] = [],
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     const rememberQueued =
-      !ctx.chat.state.ephemeral && (appState.me?.claudeCodeOwner || ctx.chat.state.claudeCodeRoute !== "standard");
+      !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || agent.state.model?.id === "claude-code");
     const idempotencyKey = queueSendKey(threadRef, text, filesKey);
     try {
       const { steered, steerTs, ...queued } = await queueTurn(
         threadRef,
         text,
         agent,
-        ctx.chat.currentTurnOptions,
+        () => turnOptions,
         idempotencyKey,
         attachments,
         steer ? "steer" : "queue",
@@ -1785,15 +1796,16 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         if (rememberQueued) updateQueuedRecovery(threadRef, [queued.runId]);
         addQueuedRun(threadRef, queued);
       }
-      return true;
+      return null;
     } catch (err) {
-      failedQueueSend = { threadRef, text, filesKey, idempotencyKey };
-      if (ctx.chat.state.threadRef !== threadRef) return false;
-      composerState.error = errMessage(err, "Could not queue the message.");
-      const refusal = err instanceof ApiError ? (err.body as { error?: unknown } | null)?.error : undefined;
-      if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal))
+      const body = err instanceof ApiError ? (err.body as { error?: string; refusalKind?: string } | null) : null;
+      const routeChanged = CLAUDE_CODE_ROUTE_REFUSALS.has(body?.error ?? body?.refusalKind ?? "");
+      const confirmed =
+        routeChanged || body?.refusalKind === "claude_code_unsent" || body?.refusalKind === "claude_code_expired";
+      failedQueueSend = confirmed ? null : { threadRef, text, filesKey, idempotencyKey };
+      if (routeChanged && agent === ctx.chat.state.agent && threadRef === ctx.chat.state.threadRef)
         void ctx.chat.refreshClaudeCodeRoute(true, true);
-      return false;
+      return errMessage(err, "Could not queue the message.");
     }
   }
 
@@ -2160,6 +2172,26 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.drawActiveChat(agent);
   }
 
+  function mergeStoredRefusedDraft(
+    threadRef: string,
+    text: string,
+    generated: boolean,
+    fullLength: boolean,
+    files: readonly CoreAttachment[] = [],
+  ): void {
+    const current = storedDraft(threadRef);
+    const restored = [...new Set([text, current].filter(Boolean))].join("\n");
+    const refs = [
+      ...new Map(
+        [...storedDraftAttachments(threadRef), ...files].map((attachment) => [
+          recoveredAttachment(attachment).id,
+          attachment,
+        ]),
+      ).values(),
+    ];
+    saveDraft(threadRef, restored, current ? isGeneratedDraft(threadRef) : generated, fullLength, refs);
+  }
+
   function restoreBlockedSend(
     agent: Agent,
     sentFromThread: string | null,
@@ -2171,20 +2203,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const last = messages[messages.length - 1] as AssistantWork | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId))) {
-        const current = storedDraft(sentFromThread);
-        const currentRefs = storedDraftAttachments(sentFromThread);
-        const restored = [...new Set([text, current].filter(Boolean))].join("\n");
-        const refs = [
-          ...new Map(
-            [...currentRefs, ...(last.recoveredAttachments ?? [])].map((attachment) => [
-              recoveredAttachment(attachment).id,
-              attachment,
-            ]),
-          ).values(),
-        ];
-        saveDraft(sentFromThread, restored, wasGenerated, last.sendBlocked.startsWith("claude_code_"), refs);
-      }
+      if (sentFromThread && (!last.runId || !queuedRecoveryIds(sentFromThread).includes(last.runId)))
+        mergeStoredRefusedDraft(
+          sentFromThread,
+          text,
+          wasGenerated,
+          last.sendBlocked.startsWith("claude_code_"),
+          last.recoveredAttachments,
+        );
       return;
     }
     messages.pop();
