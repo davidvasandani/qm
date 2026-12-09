@@ -231,10 +231,7 @@ export function createSessionSpend(deps: {
     },
 
     async refreshSpendRollup() {
-      await claimThenBind(
-        () => claimRows(db, "claim_dirty_spend"),
-        (_id, tenant) => refreshTenantSpend(tenant),
-      );
+      await claimThenBind(() => claimRows(db, "claim_dirty_spend"), refreshTenantSpend);
     },
   };
 }

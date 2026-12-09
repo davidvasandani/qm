@@ -1,3 +1,4 @@
+import { appState } from "./shell-state";
 import "./side-chat.css";
 import { cachedTranscript, refreshCachedTranscript, storeTranscript } from "./transcript-cache";
 import { passageOccurrence, passageRange } from "./passage-range";
@@ -369,12 +370,9 @@ export function createSideChatController(ctx: ConvCtx) {
 
   function canCreateSideChat(): boolean {
     const { ephemeral, claudeCodeRoute, forkSession } = ctx.chat.state;
-    return (
-      !ephemeral &&
-      !forkSession?.claudeCodeChat &&
-      claudeCodeRoute !== "claude-code" &&
-      claudeCodeRoute !== "unavailable"
-    );
+    const pinnedPersonal =
+      forkSession?.claudeCodeChat && forkSession.type === "dm" && forkSession.scopeId === appState.me?.personalScope;
+    return !ephemeral && !pinnedPersonal && claudeCodeRoute !== "claude-code" && claudeCodeRoute !== "unavailable";
   }
 
   function select(event: Event, selectionHost?: HTMLElement | null) {

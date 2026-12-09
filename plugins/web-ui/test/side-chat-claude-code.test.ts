@@ -4,7 +4,7 @@ import test from "node:test";
 import { harness, settle } from "./deep-link-boot-fixture.ts";
 import type { CoreSession } from "../src/core-bridge.ts";
 
-test("a pinned Claude Code transcript does not offer to create a side chat", async () => {
+test("side-chat creation is absent while a Claude Code transcript is personal and returns after sharing", async () => {
   const source: CoreSession = {
     id: "pinned",
     threadRef: "web:tester:pinned",
@@ -26,18 +26,29 @@ test("a pinned Claude Code transcript does not offer to create a side chat", asy
     await h.sessionsReady();
     await settle(() => Boolean(document.querySelector(".message-row p")));
     assert.ok(document.querySelector(".message-row p"));
-    const paragraph = document.querySelector(".message-row p")!;
-    paragraph.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
-    const range = document.createRange();
-    const text = paragraph.firstChild!;
-    range.setStart(text, 0);
-    range.setEnd(text, text.textContent!.length);
-    Object.defineProperty(range, "getBoundingClientRect", { value: () => ({ left: 100, top: 150 }) });
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-    document.dispatchEvent(new window.Event("selectionchange"));
-    paragraph.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true }));
+    const selectPassage = () => {
+      const paragraph = document.querySelector(".message-row p")!;
+      paragraph.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+      const range = document.createRange();
+      const text = paragraph.firstChild!;
+      range.setStart(text, 0);
+      range.setEnd(text, text.textContent!.length);
+      Object.defineProperty(range, "getBoundingClientRect", { value: () => ({ left: 100, top: 150 }) });
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      document.dispatchEvent(new window.Event("selectionchange"));
+      paragraph.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true }));
+    };
+    selectPassage();
     assert.equal(document.querySelector(".side-chat-discuss"), null);
+    const conversation = h.visibleConversation();
+    const messages = conversation.state.agent?.state.messages;
+    assert.ok(messages?.length);
+    const shared: CoreSession = { ...source, type: "group", scopeId: "group:shared" };
+    conversation.mountContinuable(shared.threadRef, shared.id, shared.scopeId, messages, null, shared);
+    await settle(() => Boolean(document.querySelector(".message-row p")));
+    selectPassage();
+    assert.ok(document.querySelector(".side-chat-discuss"));
   } finally {
     await h.close();
   }

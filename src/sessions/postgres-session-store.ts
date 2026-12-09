@@ -560,8 +560,9 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
           [tenant.id, principalId, issuedAt],
         );
         const existing = await client.query(
-          "SELECT 1 FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND thread_ref = $2 AND principal_id = $3",
-          [tenant.id, threadRef, principalId],
+          `UPDATE ephemeral_chat_admissions SET expires_at = $4
+           WHERE tenant_id = $1 AND thread_ref = $2 AND principal_id = $3 RETURNING thread_ref`,
+          [tenant.id, threadRef, principalId, issuedAt + 60_000],
         );
         if (existing.rowCount) return true;
         const inserted = await client.query(

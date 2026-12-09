@@ -153,6 +153,17 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       await sessions.reserveEphemeralAdmission(ambientTenant(), "web:unstarted-quota:over-cap", quotaOwner),
       false,
     );
+    const expiringRef = "web:unstarted-quota:prior-2";
+    const shortExpiry = Date.now() + 5_000;
+    await pool.query("UPDATE ephemeral_chat_admissions SET expires_at = $2 WHERE thread_ref = $1", [
+      expiringRef,
+      shortExpiry,
+    ]);
+    assert.equal(await sessions.reserveEphemeralAdmission(ambientTenant(), expiringRef, quotaOwner), true);
+    const renewed = await pool.query("SELECT expires_at FROM ephemeral_chat_admissions WHERE thread_ref = $1", [
+      expiringRef,
+    ]);
+    assert.ok(Number(renewed.rows[0]?.expires_at) > shortExpiry);
     assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), "web:unstarted-quota:prior-1", quotaOwner), {
       deleted: true,
     });
