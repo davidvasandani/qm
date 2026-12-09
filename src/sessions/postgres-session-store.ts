@@ -475,6 +475,10 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       });
     },
 
+    async reapDiscardedEphemeralRuns(limit) {
+      return (await claimRows(db, "reap_discarded_ephemeral_runs", [limit])).length;
+    },
+
     async claimExpiredEphemeral(cutoff, limit = 100, afterId = "") {
       return claimRows(db, "claim_expired_ephemeral_sessions", [cutoff, limit, afterId]);
     },

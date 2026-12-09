@@ -181,6 +181,17 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(await runs.get(live.id), null);
     assert.deepEqual(await runActivity.list(live.id), []);
 
+    const backlogRef = `web:${user}:discarded-run-backlog`;
+    await sessions.recordEphemeralDiscard(ambientTenant(), backlogRef);
+    await pool.query(
+      `INSERT INTO runs(id, tenant_id, session_id, status, request, created_at, seq)
+       SELECT 'discarded-backlog-' || n, $1::uuid, $2, 'done', $3, $4, n FROM generate_series(1, 101) n`,
+      [ambientTenant().id, backlogRef, JSON.stringify(enqueued.run.request), Date.now()],
+    );
+    assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
+    const remaining = await pool.query("SELECT id FROM runs WHERE session_id = $1", [backlogRef]);
+    assert.equal(remaining.rowCount, 0);
+
     const immediateRef = `web:${user}:discarded-terminal-first-message`;
     const immediate = await runs.enqueue({
       sessionId: immediateRef,

@@ -452,20 +452,6 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     AS $_$
         WITH requester AS (
             SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
-        ), expired_runs AS (
-            SELECT r.tenant_id, r.id FROM ephemeral_chat_discards d
-            JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
-            WHERE $3 = '' AND r.status IN ('done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
-              AND (SELECT has_table_privilege(name, 'public.runs', 'DELETE')
-                       AND has_table_privilege(name, 'public.run_activity', 'DELETE') FROM requester)
-            ORDER BY d.discarded_at, r.id LIMIT $2 FOR UPDATE OF r SKIP LOCKED
-        ), removed_runs AS (
-            DELETE FROM runs r USING expired_runs e
-            WHERE r.tenant_id = e.tenant_id AND r.id = e.id
-            RETURNING r.tenant_id, r.id
-        ), removed_activity AS (
-            DELETE FROM run_activity a USING removed_runs r
-            WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
         ), stale AS (
             SELECT d.tenant_id, d.thread_ref FROM ephemeral_chat_discards d
             WHERE $3 = ''
@@ -2202,6 +2188,30 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
       RETURN qm_claude_code_slot_available(claim_tenant, true);
     END
     $$;
+
+CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+        WITH requester AS (
+            SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
+        ), expired_runs AS (
+            SELECT r.tenant_id, r.id FROM ephemeral_chat_discards d
+            JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+            WHERE r.status IN ('done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
+              AND (SELECT has_table_privilege(name, 'public.runs', 'DELETE')
+                       AND has_table_privilege(name, 'public.run_activity', 'DELETE') FROM requester)
+            ORDER BY d.discarded_at, r.id LIMIT $1 FOR UPDATE OF r SKIP LOCKED
+        ), removed_runs AS (
+            DELETE FROM runs r USING expired_runs e
+            WHERE r.tenant_id = e.tenant_id AND r.id = e.id
+            RETURNING r.tenant_id, r.id
+        ), removed_activity AS (
+            DELETE FROM run_activity a USING removed_runs r
+            WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
+        )
+        SELECT removed_runs.tenant_id, removed_runs.id FROM removed_runs
+    $_$;
 
 CREATE FUNCTION public.session_bot_work(spawn_meta text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
@@ -6037,3 +6047,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-reap-discarded-ephemeral-runs', 'd0381f14c994604f4440eb124642046ff30754f33c39f130e2e32888c647cd5c');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-expire-discarded-ephemeral-transcripts', 'd3dbb2d0b81053e0282665a1f22c6219cc86c44dcf71e2ff4cbdb735a2aca895');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-protect-pinned-chats-from-legacy-claims', '6a8dfa139fedf95461fd0890046e627b917cac59c9fc6f990d4417663bf1522a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs', '2e382ef6e3b76b7faca85ffb5d966d17d4f857f8aa38d7833d8f55d209663301');
