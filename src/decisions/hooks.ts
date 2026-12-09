@@ -103,6 +103,7 @@ export interface DecisionTurn {
   cancel?: AbortSignal;
   recordGatewayUsage?: RecordGatewayDecisionUsage;
   invokeGateway?: InvokeGatewayDecision;
+  awaitObservedProviders?: ReadonlySet<string>;
 }
 
 export function auditDecision(audit: AuditLog, hook: DecisionHook, result: DecisionResult, turn: DecisionTurn): void {
@@ -168,7 +169,8 @@ export function createDecisionHooks(
     if (!rules.length) return [];
     const state = typeof describe === "string" ? describe : await describe();
     const enforced = new Set(rules.filter((rule) => rule.mode === "enforce").map(classifierKey));
-    const awaited = (rule: DecisionRule) => enforced.has(classifierKey(rule));
+    const awaited = (rule: DecisionRule) =>
+      enforced.has(classifierKey(rule)) || turn.awaitObservedProviders?.has(rule.model.provider);
     void run(
       rules.filter((rule) => !awaited(rule)),
       hook,
@@ -226,7 +228,12 @@ export function createReplyCheck(
           ? candidates.filter((rule) => allowMetered || !metered.has(rule.model.provider))
           : undefined;
         const verdict = (
-          await decide("turn_end", turnEndState({ ...context, guidance, reply: draft }), context.turn, selected)
+          await decide(
+            "turn_end",
+            turnEndState({ ...context, guidance, reply: draft }),
+            metered.size ? { ...context.turn, awaitObservedProviders: metered } : context.turn,
+            selected,
+          )
         ).find((r) => r.action === "retry" || r.action === "prod");
         return (verdict?.action === "retry" || verdict?.action === "prod") && verdict.message
           ? {
