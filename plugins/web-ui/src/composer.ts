@@ -2046,11 +2046,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     attachments: Attachment[],
     wasGenerated = false,
   ): Promise<void> {
+    const sentFromEphemeral = ctx.chat.state.ephemeral;
     try {
       if (ctx.chat.state.normalStreamFn) agent.streamFn = ctx.chat.state.normalStreamFn;
       ctx.chat.scrollToBottom();
       await agent.prompt(userSendMessage(text, attachments.length ? attachments : undefined));
-      restoreBlockedSend(agent, sentFromThread, draft, attachments, wasGenerated);
+      restoreBlockedSend(agent, sentFromEphemeral ? null : sentFromThread, draft, attachments, wasGenerated);
       restoreFailedAttachments(agent, draft, attachments, wasGenerated);
     } catch (err) {
       ctx.chat.state.pendingSend = null;
@@ -2104,7 +2105,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       { role?: string; sendBlocked?: string; errorMessage?: string } | undefined;
     if (last?.role !== "assistant" || !last.sendBlocked) return;
     if (agent !== ctx.chat.state.agent) {
-      if (sentFromThread && !ctx.chat.state.ephemeral) saveDraft(sentFromThread, text, wasGenerated);
+      if (sentFromThread) saveDraft(sentFromThread, text, wasGenerated);
       return;
     }
     messages.pop();

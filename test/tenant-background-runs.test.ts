@@ -228,10 +228,11 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
-  it("claims a Claude Code decline ahead of a queued turn that needs the profile", async () => {
+  it("claims a Claude Code decline ahead of all pending turns when the profile is unavailable", async () => {
     const thread = "decline-without-cli";
-    const [queued, decline] = await withTenant(A, async () => [
+    const [queued, regular, decline] = await withTenant(A, async () => [
       (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code:auto" } })).run,
+      (await store.runs.enqueue({ sessionId: thread, request: turn("regular") })).run,
       (
         await store.runs.enqueue({
           sessionId: thread,
@@ -239,6 +240,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         })
       ).run,
     ]);
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [queued.id]);
     assert.deepEqual(
       (
         await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,1)", [Date.now() + 60_000, "without-profile", Date.now()])
@@ -251,6 +253,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       assert.ok(current?.leaseToken);
       await store.runs.complete(current.id, current.leaseToken, { status: "silent" });
       await store.runs.withdraw(queued.id);
+      await store.runs.withdraw(regular.id);
     });
   });
 

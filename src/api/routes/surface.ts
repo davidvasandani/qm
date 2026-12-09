@@ -1,5 +1,5 @@
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
-import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
+import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
 import { isSideChatAnchor } from "../../sessions/side-chat.ts";
 import type { CapabilityClaims } from "../../auth/capability-token.ts";
@@ -25,7 +25,7 @@ import { sessionSharingRoutes } from "./session-sharing.ts";
 import { sessionParticipantRoutes } from "./session-participants.ts";
 import { SHARE_ERROR_STATUS } from "./sharing.ts";
 import type { Grant, ScopeId, Session } from "../../types.ts";
-import { parseScopeId, scopeId as makeScopeId } from "../../types.ts";
+import { parseScopeId, personalScope, scopeId as makeScopeId } from "../../types.ts";
 import type { Skill, SkillResolution } from "../../skills/skill-store.ts";
 import type { ItemKind } from "../../sessions/items-schema.ts";
 import { compactItem } from "../../sessions/items.ts";
@@ -277,8 +277,18 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   }
   const found = await app.getSessionForViewer(id, { actorId: viewer }, Object.keys(window).length ? window : undefined);
   if (!found) return sendJson(res, 404, { error: "not_found" });
-  if (ctx.actor?.imp) return sendJson(res, 200, found);
   const session = found.session;
+  if (ctx.actor?.imp) {
+    return sendJson(
+      res,
+      200,
+      isPinnedPrivateClaudeCodeChat(session, personalScope(viewer))
+        ? { ...found, session: { ...session, claudeCodeRoute: "unavailable" } }
+        : found,
+    );
+  }
+  if (session.claudeCodeChat === false)
+    return sendJson(res, 200, { ...found, session: { ...session, claudeCodeRoute: "standard" } });
   const route = claudeCodeRoute(
     tenantOf(ctx).id,
     viewer,

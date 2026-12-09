@@ -13,6 +13,8 @@ export type ApprovalCardRoute = (
   sessionId: string,
 ) => Destination | undefined | Promise<Destination | undefined>;
 
+export type ApprovalPersistence = (id: string, record: PendingApprovalRecord) => Promise<void>;
+
 export function createApprovalStore(
   backing: DurableMap<PendingApprovalRecord>,
   deliveries: Pick<DeliveryStore, "enqueue">,
@@ -47,9 +49,10 @@ export function createApprovalStore(
   }
   return {
     ...backing,
-    async put(id: string, record: PendingApprovalRecord): Promise<void> {
+    async put(id: string, record: PendingApprovalRecord, persist?: ApprovalPersistence): Promise<void> {
       const homed = await withCardHome(record).catch(swallowAs("approvals: home card", record));
-      await backing.put(id, homed);
+      if (persist) await persist(id, homed);
+      else await backing.put(id, homed);
       await deliver(id, homed).catch(swallowAs("approvals: enqueue delivery", undefined));
     },
     async deliverPending(): Promise<void> {

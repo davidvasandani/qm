@@ -2,7 +2,7 @@ import type { RehomedRequest } from "../runs/run-store.ts";
 import { createHash } from "node:crypto";
 import type { TenantLookup } from "../tenants/lookup.ts";
 import type { Tenant } from "../tenants/context.ts";
-import type { ScopeId, Session, SessionType, SpawnMeta } from "../types.ts";
+import type { PendingApprovalRecord, ScopeId, Session, SessionType, SpawnMeta } from "../types.ts";
 import type { GoalRecord } from "../agent/goal.ts";
 import type { Meeting, NewMeeting } from "./session-meetings.ts";
 import { isUserItem, placedSeq, ROOM_SOURCES_FIELD, type Item, type NewItem } from "./items.ts";
@@ -474,7 +474,7 @@ export interface SessionStore {
   append(writer: SessionWriter, item: NewItem): Promise<Item>;
   appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]>;
   appendEdit(writer: SessionWriter, edit: NewItem<"Retraction">, replaces: number): Promise<Item | null>;
-  pinChatRoute(writer: SessionWriter, claudeCode: boolean): Promise<void>;
+  saveHeldInput(writer: SessionWriter, claudeCode: boolean, id: string, record: PendingApprovalRecord): Promise<void>;
   consumeApprovalAndAppend(writer: SessionWriter, item: NewItem<"ElicitationResponse">): Promise<Item | null>;
   appendCopies(writer: SessionWriter, items: readonly Item[]): Promise<Item[]>;
   claudeCodeHistoryPage(

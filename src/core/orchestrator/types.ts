@@ -1,3 +1,4 @@
+import type { ApprovalPersistence } from "../../surfaces/approval-store.ts";
 import type { AutoPilotTurn } from "../../auto-pilot/service.ts";
 import type { PersonaService } from "../../personas/persona-service.ts";
 import type { UiStateStore } from "../../surfaces/ui-state.ts";
@@ -156,7 +157,9 @@ export interface OrchestratorDeps {
   skills?: SkillStore;
   skillBundles?: SkillBundleStore;
   skillsReady?: () => Promise<void>;
-  approvals: DurableMap<PendingApprovalRecord>;
+  approvals: DurableMap<PendingApprovalRecord> & {
+    put(id: string, record: PendingApprovalRecord, persist?: ApprovalPersistence): Promise<void>;
+  };
   approvalGrants: DurableMap<CommandApprovalGrant>;
   promptSnapshots: DurableMap<PromptSnapshot>;
   errors: ErrorLog;

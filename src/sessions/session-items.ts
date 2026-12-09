@@ -101,7 +101,7 @@ export function createSessionItems(deps: {
   | "appendEdit"
   | "appendCopies"
   | "consumeApprovalAndAppend"
-  | "pinChatRoute"
+  | "saveHeldInput"
   | "countItemsBefore"
   | "latestToolSteps"
   | "latestItemSeq"
@@ -268,12 +268,18 @@ export function createSessionItems(deps: {
       });
     },
 
-    async pinChatRoute(writer, claudeCode) {
+    async saveHeldInput(writer, claudeCode, id, record) {
       await withSessionLock(writer, async (client) => {
         await client.query("UPDATE sessions SET claude_code_chat = $2 WHERE id = $1 AND claude_code_chat IS NULL", [
           writer.sessionId,
           claudeCode,
         ]);
+        await bumpDurableMapVersion(client, "approvals");
+        await client.query(
+          `INSERT INTO approvals (tenant_id, id, json) VALUES (${TENANT}, $1, $2::jsonb)
+           ON CONFLICT (tenant_id, id) DO UPDATE SET json = excluded.json`,
+          [id, jsonbStringify(record)],
+        );
       });
     },
 

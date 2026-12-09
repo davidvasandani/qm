@@ -1,3 +1,4 @@
+import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
@@ -850,6 +851,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const issueApproval = async (
         requestId: string,
         fields: Omit<PendingApprovalRecord, "createdAt" | "request" | "homeChannel">,
+        persist?: ApprovalPersistence,
       ): Promise<PendingApproval> => {
         const record = newApprovalRecord(
           {
@@ -865,7 +867,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           resolution.approvalGrantModes,
         );
         await supersedeEarlierApprovals(pending, requestId, record);
-        await pending.put(requestId, record);
+        await pending.put(requestId, record, persist);
         return approvalView(requestId, record);
       };
       Object.assign(currentModelRequestContext(), { actorId: actor.id, scopeId });
@@ -1188,19 +1190,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               ...(input.runId ? { turnId: input.runId } : {}),
               ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
             };
-            const holdInput = () =>
-              issueApproval(heldId, {
-                sessionId: session.id,
-                command: "security-screen",
-                summary: "Let through a message held by the security screen",
-                reason: heldReason,
-                ...(people.length ? { people } : {}),
-                blocksInput: true,
-                kind: "input",
-                classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
-                approvalKey: `security-screen:${input.surface ?? "unknown"}`,
-                ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
-              });
+            const holdInput = (claudeCodeRoute?: boolean) =>
+              issueApproval(
+                heldId,
+                {
+                  sessionId: session.id,
+                  command: "security-screen",
+                  summary: "Let through a message held by the security screen",
+                  reason: heldReason,
+                  ...(people.length ? { people } : {}),
+                  blocksInput: true,
+                  kind: "input",
+                  classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
+                  approvalKey: `security-screen:${input.surface ?? "unknown"}`,
+                  ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
+                },
+                claudeCodeRoute === undefined
+                  ? undefined
+                  : (id, record) => deps.sessions.saveHeldInput(routeWriter, claudeCodeRoute, id, record),
+              );
             let approval: PendingApproval | null;
             if (claudeCode && claudeSignal) {
               approval = await withPrivateClaudeCodeSession(
@@ -1211,10 +1219,9 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
                 actor.id,
                 claudeSignal,
                 async () => {
-                  await deps.sessions.pinChatRoute(routeWriter, true);
                   if (input.declinePendingApprovals && !input.approval)
                     await applyClaudeCodeApprovals(session, routeWriter);
-                  return holdInput();
+                  return holdInput(true);
                 },
               );
               if (!approval)
@@ -1224,9 +1231,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
                   reason: "Claude Code requires a private personal chat.",
                 };
             } else {
-              if (session.claudeCodeChat === undefined && input.surface === "web" && conversation.kind === "dm")
-                await deps.sessions.pinChatRoute(routeWriter, false);
-              approval = await holdInput();
+              approval = await holdInput(
+                session.claudeCodeChat === undefined && input.surface === "web" && conversation.kind === "dm"
+                  ? false
+                  : undefined,
+              );
             }
             return { status: "pending_approval", sessionId: session.id, pendingApprovals: [approval] };
           });

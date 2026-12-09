@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION public.qm_run_blockers(candidate public.runs, now big
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
       AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending'
         AND NOT (COALESCE(($1).request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
-          AND COALESCE(($1).request::jsonb#>>'{approval,approved}' = 'false', false) AND public.qm_run_uses_claude_code(sibling.request))
+          AND COALESCE(($1).request::jsonb#>>'{approval,approved}' = 'false', false))
         AND (sibling.retry_after > $2 OR (CASE
     WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
       THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
