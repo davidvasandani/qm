@@ -2,6 +2,7 @@ import { type PgPool, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify } from "../util/text.ts";
 import { reportFailure } from "../util/errors.ts";
 import { claimRows, claimThenBind } from "../tenants/claim.ts";
+import type { Tenant } from "../tenants/context.ts";
 import type { ScopeId } from "../types.ts";
 import type { SessionOrigin, SessionStore, SpendRow } from "./session-store.ts";
 import { ancestry, SPEND_INDEXABLE } from "./session-schema.ts";
