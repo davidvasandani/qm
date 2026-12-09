@@ -1858,8 +1858,8 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
 CREATE FUNCTION public.qm_run_declines_claude_code(request text) RETURNS boolean
     LANGUAGE sql IMMUTABLE
     AS $_$
-      SELECT COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
-        AND $1::jsonb#>>'{approval,approved}' = 'false', false)
+      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
+        AND $1::jsonb#>>'{approval,approved}' = 'false', false) ELSE false END
     $_$;
 
 CREATE FUNCTION public.qm_run_is_parked(candidate public.runs) RETURNS boolean
@@ -1895,9 +1895,9 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
 CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
-      SELECT COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
+      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
         AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
-        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true'
+        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
     $$;
 
 CREATE FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) RETURNS void
@@ -5939,3 +5939,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');

@@ -11,7 +11,10 @@ if [ -z "$base" ]; then
   git fetch --quiet --force origin 'refs/tags/v*:refs/tags/v*'
   base=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -1)
 fi
-[ -n "$base" ] || { echo "no published release tag found" >&2; exit 1; }
+if [ -z "$base" ]; then
+  base=v0.1.20
+  git fetch --quiet --depth 1 https://github.com/yc-software/qm "refs/tags/$base:refs/tags/$base"
+fi
 
 worktree=$(mktemp -d)
 cleanup() { git worktree remove --force "$worktree" >/dev/null 2>&1 || rm -rf "$worktree"; }
