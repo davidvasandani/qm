@@ -4639,6 +4639,10 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
+CREATE INDEX run_signals_by_tenant_run ON public.run_signals USING btree (tenant_id, run_id);
+
+CREATE INDEX run_signals_by_web_send_key ON public.run_signals USING btree (tenant_id, ((payload #>> '{request,idempotencyKey}'::text[]))) WHERE ((kind = 'steer'::text) AND (dedupe_key IS NOT NULL));
+
 CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND public.qm_run_uses_claude_code(request));
 
 CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
@@ -6039,3 +6043,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-worker-calls', 'fd67694539a498db5a070006dd2dc6250e9c53ac4bbb66518bf3e3246adc55d4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-workers', '9d9cd4c654684535f7c15f06a8e200c2e2cf6a494c7f38cf8aca66dcec1b72b6');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0057-prune-ephemeral-discards-per-tenant', '5092a04653e965edc1c730a7b7c2e8a7c5e8b8164a74cd15f77ebe6aa80abf86');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0058-index-steer-send-receipts', 'fc5206df79b2c0ee8bd70289269c1b4949170215ce92c611e59da550756742b4');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0059-index-run-signal-cleanup', '4a17279416a9d61f941991ef7b866cb5771733568333cf7f9dfa199d3e3867f7');

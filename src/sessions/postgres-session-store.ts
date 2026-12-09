@@ -487,6 +487,8 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                    AND r.request::jsonb->>'ephemeral' = 'true'
                    AND d.tenant_id = r.tenant_id AND d.thread_ref = r.session_id
                  RETURNING r.tenant_id, r.id
+               ), signals AS (
+                 DELETE FROM run_signals s USING removed r WHERE s.tenant_id = r.tenant_id AND s.run_id = r.id
                ), activity AS (
                  DELETE FROM run_activity a USING removed r
                  WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id

@@ -457,6 +457,8 @@ export function createPostgresRunStore(
              AND ($3::text[] IS NULL OR (request::jsonb->>'ephemeral' = 'true'
                AND request::jsonb#>>'{actor,id}' = ANY($3::text[])))
            RETURNING tenant_id, id
+         ), signals AS (
+           DELETE FROM run_signals s USING removed r WHERE s.tenant_id = r.tenant_id AND s.run_id = r.id
          )
          DELETE FROM run_activity a USING removed r WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id`,
         [tenant.id, threadRef, ephemeralActorIds ?? null],

@@ -134,7 +134,15 @@ export function createRunReads(
                payload#>'{request,attachments}' AS attachments,
                replay_outcome#>>'{result,reason}' AS reason
              FROM run_signals
-             WHERE tenant_id = $1 AND kind = 'steer'
+             WHERE tenant_id = $1 AND kind = 'steer' AND dedupe_key IS NOT NULL
+               AND EXISTS (
+                 SELECT 1 FROM runs r WHERE r.tenant_id = run_signals.tenant_id AND r.id = run_signals.run_id
+                   AND r.request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM sessions s WHERE s.tenant_id = run_signals.tenant_id AND s.thread_ref = $2 AND s.ephemeral
+               )
+               AND payload#>>'{request,ephemeral}' IS DISTINCT FROM 'true'
                AND payload#>>'{request,conversation,threadRef}' = $2
                AND payload#>>'{request,actor,externalId}' = ANY($3::text[])
                AND payload#>>'{request,idempotencyKey}' = ANY($4::text[])

@@ -120,6 +120,10 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       blobTransfer: createMemoryBlobTransferStore(),
     } as never);
 
+    await pool.query(
+      "INSERT INTO run_signals (run_id, kind, text, created_at, tenant_id) VALUES ($1, 'steer', $2, 0, $3)",
+      [enqueued.run.id, "private follow-up", ambientTenant().id],
+    );
     const followUp = await runs.enqueue({
       sessionId: threadRef,
       request: { ...enqueued.run.request, text: "temporary follow-up", ephemeral: undefined },
@@ -136,6 +140,8 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(leftItems.rows[0].c, 0);
     assert.equal(leftRuns.rows[0].c, 0);
     assert.equal(leftAct.rows[0].c, 0);
+    const leftSignals = await pool.query("SELECT id FROM run_signals WHERE run_id = $1", [enqueued.run.id]);
+    assert.equal(leftSignals.rowCount, 0);
 
     const stuckRef = `web:${user}:eph-stuck`;
     const stuck = await sessions.getOrCreateByThread(
