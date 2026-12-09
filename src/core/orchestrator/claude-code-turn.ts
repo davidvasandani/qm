@@ -36,7 +36,10 @@ import type { turnGuidance } from "./reply-check.ts";
 import type { OrchestratorDeps, OrchestratorInput } from "./types.ts";
 
 interface ClaudeCodeTurn {
-  deps: Pick<OrchestratorDeps, "sessions" | "advisoryLock" | "runs" | "securityScreener" | "replyCheck">;
+  deps: Pick<
+    OrchestratorDeps,
+    "sessions" | "advisoryLock" | "runs" | "securityScreener" | "securityScreenTimeoutMs" | "replyCheck"
+  >;
   input: OrchestratorInput;
   claudeCode: NonNullable<ReturnType<typeof claudeCodeForTenant>>;
   signal: AbortSignal;
@@ -146,7 +149,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             const window = enforceScreen ? messages : claudeCodeHistoryWindow(messages, current, screenChars);
             if (!window.length) return messages;
             const screeningDeadline = AbortSignal.timeout(
-              deps.securityScreener?.timeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs,
+              deps.securityScreenTimeoutMs ??
+                deps.securityScreener?.timeoutMs ??
+                CONFIG_DEFAULTS.securityScreenTimeoutMs,
             );
             const screeningSignal = AbortSignal.any([signal, screeningDeadline]);
             let screenedInitialHistory = false;
