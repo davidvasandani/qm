@@ -429,6 +429,14 @@ export async function applyPgMigrations(pool: Pool, migrations: readonly PgMigra
         ]);
         continue;
       }
+      if (migration.statements.length === 1 && /^\s*CALL\s/i.test(migration.statements[0]!)) {
+        await client.query(migration.statements[0]!);
+        await client.query(`INSERT INTO ${PG_MIGRATIONS_TABLE}(id, checksum) VALUES ($1, $2)`, [
+          migration.id,
+          migration.checksum,
+        ]);
+        continue;
+      }
       await untraced(() => client.query("BEGIN"));
       try {
         for (const statement of migration.statements) await client.query(statement);

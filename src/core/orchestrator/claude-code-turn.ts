@@ -223,7 +223,11 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
   const enforceScreen = securityPolicy.screening === "enforce";
   const session =
     storedSession ??
-    (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode, tenant));
+    (await lifecycle.duringSetup(
+      () => deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode, tenant),
+      undefined,
+      !!priorUser,
+    ));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
     withPrivateClaudeCodeSession(deps, tenant, session.id, scopeId, actorId, signal, fn);
   const writer: SessionWriter = {
@@ -242,9 +246,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "Claude Code requires a private personal chat.",
       };
     }
-    await deps.sessions.addParticipant(session.id, actorId);
-    await bindScreenSession(session.id);
-    const standingGuidance = await guidance();
+    await withAbort(() => deps.sessions.addParticipant(session.id, actorId), signal);
+    await withAbort(() => bindScreenSession(session.id), signal);
+    const standingGuidance = await withAbort(guidance, signal);
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
     let historyScreenLimited = false;
@@ -438,8 +442,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "Claude Code requires a private personal chat.",
       };
     userSaved = true;
-    if (input.runId) await deps.runs?.noteTurnUserSeq(input.runId, user.seq);
-    if (!session.title && !session.ephemeral) await titleSession(session);
+    if (input.runId && deps.runs) await withAbort(() => deps.runs!.noteTurnUserSeq(input.runId!, user.seq), signal);
+    if (!session.title && !session.ephemeral) await withAbort(() => titleSession(session), signal);
     const ask = (prompt: string) =>
       deps.advisoryLock.withLock(
         `model:claude-code:${tenant.id}`,

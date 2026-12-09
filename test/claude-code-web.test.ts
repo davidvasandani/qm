@@ -1708,6 +1708,33 @@ try {
     blockedSetup.resolve("auto");
     posture.mock.restore();
   }
+  const participantSetupThread = claimThread();
+  const participantSetupSession = await built.sessions.getOrCreateByThread(
+    participantSetupThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const releaseParticipant = Promise.withResolvers<void>();
+  const addParticipant = built.sessions.addParticipant.bind(built.sessions);
+  const blockedParticipant = t.mock.method(
+    built.sessions,
+    "addParticipant",
+    (id: string, ...args: [string, string?]) =>
+      id === participantSetupSession.id ? releaseParticipant.promise : addParticipant(id, ...args),
+  );
+  try {
+    const expired = await post("alice", { threadRef: participantSetupThread }).then(waitFor);
+    assert.equal(expired.result?.status, "refused");
+    assert.match(expired.result?.reason ?? "", /turn's time limit/);
+    assert.equal(expired.result?.refusalKind, "claude_code_unsent");
+    assert.ok(blockedParticipant.mock.callCount());
+  } finally {
+    releaseParticipant.resolve();
+    blockedParticipant.mock.restore();
+  }
+
   assert.ok(built.budget);
   const heldWithoutHistory = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
   const approvalWithoutHistory = heldWithoutHistory.result?.pendingApprovals?.[0]?.requestId;

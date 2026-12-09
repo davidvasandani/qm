@@ -34,3 +34,6 @@ Never edit a migration once it has merged; add another. A file that is exactly o
 `CREATE INDEX CONCURRENTLY IF NOT EXISTS` runs outside a transaction, and a failed build is
 dropped and rebuilt on the next start. Set `lock_timeout` with `SET LOCAL` when altering a
 busy table.
+
+A migration containing a single `CALL` executes outside the migration transaction.
+Use a restart-safe procedure when a data backfill needs to commit in batches.

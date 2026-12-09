@@ -6222,3 +6222,6 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-reconcile-scope-spend-rollup-gap', 'caf576fd27932fc0108805ef492549825c6346c8342acf08622699943eab5b15');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-refresh-completed-scope-spend-after-trigger', '0c2d86140cd561c294bf68783b02020eceddfe6d57f2fea3fd428b6fc8add426');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0084-classify-queued-claude-code-declines', 'f6ff9c85fa9b7364c9e508ea4c23b780cf37a24b988e3c19e0cebec2455a80b6');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0085-prepare-historical-web-chat-route-backfill', 'da2b2d3f50cbd79f1dde0c10a6ad73210010ebcf4b532093e117f8de93faa056');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0086-backfill-historical-web-chat-routes', '0e9ba6897e1b85b86c3b02c947a16466e08b4fa2db5c230b974399ddb6abc447');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0087-remove-historical-web-chat-backfill-procedure', '20ca5b31a91e677ff64c7a5f2eb9cf8aca52e3c595e1ef1dea372c329605f618');

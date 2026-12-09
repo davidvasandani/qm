@@ -19,6 +19,33 @@ function names(): { id: string; table: string } {
   return { id: `test/integration/${suffix}/0001`, table: `migration_test_${suffix}` };
 }
 
+test("a standalone procedure migration can commit batches and is recorded once", { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const { id, table } = names();
+  const procedure = `${table}_backfill`;
+  const migration = definePgMigration({ id, statements: [`CALL ${procedure}()`] });
+  try {
+    await pool.query(`CREATE TABLE ${table}(value INT NOT NULL)`);
+    await pool.query(`CREATE PROCEDURE ${procedure}() LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO ${table} VALUES (1);
+        COMMIT;
+        INSERT INTO ${table} VALUES (2);
+      END $$`);
+    await applyPgMigrations(pool, [migration]);
+    await applyPgMigrations(pool, [migration]);
+    assert.deepEqual((await pool.query(`SELECT value FROM ${table} ORDER BY value`)).rows, [
+      { value: 1 },
+      { value: 2 },
+    ]);
+  } finally {
+    await pool.query(`DROP PROCEDURE IF EXISTS ${procedure}()`);
+    await pool.query(`DROP TABLE IF EXISTS ${table}`);
+    await pool.query(`DELETE FROM ${PG_MIGRATIONS_TABLE} WHERE id = $1`, [id]);
+    await pool.end();
+  }
+});
+
 test("concurrent index migrations adopt prebuilt indexes and serialize retries", { skip }, async () => {
   const a = new pg.Pool({ connectionString: databaseUrl });
   const b = new pg.Pool({ connectionString: databaseUrl });

@@ -33,7 +33,7 @@ import { createSessionSearch } from "./session-search.ts";
 import { createSessionItems, lockSession } from "./session-items.ts";
 import { createSessionAdminReads } from "./session-admin-reads.ts";
 import { createSessionParticipants, LISTED_SIDE_CHAT, participantSessionsSql } from "./session-participants.ts";
-import { LEGACY_WEB_CHAT_COLUMN, LIST_COLUMNS, rowToParticipantSession, rowToSession } from "./session-rows.ts";
+import { LIST_COLUMNS, rowToParticipantSession, rowToSession } from "./session-rows.ts";
 import { cronIdOf, sessionOrigin } from "./session-store.ts";
 import { authoredUserTurn, TENANT } from "./items.ts";
 import { tenantLookup } from "../tenants/lookup.ts";
@@ -51,11 +51,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
   }): Promise<Session[]> {
     if (!ids.length && !threadRefs.length) return [];
     return (
-      await q(
-        `SELECT s.*, ${LEGACY_WEB_CHAT_COLUMN}
-         FROM sessions s WHERE s.id = ANY($1::text[]) OR s.thread_ref = ANY($2::text[])`,
-        [ids, threadRefs],
-      )
+      await q("SELECT * FROM sessions WHERE id = ANY($1::text[]) OR thread_ref = ANY($2::text[])", [ids, threadRefs])
     ).map(rowToSession);
   }
 

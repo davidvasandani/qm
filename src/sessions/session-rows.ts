@@ -9,17 +9,6 @@ export const LIST_COLUMNS = `s.id, s.type, s.scope_id, s.thread_ref, s.surface, 
   s.forked_from_session_id, s.forked_from_title, s.fork_boundary_seq, s.parent_session_id, s.origin, s.side_chat, s.persona_id, s.fire_and_forget,
   ${MEETING_ID}`;
 export const PARTICIPANT_SESSION_COLUMNS = `s.*, ${MEETING_ID}`;
-export const LEGACY_WEB_CHAT_COLUMN = `CASE WHEN s.claude_code_chat IS NULL AND s.surface = 'web' AND s.type = 'dm' THEN
-  EXISTS (
-    SELECT 1 FROM items i
-    WHERE i.tenant_id = s.tenant_id AND i.session_id = s.id AND i.variant IS NULL
-      AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
-  ) OR EXISTS (
-    SELECT 1 FROM approvals a
-    WHERE a.tenant_id = s.tenant_id AND lower(a.json->>'sessionId') = lower(s.id)
-      AND a.json->>'kind' = 'input'
-      AND COALESCE(a.json#>>'{request,model}', '') NOT IN ('claude-code', 'claude-code:auto')
-  ) ELSE false END AS legacy_web_chat`;
 const UNLISTED_SURFACES = `(${[...UNLISTED_SESSION_SURFACES].map((s) => `'${s}'`).join(", ")})`;
 export const NOT_AUTOMATION_SURFACE = (s: string): string =>
   `(${s}.surface IS NULL OR ${s}.surface NOT IN ${UNLISTED_SURFACES})`;
@@ -46,8 +35,6 @@ export function sessionVisibleTo(viewer: { botActor?: boolean }, session: Pick<S
 }
 
 export function rowToSession(r: Record<string, unknown>): Session {
-  let claudeCodeChat = typeof r.claude_code_chat === "boolean" ? r.claude_code_chat : undefined;
-  if (claudeCodeChat === undefined && r.legacy_web_chat === true) claudeCodeChat = false;
   return {
     id: r.id as string,
     type: r.type as SessionType,
@@ -73,7 +60,7 @@ export function rowToSession(r: Record<string, unknown>): Session {
     ...(r.bot_work === true ? { botWork: true as const } : {}),
     ...(r.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(r.fire_and_forget === true ? { fireAndForget: true as const } : {}),
-    ...(claudeCodeChat === undefined ? {} : { claudeCodeChat }),
+    ...(typeof r.claude_code_chat === "boolean" ? { claudeCodeChat: r.claude_code_chat } : {}),
     ...((r.slack_binding as { author?: unknown } | null)?.author
       ? { surfaceBinding: r.slack_binding as Session["surfaceBinding"] }
       : {}),

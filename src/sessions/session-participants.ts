@@ -15,7 +15,6 @@ import type {
 import { AGENT_REPLY_ITEM, msOf, TENANT, USER_KINDS, userTurn } from "./items.ts";
 import {
   BOT_VISIBLE,
-  LEGACY_WEB_CHAT_COLUMN,
   LIST_COLUMNS,
   NOT_AUTOMATION_SURFACE,
   NOT_SUBAGENT_THREAD_SQL,
@@ -219,7 +218,7 @@ export function createSessionParticipants(
     const rows = await q(
       `SELECT h.i AS pair_index, x.*
          FROM jsonb_to_recordset($1::jsonb) AS h(i int, session_id text, ids text[], scope text)
-        CROSS JOIN LATERAL (${participantSessionsSql(" AND s.id = h.session_id", `${PARTICIPANT_SESSION_COLUMNS}, ${LEGACY_WEB_CHAT_COLUMN}`, "h.scope", "h.ids")} LIMIT 1) x`,
+        CROSS JOIN LATERAL (${participantSessionsSql(" AND s.id = h.session_id", undefined, "h.scope", "h.ids")} LIMIT 1) x`,
       [
         jsonbStringify(
           pairs.map(({ principalId, sessionId }, i) => ({
