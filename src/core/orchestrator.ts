@@ -264,7 +264,6 @@ import {
   admitSharedChat,
   sharedChatInput,
   admitSubagentSession,
-  checkMeteredBudget,
   checkSpendLimit,
   createManagedRoster,
   ProjectRosterChanged,
@@ -928,16 +927,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const resolution = await withClaudeSetupDeadline(() =>
         deps.resolution.resolve(tenant, conversation, actor, external, ownScopeBotWork),
       );
-      if (
-        claudeCode &&
-        resolution.securityPolicy.screening === "enforce" &&
-        !deps.securityScreener &&
-        deps.agent.screenSecurity
-      ) {
-        const overBudget = await withClaudeSetupDeadline(() => checkMeteredBudget(tenant, deps.budget, actor.id));
-        if (overBudget)
-          return mayRestoreClaudeDraft ? { ...overBudget, refusalKind: "claude_code_unsent" } : overBudget;
-      }
       const automationDestination = input.origin.kind === "automation" ? input.origin.destination : undefined;
       const audienceScopeId =
         !automationDestination ||

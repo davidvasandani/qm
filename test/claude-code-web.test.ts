@@ -1370,12 +1370,23 @@ try {
     posture.mock.restore();
   }
   assert.ok(built.budget);
+  const heldWithoutHistory = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
+  const approvalWithoutHistory = heldWithoutHistory.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(approvalWithoutHistory);
   await built.budget.record(testTenant, "alice", 2_000);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const callsBeforeBudgetCheck = screeningCalls;
   const meteredScreenOverBudget = await post("alice", { threadRef: claimThread() }).then(waitFor);
-  assert.match(meteredScreenOverBudget.result?.reason ?? "", /budget exceeded/);
+  assert.match(meteredScreenOverBudget.result?.reason ?? "", /could not screen/i);
   assert.equal(meteredScreenOverBudget.result?.refusalKind, "claude_code_unsent");
+  const approvedWithoutScreening = await post(
+    "alice",
+    { approved: true },
+    `/api/approvals/${approvalWithoutHistory}`,
+  ).then(waitFor);
+  assert.equal(approvedWithoutScreening.result?.status, "ok");
+  assert.equal(screeningCalls, callsBeforeBudgetCheck);
   await built.config.setSecurityPosture(scopeId("org", orgId()), "dangerous");
   const callsBeforeObservation = screeningCalls;
   const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);

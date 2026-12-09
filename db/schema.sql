@@ -6033,5 +6033,7 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs', '2e382ef6e3b76b7faca85ffb5d966d17d4f857f8aa38d7833d8f55d209663301');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs-authorized', '2d0c9255ae499747939088ebac4e92858a9944a1634464997ab5f5d6187e488a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0054-bind-claude-code-queue-expiry-to-tenant', '0e77a57eb57f5d5e2d6278b633de3823b15f8f79798228e22b283161920ac804');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-remove-claude-code-maintenance-mutations', 'c9d8e01d77537fa77f4f55d3673f7427cd55b2479dbb9c24296fec25e396cf22');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0055-remove-superseded-claude-code-maintenance', '3b17b178b007228b59cabda01bdc8d42acca876183d54e2ad7efd3d5803e3590');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-worker-calls', 'fd67694539a498db5a070006dd2dc6250e9c53ac4bbb66518bf3e3246adc55d4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0056-allow-draining-claude-code-workers', '9d9cd4c654684535f7c15f06a8e200c2e2cf6a494c7f38cf8aca66dcec1b72b6');

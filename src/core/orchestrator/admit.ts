@@ -136,7 +136,7 @@ export async function admitAudienceAndBudget(
   return metered ? checkMeteredBudget(tenant, deps.budget, actor.id) : undefined;
 }
 
-export async function checkMeteredBudget(
+async function checkMeteredBudget(
   tenant: Tenant,
   budget: OrchestratorDeps["budget"],
   actorId: string,

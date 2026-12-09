@@ -1,5 +1,3 @@
--- Workers from earlier fork builds call these before proceeding with regular maintenance.
--- Current workers handle the Claude Code and Hidden Chat mutations in tenant transactions.
 CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint)
     RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
