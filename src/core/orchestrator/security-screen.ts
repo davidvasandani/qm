@@ -78,6 +78,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 export interface SecurityScreenContext {
   chargeMeteredScreening?: boolean;
   allowMeteredSpend?: () => Promise<boolean>;
+  recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   mode: "observe" | "enforce";
   signal?: AbortSignal;
   hook?: SecurityScreenHook;
@@ -180,9 +181,12 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
         signal,
         recordModelCall: (rec) => {
           const cost = estimateCostUsd(rec.inputTokens);
-          if (meteredBudget)
+          if (meteredBudget || context.recordMeteredScopeSpend)
             recordedCosts.push(
-              meteredBudget.record(tenant, actorId, cost).then(
+              Promise.all([
+                meteredBudget?.record(tenant, actorId, cost),
+                context.recordMeteredScopeSpend?.(rec.inputTokens),
+              ]).then(
                 () => true,
                 (error: unknown) => {
                   reportFailure("orchestrator: record screening budget", error);

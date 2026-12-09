@@ -58,6 +58,7 @@ interface ClaudeCodeTurn {
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;
   allowMeteredSpend?: () => Promise<boolean>;
+  recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
     session: Session,
@@ -142,6 +143,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     recoveredApproval,
     guidance,
     allowMeteredSpend,
+    recordMeteredScopeSpend,
     bindScreenSession,
     applyApprovals,
     classifyHistory,
@@ -268,9 +270,14 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             sessionId: session.id,
             runId: input.runId,
             cancel: signal,
-            ...(deps.budget
+            ...(deps.budget || recordMeteredScopeSpend
               ? {
-                  recordGatewayUsage: (tokens: number) => deps.budget!.record(tenant, actorId, estimateCostUsd(tokens)),
+                  recordGatewayUsage: async (tokens: number) => {
+                    await Promise.all([
+                      deps.budget?.record(tenant, actorId, estimateCostUsd(tokens)),
+                      recordMeteredScopeSpend?.(tokens),
+                    ]);
+                  },
                 }
               : {}),
           },

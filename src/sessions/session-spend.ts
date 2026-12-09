@@ -6,6 +6,8 @@ import type { ScopeId } from "../types.ts";
 import type { SessionOrigin, SessionStore, SpendRow } from "./session-store.ts";
 import { ancestry, SPEND_INDEXABLE } from "./session-schema.ts";
 
+const DAY_MS = 86_400_000;
+
 const spendSql = `WITH RECURSIVE ${ancestry(`s.parent_session_id IS NOT NULL AND s.origin = 'conversation'
             AND EXISTS (SELECT 1 FROM session_llm_requests r
                          WHERE r.session_id = s.id AND r.created_at >= $1 AND r.created_at < $2
@@ -68,9 +70,25 @@ function rowToSpendRow(r: Record<string, unknown>): SpendRow {
 export function createSessionSpend(deps: {
   db: PgPool;
   now: () => number;
-}): Pick<SessionStore, "spendRollup" | "spendReport" | "refreshSpendRollup"> {
+}): Pick<SessionStore, "recordMeteredCheckSpend" | "spendRollup" | "spendReport" | "refreshSpendRollup"> {
   const { db, now } = deps;
   const { pool, q } = db;
+
+  async function meteredCheckRows(range: { from: number; to: number }): Promise<SpendRow[]> {
+    const rows = await q(
+      `SELECT day, scope_id, calls, cost_usd, input_tokens AS input,
+         'conversation' AS origin, 0 AS output, 0 AS cache_read, 0 AS cache_write
+       FROM scope_metered_check_spend
+       WHERE tenant_id = qm_bound_tenant() AND day >= $1 AND day < $2 ORDER BY day, scope_id`,
+      [Math.floor(range.from / DAY_MS), Math.ceil(range.to / DAY_MS)],
+    );
+    return rows.map(rowToSpendRow);
+  }
+
+  async function spendRollup(range: { from: number; to: number }): Promise<SpendRow[]> {
+    const [ledger, rows] = await Promise.all([meteredCheckRows(range), q(spendSql, [range.from, range.to])]);
+    return [...rows.map(rowToSpendRow), ...ledger].sort((a, b) => a.day - b.day);
+  }
 
   async function refreshTenantSpend(): Promise<void> {
     const started = Date.now();
@@ -123,14 +141,24 @@ export function createSessionSpend(deps: {
   }
 
   return {
-    async spendRollup(range): Promise<SpendRow[]> {
-      return (await q(spendSql, [range.from, range.to])).map(rowToSpendRow);
+    async recordMeteredCheckSpend(scope, inputTokens, costUsd) {
+      await q(
+        `INSERT INTO scope_metered_check_spend (day, scope_id, calls, input_tokens, cost_usd)
+         VALUES ($1, $2, 1, $3, $4)
+         ON CONFLICT (tenant_id, day, scope_id) DO UPDATE SET
+           calls = scope_metered_check_spend.calls + 1,
+           input_tokens = scope_metered_check_spend.input_tokens + EXCLUDED.input_tokens,
+           cost_usd = scope_metered_check_spend.cost_usd + EXCLUDED.cost_usd`,
+        [Math.floor(now() / DAY_MS), scope, Math.ceil(inputTokens), costUsd],
+      );
     },
 
+    spendRollup,
+
     async spendReport(range) {
-      const dayMs = 86_400_000;
+      const dayMs = DAY_MS;
       if (range.from < 0 || range.from % dayMs || range.to % dayMs) {
-        return { rows: (await q(spendSql, [range.from, range.to])).map(rowToSpendRow) };
+        return { rows: await spendRollup(range) };
       }
       let asOf = now();
       const days = await q(
@@ -151,7 +179,7 @@ export function createSessionSpend(deps: {
         rows.push(...(day.rows as Record<string, unknown>[]).map(rowToSpendRow));
         if (day.pending) asOf = Math.min(asOf, Number(day.updated_at));
       }
-      return { rows, asOf };
+      return { rows: [...rows, ...(await meteredCheckRows(range))].sort((a, b) => a.day - b.day), asOf };
     },
 
     async refreshSpendRollup() {

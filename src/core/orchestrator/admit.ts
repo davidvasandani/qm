@@ -155,9 +155,10 @@ export async function checkSpendLimit(
   deps: OrchestratorDeps,
   scopeId: ScopeId,
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void,
+  fresh = false,
 ): Promise<{ spendLimit: SpendLimitStatus | null; refusal?: TurnResult }> {
   const spendLimit = spendLimits
-    ? await spendLimits.status(scopeId).catch((e: unknown) => {
+    ? await spendLimits.status(scopeId, fresh).catch((e: unknown) => {
         deps.errors.record(
           tenant,
           { category: "turn", code: "spend_limit_check", message: errMessage(e), scopeLabel: scopeId },

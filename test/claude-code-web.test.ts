@@ -153,6 +153,8 @@ try {
           screen.recordModelCall({ model: "test", inputTokens: 10_000_000_000, entryCount: 1 });
           return undefined;
         }
+        if (screen.payload.includes("!scope-spend-screen"))
+          screen.recordModelCall({ model: "test", inputTokens: 10_000, entryCount: 1 });
         return mockAgent.screenSecurity!(screen);
       },
     },
@@ -1504,10 +1506,29 @@ try {
       await unlink(join(home, "expect-guidance"));
     }
   }
+  const dayMs = 86_400_000;
+  const dayStart = Math.floor(Date.now() / dayMs) * dayMs;
+  const scopeSpend = async () =>
+    (await built.sessions.spendReport!({ from: dayStart, to: dayStart + dayMs })).rows
+      .filter(({ scopeId }) => scopeId === personalScope("alice"))
+      .reduce((sum, { costUsd }) => sum + costUsd, 0);
+  const spendBeforeScreen = await scopeSpend();
+  if (built.decisions) assert.ok(spendBeforeScreen > 0);
+  const hiddenScopeThread = claimThread();
+  const hiddenScopeTurn = await post("alice", {
+    threadRef: hiddenScopeThread,
+    text: "!scope-spend-screen",
+    ephemeral: true,
+  }).then(waitFor);
+  assert.equal(hiddenScopeTurn.result?.status, "ok", JSON.stringify(hiddenScopeTurn.result));
+  const spendAfterScreen = await scopeSpend();
+  assert.ok(spendAfterScreen > spendBeforeScreen);
+  assert.deepEqual(await built.app.deleteEphemeralSession(testTenant, hiddenScopeThread, "alice"), { deleted: true });
+  assert.equal(await scopeSpend(), spendAfterScreen);
   const heldBeforeScopeCap = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
   const approvalAtScopeCap = heldBeforeScopeCap.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalAtScopeCap);
-  await built.config.setSpendLimit(personalScope("alice"), { dailyUsd: 0 });
+  await built.config.setSpendLimit(personalScope("alice"), { dailyUsd: spendAfterScreen });
   try {
     const callsBeforeScopeCap = screeningCalls;
     const refusedScreen = await post("alice", { threadRef: claimThread() }).then(waitFor);

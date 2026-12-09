@@ -3488,6 +3488,15 @@ CREATE TABLE public.sandbox_routing (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL
 );
 
+CREATE TABLE public.scope_metered_check_spend (
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    day bigint NOT NULL,
+    scope_id text NOT NULL,
+    calls bigint NOT NULL,
+    input_tokens bigint NOT NULL,
+    cost_usd double precision NOT NULL
+);
+
 CREATE TABLE public.secret_drops (
     id text NOT NULL,
     json jsonb NOT NULL,
@@ -4260,6 +4269,9 @@ ALTER TABLE ONLY public.sandbox_resources
 
 ALTER TABLE ONLY public.sandbox_routing
     ADD CONSTRAINT sandbox_routing_pkey PRIMARY KEY (tenant_id, id);
+
+ALTER TABLE ONLY public.scope_metered_check_spend
+    ADD CONSTRAINT scope_metered_check_spend_pkey PRIMARY KEY (tenant_id, day, scope_id);
 
 ALTER TABLE ONLY public.secret_drops
     ADD CONSTRAINT secret_drops_pkey PRIMARY KEY (tenant_id, id);
@@ -5599,6 +5611,8 @@ ALTER TABLE public.sandbox_resources ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.sandbox_routing ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE public.scope_metered_check_spend ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE public.secret_drops ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.security_postures ENABLE ROW LEVEL SECURITY;
@@ -5907,6 +5921,8 @@ CREATE POLICY tenant_isolation ON public.sandbox_resources USING ((tenant_id = p
 
 CREATE POLICY tenant_isolation ON public.sandbox_routing USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
+CREATE POLICY tenant_isolation ON public.scope_metered_check_spend USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
+
 CREATE POLICY tenant_isolation ON public.secret_drops USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
 
 CREATE POLICY tenant_isolation ON public.security_postures USING ((tenant_id = public.qm_bound_tenant())) WITH CHECK ((tenant_id = public.qm_bound_tenant()));
@@ -6091,3 +6107,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0071-limit-hidden-transcript-discard-sweep-to-serving-tenants', '64fd944dd5b9f4b9fb5d16ea8ad115695265f2b3462b079a81002093ea462a25');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0072-retire-preview-claude-code-claims', '882c5a69f69b988cf0bdac3ed99d4b6dad030b7097bfb114df39a502b4a7afce');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-store-claude-code-decline-classification', '214f80d0ad8a9c7365e9f60f985bbd7f8d97560382e27e37e7caaa4648a9d648');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0074-metered-check-spend-by-scope', '67fe3214f55353b06095a5c8d8968e16b2496f3a6bb9911691d357d8c32ddcce');

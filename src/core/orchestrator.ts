@@ -1002,12 +1002,16 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const enforceScreen = securityPolicy.screening === "enforce";
       const allowMeteredSpend =
         claudeCode && spendLimits
-          ? async () => !(await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit)).refusal
+          ? async () => !(await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit, true)).refusal
           : undefined;
+      const recordMeteredScopeSpend = claudeCode
+        ? (tokens: number) => deps.sessions.recordMeteredCheckSpend?.(scopeId, tokens, estimateCostUsd(tokens))
+        : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
         ...(claudeCode ? { chargeMeteredScreening: true } : {}),
         ...(allowMeteredSpend ? { allowMeteredSpend } : {}),
+        ...(recordMeteredScopeSpend ? { recordMeteredScopeSpend } : {}),
         thread: conversation.threadRef,
         ...(input.runId ? { runId: input.runId } : {}),
       } as const;
@@ -1138,6 +1142,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           await deps.sessions.recordLlmRequest(screenSession.id, {
             ...rec,
             scopeLabel: scopeId,
+            ...(claudeCode ? { usage: undefined } : {}),
             ...(claudeCode && (input.ephemeral || storedSession?.ephemeral) ? { promptEnvelope: undefined } : {}),
           });
         } catch (err) {
@@ -1363,6 +1368,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           recoveredApproval: recoveredClaudeApproval,
           guidance: turnGuidance(resolution.guidance, undefined),
           allowMeteredSpend,
+          recordMeteredScopeSpend,
           bindScreenSession: async (id) => {
             screenSession.id = id;
             await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));

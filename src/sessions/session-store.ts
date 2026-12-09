@@ -626,6 +626,8 @@ export interface SessionStore {
 
   scopeConversationCount(scope: ScopeId): Promise<number>;
 
+  recordMeteredCheckSpend?(scope: ScopeId, inputTokens: number, costUsd: number): Promise<void>;
+
   spendRollup(range: { from: number; to: number }): Promise<SpendRow[]>;
 
   spendReport?(range: { from: number; to: number }): Promise<{ rows: SpendRow[]; asOf?: number }>;
