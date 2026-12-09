@@ -140,8 +140,17 @@ try {
     turnWallClockMs: 3000,
     budgetUsdPerWindow: 1_000,
   });
+  let screeningCalls = 0;
+  const mockAgent = createMockAgent();
   const built = buildApp(config, {
-    agent: { ...createMockAgent(), generateTitle: async () => "Shared conversation summary" },
+    agent: {
+      ...mockAgent,
+      generateTitle: async () => "Shared conversation summary",
+      screenSecurity: async (screen) => {
+        screeningCalls++;
+        return mockAgent.screenSecurity!(screen);
+      },
+    },
     canClaimRuns: () => claimRuns,
     decisionBackend: {
       async choose() {
@@ -1368,8 +1377,10 @@ try {
   assert.match(meteredScreenOverBudget.result?.reason ?? "", /budget exceeded/);
   assert.equal(meteredScreenOverBudget.result?.refusalKind, "claude_code_unsent");
   await built.config.setSecurityPosture(scopeId("org", orgId()), "dangerous");
+  const callsBeforeObservation = screeningCalls;
   const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.equal(subscription.result?.status, "ok");
+  assert.equal(screeningCalls, callsBeforeObservation);
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

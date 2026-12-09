@@ -76,6 +76,7 @@ type ScreenStatus = "allow" | "block" | "would_block" | "error";
 type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<SecurityScreenClassification>;
 
 export interface SecurityScreenContext {
+  chargeMeteredScreening?: boolean;
   mode: "observe" | "enforce";
   signal?: AbortSignal;
   hook?: SecurityScreenHook;
@@ -117,6 +118,10 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     const model = deps.agent.screenSecurity;
     const observe = context.mode === "observe";
     if (!screener && !model) return observe ? { decision: "auto" } : undefined;
+    if (!screener && context.chargeMeteredScreening && deps.budget) {
+      const budget = await deps.budget.check(tenant, actorId);
+      if (!budget.allowed) return observe ? { decision: "auto" } : unscreenedVerdict();
+    }
     const timeoutMs = deps.securityScreenTimeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs;
     const hook = context.hook ?? "user_input";
     let request: { origin: string; text: string; truncated: boolean } | undefined;
@@ -171,7 +176,8 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
         payload: request ? JSON.stringify({ request, payload }) : payload,
         signal,
         recordModelCall: (rec) => {
-          if (!observe) void deps.budget?.record(tenant, actorId, estimateCostUsd(rec.inputTokens));
+          if (!observe || context.chargeMeteredScreening)
+            void deps.budget?.record(tenant, actorId, estimateCostUsd(rec.inputTokens));
         },
         ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
       });

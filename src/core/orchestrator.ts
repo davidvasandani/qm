@@ -1006,6 +1006,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const enforceScreen = securityPolicy.screening === "enforce";
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
+        ...(claudeCode ? { chargeMeteredScreening: true } : {}),
         thread: conversation.threadRef,
         ...(input.runId ? { runId: input.runId } : {}),
       } as const;
