@@ -174,7 +174,7 @@ export async function runtimeConfigBody(
   if (
     offered.includes(selectedModelId) &&
     resolveModel(selectedModelId)?.provider === "anthropic" &&
-    !modelServiceable(selectedModelId, managedKeys)
+    !managedKeys.anthropic
   ) {
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
     if (anthropic) managedKeys = { ...managedKeys, anthropic };
@@ -354,11 +354,7 @@ export async function turnModelRefusal(
   try {
     const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
     const checkedProviders = resolved.then(async (choice) => {
-      if (
-        resolveModel(choice.modelId)?.provider !== "anthropic" ||
-        (providers && modelServiceable(choice.modelId, providers))
-      )
-        return providers;
+      if (resolveModel(choice.modelId)?.provider !== "anthropic" || providers?.anthropic) return providers;
       const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
       return anthropic ? { ...providers, anthropic } : providers;
     });

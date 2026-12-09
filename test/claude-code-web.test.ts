@@ -2279,9 +2279,16 @@ test("Claude Code counts dense text after a low-token prompt prefix", async () =
   const text = " ".repeat(64_000) + "界".repeat(160_000);
   const required = JSON.stringify([{ role: "user", text }]);
   assert.ok(countTokens(required) < 120_000);
-  assert.equal(await claudeCodePrompt([], text, 120_000), null);
+  assert.equal(await claudeCodePrompt([], text, 120_000, undefined, undefined, undefined, Infinity), null);
   assert.equal(
-    claudeCodeRevisionPrompt(required, "A draft", { action: "retry", reason: "Test", message: "Revise." }, 120_000),
+    claudeCodeRevisionPrompt(
+      required,
+      "A draft",
+      { action: "retry", reason: "Test", message: "Revise." },
+      120_000,
+      undefined,
+      Infinity,
+    ),
     null,
   );
 });
