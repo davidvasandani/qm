@@ -247,6 +247,7 @@ export function createPostgresRunStore(
         requeued: (
           await retire(run, error, opts?.retry !== false, {
             countsAsError: true,
+            recoverDraft: isClaudeCodeModel(run.request.model) && !run.request.approval,
             retryAfterMs: opts?.retryAfterMs,
             ...(opts?.stop ? { stop: opts.stop } : {}),
           })

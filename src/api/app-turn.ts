@@ -888,7 +888,10 @@ export function createTurnMethods(
       const queued = visible
         .slice(1)
         .filter(
-          (run) => isPersonAuthored(run.request.origin.kind) && (!viewer || samePerson(run.request.actor.id, viewer)),
+          (run) =>
+            isPersonAuthored(run.request.origin.kind) &&
+            !(isClaudeCodeModel(run.request.model) && run.request.approval) &&
+            (!viewer || samePerson(run.request.actor.id, viewer)),
         )
         .map((run) => ({
           runId: run.id,
@@ -906,7 +909,12 @@ export function createTurnMethods(
       const run = await deps.runs.get(runId);
       if (!run || (viewer && (!samePerson(run.request.actor.id, viewer) || !(await viewerMayUseRun(run, viewer)))))
         return { edited: false, reason: "not_found" };
-      if (run.request.surface !== "web" || run.request.envelopeWrapped || !isPersonAuthored(run.request.origin.kind))
+      if (
+        run.request.surface !== "web" ||
+        run.request.envelopeWrapped ||
+        !isPersonAuthored(run.request.origin.kind) ||
+        (isClaudeCodeModel(run.request.model) && run.request.approval)
+      )
         return { edited: false, reason: "not_editable" };
       if (!text.trim() && !run.request.attachments?.length) return { edited: false, reason: "empty_text" };
       return (await deps.runs.editPendingText(runId, text, expectedText))
