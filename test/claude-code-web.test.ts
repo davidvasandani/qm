@@ -690,11 +690,14 @@ try {
       runClaudeCode(
         { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
         JSON.stringify([{ role: "user", text: "hello" }]),
-        { signal: new AbortController().signal, dispatch: async (spawn) => spawn(), idleMs: 500 },
+        { signal: AbortSignal.timeout(600), dispatch: async (spawn) => spawn() },
       ),
-      /Claude Code stopped responding/,
+      { name: "TimeoutError" },
     );
-    assert.ok(performance.now() - startedAt < 5000, "idle timeout must release the caller while output is held open");
+    assert.ok(
+      performance.now() - startedAt < 5000,
+      "a deadline abort must release the caller while output is held open",
+    );
   } finally {
     await unlink(join(home, "hold-output"));
     await unlink(pauseFile);

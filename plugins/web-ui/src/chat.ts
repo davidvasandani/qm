@@ -735,8 +735,8 @@ export function createChatSurface(
     const checkClaudeRoute =
       !regularChat &&
       !session?.claudeCodeRoute &&
-      claudeOwner?.claudeCodeChat &&
-      (!scopeId || scopeId === claudeOwner.personalScope);
+      (session?.claudeCodeChat === true ||
+        (claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope)));
     chatState.claudeCodeRoute = regularChat
       ? "standard"
       : (session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard"));

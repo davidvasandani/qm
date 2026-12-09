@@ -62,7 +62,6 @@ async function invoke(
   signal?: AbortSignal,
   prompt?: string,
   dispatch?: Dispatch,
-  idleMs?: number,
   guidance?: string,
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-"));
@@ -87,7 +86,6 @@ async function invoke(
           stdio: ["pipe", "pipe", "pipe", "ipc"],
         });
         const { stdin, stdout, stderr: stderrStream } = child;
-        const timeLimit = timeout ?? idleMs;
         let stopped = false;
         const stop = (reason: unknown) => {
           stopped = true;
@@ -106,14 +104,10 @@ async function invoke(
         stopLaunched = stop;
         const abort = () => stop(signal?.reason);
         const timer =
-          timeLimit &&
+          timeout &&
           setTimeout(() => {
-            stop(
-              new ClaudeCodeError(
-                auth ? "Claude Code sign-in check timed out." : "Claude Code stopped responding. Try again.",
-              ),
-            );
-          }, timeLimit);
+            stop(new ClaudeCodeError("Claude Code sign-in check timed out."));
+          }, timeout);
         function cleanup() {
           if (timer) clearTimeout(timer);
           signal?.removeEventListener("abort", abort);
@@ -143,7 +137,6 @@ async function invoke(
           lineBytes = 0;
         }
         stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-          if (idleMs && timer) timer.refresh();
           if (auth) {
             if (output.length + chunk.length <= outputLimit) output += chunk;
             else oversize = true;
@@ -175,6 +168,7 @@ async function invoke(
               operation: auth ? "auth-status" : "chat",
               code: spawnCode ?? code,
               signal: cliSignal ?? killedBy,
+              ...(diagnostic === "unsupported CLI option" ? { rejectedOption: rejectedCliOption(stderr, args) } : {}),
               diagnostic: diagnostic ?? (output && !auth ? "CLI returned an error result" : "unclassified CLI failure"),
               ...(!diagnostic && stderr
                 ? {
@@ -242,6 +236,11 @@ const SPAWN_DIAGNOSTICS = new Map([
   ["EPERM", "CLI local access denied"],
   ["EISDIR", "CLI wrapper or input file could not be opened"],
 ]);
+
+function rejectedCliOption(stderr: string, args: readonly string[]): string | undefined {
+  const option = /(?:unknown|unrecognized) option\s+['"`]?(-{1,2}[a-z][a-z0-9-]*)/i.exec(stderr.slice(0, 1024))?.[1];
+  return option && args.includes(option) ? option : undefined;
+}
 
 function cliDiagnostic(stderr: string): string | undefined {
   const message = stderr.slice(0, 1024).toLowerCase();
@@ -413,13 +412,11 @@ export async function runClaudeCode(
   {
     signal,
     dispatch,
-    idleMs,
     authChecked,
     guidance,
   }: {
     signal: AbortSignal;
     dispatch: Dispatch;
-    idleMs?: number;
     authChecked?: boolean;
     guidance?: string;
   },
@@ -450,7 +447,6 @@ export async function runClaudeCode(
     signal,
     prompt,
     dispatch,
-    idleMs,
     guidance,
   );
   const result = terminalResult(stdout);

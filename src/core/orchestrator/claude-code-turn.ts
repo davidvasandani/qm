@@ -89,8 +89,6 @@ export function withPrivateClaudeCodeSession<T>(
   );
 }
 
-const DEFAULT_CLAUDE_CODE_IDLE_MS = 10 * 60_000;
-
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {
   const {
     deps,
@@ -246,7 +244,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             signal,
             authChecked,
             guidance: standingGuidance,
-            idleMs: deadline ? undefined : DEFAULT_CLAUDE_CODE_IDLE_MS,
             dispatch: async (spawn) => {
               const dispatched = await whilePrivate(async () => {
                 if (input.runId && input.runLeaseToken) {
