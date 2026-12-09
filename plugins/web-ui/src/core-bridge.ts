@@ -1525,7 +1525,9 @@ async function drive(
     if (submit.runId) {
       if ((turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) && !options.ephemeral)
         updateQueuedRecovery(threadRef, [submit.runId]);
-      (partial as AssistantWork).runId = submit.runId;
+      const followed = partial as AssistantWork;
+      followed.runId = submit.runId;
+      if (uploadedReferences.length) followed.recoveredAttachments = uploadedReferences;
       const userMessages = agent.state.messages.filter(
         (message) => message.role === "user" || message.role === "user-with-attachments",
       );
