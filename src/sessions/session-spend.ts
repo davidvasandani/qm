@@ -175,7 +175,7 @@ export function createSessionSpend(deps: {
       const [row] = await db.forTenant(tenant).q(
         `WITH completed_days AS MATERIALIZED (
           SELECT c.day FROM session_spend_days c
-          WHERE c.tenant_id = $1 AND c.day >= $3::bigint / 86400000 AND c.day < $4::bigint / 86400000
+          WHERE c.tenant_id = $1 AND c.day >= ($3::bigint + 86399999) / 86400000 AND c.day < LEAST($4::bigint, $5::bigint) / 86400000
             AND NOT EXISTS (
               SELECT 1 FROM session_spend_dirty d
               WHERE d.tenant_id = c.tenant_id AND d.day = c.day
@@ -196,11 +196,15 @@ export function createSessionSpend(deps: {
           WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.usage_json IS NOT NULL
           UNION ALL
           SELECT false, cost_usd FROM scope_metered_check_spend_days
-          WHERE tenant_id = $1 AND scope_id = $2 AND day >= ($3 + 86399999) / 86400000 AND day < $4 / 86400000
+          WHERE tenant_id = $1 AND scope_id = $2 AND day >= ($3 + 86399999) / 86400000 AND day < LEAST($4, $5) / 86400000
+          UNION ALL
+          SELECT false, cost_usd FROM scope_metered_check_spend
+          WHERE tenant_id = $1 AND scope_id = $2 AND recorded_at >= $3
+            AND recorded_at < LEAST((LEAST($4, $5) / 86400000) * 86400000, (($3 + 86399999) / 86400000) * 86400000)
           UNION ALL
           SELECT recorded_at >= $4, cost_usd FROM scope_metered_check_spend
-          WHERE tenant_id = $1 AND scope_id = $2 AND recorded_at >= $3 AND recorded_at < $5
-            AND (recorded_at < (($3 + 86399999) / 86400000) * 86400000 OR recorded_at >= $4)
+          WHERE tenant_id = $1 AND scope_id = $2
+            AND recorded_at >= GREATEST($3, (LEAST($4, $5) / 86400000) * 86400000) AND recorded_at < $5
         )
         SELECT COALESCE(sum(cost_usd) FILTER (WHERE today), 0) AS today, COALESCE(sum(cost_usd), 0) AS month
         FROM charges`,

@@ -234,6 +234,11 @@ export function draftSubmission(key: string): string | undefined {
   return loadDrafts().get(key)?.submission;
 }
 
+export function releaseDraftSubmission(key: string, token: string): void {
+  const draft = loadDrafts().get(key);
+  if (draft?.submission === token) writeDraft(key, { ...draft, submission: undefined });
+}
+
 export function clearSubmittedDraft(key: string, token: string): boolean {
   if (draftSubmission(key) !== token) return false;
   saveDraft(key, "", false, false, undefined, []);

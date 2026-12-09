@@ -339,6 +339,30 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     });
   });
 
+  it("recovers accepted project sends using the original browser nonce", async () => {
+    const thread = "project-send-recovery";
+    const nonce = "ae50e277-fc4a-4b43-930f-158a9146acaf";
+    const token = `send:${nonce}`;
+    await withTenant(A, async (tenant) => {
+      const { run } = await store.runs.enqueue({
+        sessionId: thread,
+        request: { ...turn("project message"), conversation: { ...turn("").conversation, threadRef: thread } },
+        dedupKey: `web:${encodeURIComponent(actor.id)}:${nonce}:project-1730000000000`,
+      });
+      assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [token]), {
+        missing: [],
+        settled: [],
+        drafts: [],
+      });
+      assert.deepEqual(await store.runs.queuedRunRecovery(tenant, "other-thread", [actor.id], [token]), {
+        missing: [token],
+        settled: [],
+        drafts: [],
+      });
+      await store.runs.withdraw(run.id);
+    });
+  });
+
   it("does not recover an expired prompt with a durable user item and no recorded input sequence", async () => {
     const thread = "expired-after-user-save";
     const saved = await withTenant(A, async () => {

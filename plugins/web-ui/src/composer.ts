@@ -88,6 +88,7 @@ import {
   draftFullyPersisted,
   draftRevision,
   draftSubmission,
+  releaseDraftSubmission,
   flushDrafts,
   updateQueuedRecovery,
   queuedRecoveryIds,
@@ -2748,9 +2749,16 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         draftFullyPersisted(thread, composerState.draft, recoveredRefs(composerState.attachments), ids)
       );
     },
-    restoreUnmatchedSend: (token) => {
+    restoreUnmatchedSend: (token, expired) => {
       const thread = ctx.chat.state.threadRef;
-      if (!thread || ctx.chat.state.ephemeral || draftSubmission(thread) !== token) return;
+      if (!thread || ctx.chat.state.ephemeral) return;
+      const matches = draftSubmission(thread) === token;
+      if (expired) {
+        releaseDraftSubmission(thread, token);
+        releaseDraftSubmission(carriedDraftKey(), token);
+        flushDrafts();
+      }
+      if (!matches) return;
       if (composerState.draft || composerState.attachments.length) return;
       composerState.draft = storedDraft(thread);
       composerState.attachments = storedDraftAttachments(thread).map(recoveredAttachment);

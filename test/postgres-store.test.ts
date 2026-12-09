@@ -510,6 +510,20 @@ test("scope spend retains clean completed days and accounts for a session moved 
   await store.refreshSpendRollup?.();
   await store.getOrCreateByThread("scope-spend-empty", "dm", personalScope("scope-spend-unrelated"));
   assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 7 });
+  at = range.today + 1;
+  await store.recordMeteredCheckSpend!(testTenant, destination, 10, 1, 2);
+  at = month + 3;
+  await store.recordMeteredCheckSpend!(testTenant, destination, 10, 1, 3);
+  at = month + day + 5;
+  await store.recordMeteredCheckSpend!(testTenant, destination, 10, 1, 4);
+  assert.deepEqual(await store.scopeSpend!(testTenant, destination, { ...range, from: month + 2 }), {
+    today: 2,
+    month: 9,
+  });
+  assert.deepEqual(await store.scopeSpend!(testTenant, destination, { ...range, from: month + 4 }), {
+    today: 2,
+    month: 6,
+  });
   const { default: pg } = await import("pg");
   const raw = new pg.Pool({ connectionString: URL });
   try {
@@ -521,7 +535,7 @@ test("scope spend retains clean completed days and accounts for a session moved 
     assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 12 });
     await raw.query("UPDATE sessions SET scope_id = $1 WHERE id = $2", [destination, session.id]);
     assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 1 });
-    assert.deepEqual(await store.scopeSpend!(testTenant, destination, range), { today: 0, month: 6 });
+    assert.deepEqual(await store.scopeSpend!(testTenant, destination, range), { today: 2, month: 15 });
   } finally {
     await raw.end();
   }

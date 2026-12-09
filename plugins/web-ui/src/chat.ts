@@ -1426,15 +1426,14 @@ export function createChatSurface(
     for (const id of active.recovery?.settled ?? []) {
       if (!unsaved.has(id)) ctx.composer.settleQueuedSend(id);
     }
-    for (const id of active.recovery?.missing ?? []) ctx.composer.restoreUnmatchedSend(id);
+    const missing = active.recovery?.missing ?? [];
+    const forgotten = forgottenQueuedRecoveryIds(threadRef, missing);
+    for (const id of missing) ctx.composer.restoreUnmatchedSend(id, forgotten.includes(id));
     if (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")
       updateQueuedRecovery(
         threadRef,
         active.queued.map((run) => run.runId),
-        [
-          ...(active.recovery?.settled.filter((id) => !unsaved.has(id)) ?? []),
-          ...forgottenQueuedRecoveryIds(threadRef, active.recovery?.missing ?? []),
-        ],
+        [...(active.recovery?.settled.filter((id) => !unsaved.has(id)) ?? []), ...forgotten],
       );
     ctx.composer.setQueuedRuns(threadRef, active.queued);
   }
