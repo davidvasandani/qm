@@ -201,46 +201,40 @@ export function createDecisionBackend(opts: {
       const request = wire.request(model.model, questions, state);
       const requestDecision = async () => {
         let dispatched = false;
-        let body: Record<string, unknown> | undefined;
-        try {
-          body = await postJson(send, url.toString(), auth, request, signal, () => {
-            dispatched = true;
-          });
-          return body;
-        } finally {
-          if (dispatched && !provider.baseUrl && recordGatewayUsage) {
-            const usage = body?.usage as
-              | {
-                  prompt_tokens?: unknown;
-                  input_tokens?: unknown;
-                  completion_tokens?: unknown;
-                  output_tokens?: unknown;
-                }
-              | undefined;
-            const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
-            const output = usage?.completion_tokens ?? usage?.output_tokens;
-            try {
-              await recordGatewayUsage(
-                typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
-                  ? tokens
-                  : countTokens(JSON.stringify(request)),
-                {
-                  model: model.model,
-                  ...(typeof body?.model === "string" ? { servedModel: body.model } : {}),
-                  outputTokens:
-                    typeof output === "number" && Number.isFinite(output) && output >= 0
-                      ? output
-                      : body
-                        ? countTokens(JSON.stringify(body.choices ?? body.output ?? body))
-                        : 0,
-                },
-              );
-            } catch (error) {
-              swallow("decision provider: record gateway usage", error);
-              if (invokeGateway) throw new GatewayDecisionBudgetError("QM could not record metered reply-check usage.");
-            }
+        const outcome = await postJson(send, url.toString(), auth, request, signal, () => {
+          dispatched = true;
+        }).then(
+          (body) => ({ ok: true as const, body }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+        if (dispatched && !provider.baseUrl && recordGatewayUsage) {
+          const body = outcome.ok ? outcome.body : undefined;
+          const usage = body?.usage as
+            | { prompt_tokens?: unknown; input_tokens?: unknown; completion_tokens?: unknown; output_tokens?: unknown }
+            | undefined;
+          const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
+          const output = usage?.completion_tokens ?? usage?.output_tokens;
+          let outputTokens = 0;
+          if (typeof output === "number" && Number.isFinite(output) && output >= 0) outputTokens = output;
+          else if (body) outputTokens = countTokens(JSON.stringify(body.choices ?? body.output ?? body));
+          try {
+            await recordGatewayUsage(
+              typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+                ? tokens
+                : countTokens(JSON.stringify(request)),
+              {
+                model: model.model,
+                ...(typeof body?.model === "string" ? { servedModel: body.model } : {}),
+                outputTokens,
+              },
+            );
+          } catch (error) {
+            swallow("decision provider: record gateway usage", error);
+            if (invokeGateway) throw new GatewayDecisionBudgetError("QM could not record metered reply-check usage.");
           }
         }
+        if (!outcome.ok) throw outcome.error;
+        return outcome.body;
       };
       const body = !provider.baseUrl && invokeGateway ? await invokeGateway(requestDecision) : await requestDecision();
       const answers = wire.answers(body);
