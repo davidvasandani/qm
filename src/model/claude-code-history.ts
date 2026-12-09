@@ -66,31 +66,34 @@ export async function screenClaudeCodeHistory(
 ): Promise<{ allowed: readonly string[]; unavailable: boolean; deferred?: true }> {
   let unavailable = false;
   let deferred = false;
-  const verdicts = new Map<string, HistoryVerdict>();
-  async function check(batch: readonly string[]): Promise<HistoryVerdict> {
+  const verdicts = new Map<string, Promise<HistoryVerdict>>();
+  function check(batch: readonly string[]): Promise<HistoryVerdict> {
     const key = JSON.stringify(batch);
     const known = verdicts.get(key);
-    if (known !== undefined) return known;
-    const verdict = await classify(batch);
-    if (verdict === "unavailable") unavailable = true;
-    if (verdict === "deferred") deferred = true;
-    verdicts.set(key, verdict);
-    return verdict;
+    if (known) return known;
+    const result = classify(batch).then((verdict) => {
+      if (verdict === "unavailable") unavailable = true;
+      if (verdict === "deferred") deferred = true;
+      return verdict;
+    });
+    verdicts.set(key, result);
+    return result;
   }
 
-  async function review(batch: readonly string[]): Promise<readonly string[]> {
+  async function review(batch: readonly string[], parallel = false): Promise<readonly string[]> {
     if (!batch.length || unavailable || deferred) return [];
     const verdict = await check(batch);
     if (verdict === "clean") return batch;
     if (unavailable || deferred || !splitFlagged || batch.length === 1) return [];
     const midpoint = Math.ceil(batch.length / 2);
-    const right = await review(batch.slice(midpoint));
-    const left = await review(batch.slice(0, midpoint));
+    const newer = review(batch.slice(midpoint));
+    const older = batch.slice(0, midpoint);
+    const [right, left] = parallel ? await Promise.all([newer, review(older)]) : [await newer, await review(older)];
     if (!left.length) return right;
     if (!right.length) return left;
 
     const combined = [...left, ...right];
-    if (combined.length < batch.length && (await check(combined)) === "clean") return combined;
+    if (!deferred && combined.length < batch.length && (await check(combined)) === "clean") return combined;
     return !deferred && left.length > right.length ? left : right;
   }
 
@@ -102,6 +105,6 @@ export async function screenClaudeCodeHistory(
     chars += next;
     start--;
   }
-  const allowed = await review(messages.slice(start));
+  const allowed = await review(messages.slice(start), true);
   return { allowed, unavailable, ...(deferred ? { deferred: true as const } : {}) };
 }

@@ -1561,6 +1561,20 @@ test("history screening can isolate clean text beyond the first six splits", asy
   assert.equal(result.unavailable, false);
 });
 
+test("the history screener can review older context while newer context is waiting", { timeout: 2_000 }, async () => {
+  const olderStarted = Promise.withResolvers<void>();
+  const result = await screenClaudeCodeHistory(["older", "newer"], async (batch) => {
+    if (batch.length > 1) return "flagged";
+    if (batch[0] === "newer") {
+      await olderStarted.promise;
+      return "clean";
+    }
+    olderStarted.resolve();
+    return "flagged";
+  });
+  assert.deepEqual(result.allowed, ["newer"]);
+});
+
 test("a split deadline keeps the newest independently cleared history", async () => {
   const result = await screenClaudeCodeHistory(["unreviewed older text", "cleared recent text"], async (batch) => {
     if (batch.length > 1) return "flagged";
