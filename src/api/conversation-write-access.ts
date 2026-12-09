@@ -18,7 +18,8 @@ interface RosterAccess {
   memberIds: string[];
 }
 
-export type WriteAccess = { ok: true; roster?: RosterAccess } | { ok: false; reason: string };
+export type WriteAccess =
+  { ok: true; roster?: RosterAccess; existingSessionId?: string } | { ok: false; reason: string };
 
 const NOT_A_MEMBER: WriteAccess = { ok: false, reason: "you're not a member of that context" };
 
@@ -87,6 +88,7 @@ export async function conversationWriteAccess(
     if (existing.scopeId !== claimed && !entering) return elsewhere;
     if (!(await h.mayWriteSession(actor.id, existing)))
       return { ok: false, reason: "you can't continue that conversation from the web" };
+    return { ...access, existingSessionId: existing.id };
   } else if (threadRef.startsWith("web:") && !ownsWebThread(threadRef, actor.id)) {
     return { ok: false, reason: "you can only start a new conversation on your own thread" };
   }

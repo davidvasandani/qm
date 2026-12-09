@@ -284,8 +284,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       return !priorUser && !input.approval
         ? { ...replyCheckBudgetRefusal, refusalKind: "claude_code_unsent" }
         : replyCheckBudgetRefusal;
-    const establishedChat = storedSession?.claudeCodeChat === true && !input.approval;
-    await withAbort(() => checkClaudeCodeAuth(claudeCode, establishedChat), signal);
+    await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     approvedInput = {
       message: {
         kind: "UserMessage",

@@ -351,27 +351,16 @@ function resultDiagnostic(result: CliResult | undefined): string | undefined {
 }
 
 const authChecks = new Map<string, Promise<void>>();
-const AUTH_REUSE_MS = 30_000;
-let recentAuth: { key: string; expiresAt: number } | undefined;
 
 function authKey(config: Config): string {
   return JSON.stringify([config.bin, config.home, config.path]);
 }
 
-function forgetAuth(key: string): void {
-  if (recentAuth?.key === key) recentAuth = undefined;
-}
-
-export function checkClaudeCodeAuth(config: Config, reuseRecent = false): Promise<void> {
+export function checkClaudeCodeAuth(config: Config): Promise<void> {
   const key = authKey(config);
   const existing = authChecks.get(key);
   if (existing) return existing;
-  if (reuseRecent && recentAuth?.key === key && recentAuth.expiresAt > Date.now()) return Promise.resolve();
-  forgetAuth(key);
   const check = probeClaudeCodeAuth(config)
-    .then(() => {
-      recentAuth = { key, expiresAt: Date.now() + AUTH_REUSE_MS };
-    })
     .catch((error: unknown) => {
       if (!(error instanceof ClaudeCodeError)) {
         const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -522,7 +511,6 @@ export async function runClaudeCode(
     dispatch,
     guidance,
   ).catch((error: unknown) => {
-    forgetAuth(authKey(config));
     throw error;
   });
   const result = terminalResult(stdout);
@@ -534,7 +522,6 @@ export async function runClaudeCode(
   )
     return result.result;
   const diagnostic = resultDiagnostic(result);
-  forgetAuth(authKey(config));
   console.warn("[claude-code] chat returned no reply", {
     diagnostic: diagnostic ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
   });

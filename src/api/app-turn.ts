@@ -716,10 +716,15 @@ export function createTurnMethods(
       const enqueueTenant = options.tenant;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
-          (request.ephemeral || request.approval || replay) && enqueueTenant
+          (access.existingSessionId || request.ephemeral || request.approval || replay) && enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
                 async () => {
+                  if (access.existingSessionId) {
+                    const current = await deps.sessions.getByThread(conversation.threadRef);
+                    if (current?.id !== access.existingSessionId) return "conversation_deleted" as const;
+                  }
+                  if (!request.ephemeral && !request.approval && !replay) return enqueue();
                   if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
                     return enqueue();
                   if (!request.ephemeral && (replay || request.approval)) {
@@ -735,6 +740,7 @@ export function createTurnMethods(
                 },
               )
             : await enqueue();
+        if (queued === "conversation_deleted") return queued;
         if (!queued || (queued.deduped && queued.run.sessionId !== conversation.threadRef)) return queued;
         if (botTurn)
           await stopRun(botTurn, false, true).catch(
@@ -742,6 +748,8 @@ export function createTurnMethods(
           );
         return queued;
       });
+      if (enqueued === "conversation_deleted")
+        return { status: "refused", reason: "This conversation was deleted. Start a new chat." };
       if (enqueued === false) return { status: "refused", reason: "This Hidden Chat was discarded. Start a new chat." };
       if (!enqueued) return rosterChanged();
       const { run, deduped } = enqueued;

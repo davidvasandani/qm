@@ -1698,9 +1698,18 @@ export function createSessionMethods(
       if (!(await mayWriteSession(principalId, session))) return "not_found";
       const dependents = await deps.sessions.dependentsOf(tenant, sessionId);
       const tree = [...dependents, session];
-      if ((await deps.runs.activeForThreads(tree.map((s) => s.threadRef))).size) return "in_flight";
+      const threads = tree.map((s) => s.threadRef);
+      if ((await deps.runs.activeForThreads(threads)).size) return "in_flight";
       if (!(await signOff(`Delete conversation ${JSON.stringify(session.title ?? sessionId)} for good`))) return "held";
-      for (const s of tree) await purgeSession(tenant, s.id, s.threadRef);
+      const purged = await deps.advisoryLock.tryWithLocks(
+        threads.map((threadRef) => ephemeralDiscardLockKey(tenant.id, threadRef)),
+        async () => {
+          if ((await deps.runs.activeForThreads(threads)).size) return false;
+          for (const s of tree) await purgeSession(tenant, s.id, s.threadRef);
+          return true;
+        },
+      );
+      if (!purged) return "in_flight";
       h.recordAudit({
         at: Date.now(),
         principalId,

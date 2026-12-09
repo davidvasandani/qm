@@ -290,15 +290,15 @@ try {
   assert.equal(((await nativeAfterPin.json()) as { claudeCodeOwner?: boolean }).claudeCodeOwner, true);
   const checksBeforeFollowUp = await readFile(authChecks, "utf8");
   assert.equal((await send()).result?.status, "ok");
-  assert.equal(await readFile(authChecks, "utf8"), checksBeforeFollowUp);
+  assert.equal((await readFile(authChecks, "utf8")).slice(checksBeforeFollowUp.length), "check\n");
 
   await writeFile(join(home, "signed-out"), "");
   try {
-    const cachedProfileFailure = await send("profile expired after a successful reply");
-    assert.equal(cachedProfileFailure.result?.status, "refused");
-    assert.match(cachedProfileFailure.result.reason ?? "", /Sign in to Claude Code/);
+    const changedProfileFailure = await send("profile expired after a successful reply");
+    assert.equal(changedProfileFailure.result?.status, "refused");
+    assert.match(changedProfileFailure.result.reason ?? "", /Sign in to Claude Code/);
     assert.equal((await send("retry after expiry")).result?.refusalKind, "claude_code_unsent");
-    assert.equal((await readFile(authChecks, "utf8")).slice(checksBeforeFollowUp.length), "check\n");
+    assert.equal((await readFile(authChecks, "utf8")).slice(checksBeforeFollowUp.length), "check\ncheck\ncheck\n");
   } finally {
     await unlink(join(home, "signed-out"));
   }
@@ -1380,6 +1380,28 @@ try {
   );
   assert.equal(declinedAfterDiscard.request.ephemeral, undefined);
   assert.equal(await built.app.getApproval(heldAfterDiscardId, "alice"), null);
+  const regularSession = await built.sessions.getByThread(discardedBeforeSend);
+  assert.ok(regularSession);
+  claimRuns = false;
+  try {
+    let pendingDeletionRun: string | undefined;
+    const deleting = await built.app.deleteSession(testTenant, regularSession.id, "alice", async () => {
+      const sent = await post("alice", {
+        threadRef: discardedBeforeSend,
+        regularChat: true,
+        text: "sent during sign-off",
+      });
+      assert.equal(sent.status, 202);
+      pendingDeletionRun = ((await sent.json()) as { runId: string }).runId;
+      return true;
+    });
+    assert.equal(deleting, "in_flight");
+    assert.ok(await built.sessions.getByThread(discardedBeforeSend));
+    assert.ok(pendingDeletionRun);
+    await built.runs.withdraw(pendingDeletionRun);
+  } finally {
+    claimRuns = true;
+  }
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");
