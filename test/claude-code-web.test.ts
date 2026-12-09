@@ -149,6 +149,10 @@ try {
       generateTitle: async () => "Shared conversation summary",
       screenSecurity: async (screen) => {
         screeningCalls++;
+        if (screen.payload.includes("!metered-budget-retry")) {
+          screen.recordModelCall({ model: "test", inputTokens: 10_000_000_000, entryCount: 1 });
+          return undefined;
+        }
         return mockAgent.screenSecurity!(screen);
       },
     },
@@ -777,6 +781,26 @@ try {
   assert.deepEqual(recoveredSteer, { settled: [steerNonce], missing: [], drafts: [] });
   const wrongSteerThread = await built.app.queuedRunRecovery(testTenant, claimThread(), "alice", [steerNonce]);
   assert.deepEqual(wrongSteerThread, { settled: [], missing: [steerNonce], drafts: [] });
+  const replayKey = `replayed-steer-${randomUUID()}`;
+  const replayDedupe = `web:alice:${replayKey}`;
+  const replayedSteer = await built.signals.send(sharedBrowserTurn.id, {
+    kind: "steer",
+    dedupeKey: replayDedupe,
+    request: {
+      surface: "web",
+      actor: { externalId: "alice" },
+      conversation: { kind: "group", threadRef: sharedThread },
+      idempotencyKey: replayDedupe,
+      text: "private queued follow-up",
+    },
+  });
+  assert.ok(replayedSteer);
+  await built.signals.acknowledge(sharedBrowserTurn.id, replayedSteer, { kind: "replayed", runId: strictRefusal.id });
+  const replayNonce = `send:${replayKey}`;
+  const replayRecovery = await built.app.queuedRunRecovery(testTenant, sharedThread, "alice", [replayNonce]);
+  assert.deepEqual(replayRecovery.settled, [replayNonce]);
+  assert.equal(replayRecovery.drafts[0]?.text, "private queued follow-up");
+  assert.equal(replayRecovery.drafts[0]?.runId, strictRefusal.id);
   const stalePrivateTurn = await built.runs.enqueue({
     sessionId: sharedThread,
     request: {
@@ -1421,7 +1445,10 @@ try {
   const heldWithReplyCheck = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
   const approvalWithReplyCheck = heldWithReplyCheck.result?.pendingApprovals?.[0]?.requestId;
   assert.ok(approvalWithReplyCheck);
-  await built.budget.record(testTenant, "alice", 2_000);
+  const beforeRetry = screeningCalls;
+  const budgetRetry = await post("alice", { threadRef: claimThread(), text: "!metered-budget-retry" }).then(waitFor);
+  assert.equal(budgetRetry.result?.refusalKind, "claude_code_unsent");
+  assert.equal(screeningCalls, beforeRetry + 1);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
   const callsBeforeBudgetCheck = screeningCalls;

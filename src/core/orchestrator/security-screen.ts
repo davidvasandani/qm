@@ -6,7 +6,7 @@ import type { SecurityScreenClassification, SecurityScreenHook } from "../../sec
 import { UNSCREENED_REASON, type SecurityScreenVerdict } from "../../security/security-posture.ts";
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import type { TurnLlmRequestRecord } from "../../agent/agent.ts";
-import { swallowAs } from "../../util/errors.ts";
+import { reportFailure, swallowAs } from "../../util/errors.ts";
 import { sleep, withAbort } from "../../util/async.ts";
 import { headSlice } from "../../util/text.ts";
 import { SECURITY_FLAGGED, type AuditEvent } from "../../audit/audit-log.ts";
@@ -118,10 +118,6 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     const model = deps.agent.screenSecurity;
     const observe = context.mode === "observe";
     if (!screener && !model) return observe ? { decision: "auto" } : undefined;
-    if (!screener && context.chargeMeteredScreening && deps.budget) {
-      const budget = await deps.budget.check(tenant, actorId);
-      if (!budget.allowed) return observe ? { decision: "auto" } : unscreenedVerdict();
-    }
     const timeoutMs = deps.securityScreenTimeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs;
     const hook = context.hook ?? "user_input";
     let request: { origin: string; text: string; truncated: boolean } | undefined;
@@ -172,15 +168,32 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           signal,
         });
       }
+      const meteredBudget = context.chargeMeteredScreening ? deps.budget : undefined;
+      if (meteredBudget && !(await meteredBudget.check(tenant, actorId)).allowed)
+        return { verdict: unscreenedVerdict() };
+      signal.throwIfAborted();
+      const recordedCosts: Promise<boolean>[] = [];
       const verdict = await model!({
         payload: request ? JSON.stringify({ request, payload }) : payload,
         signal,
         recordModelCall: (rec) => {
-          if (!observe || context.chargeMeteredScreening)
-            void deps.budget?.record(tenant, actorId, estimateCostUsd(rec.inputTokens));
+          const cost = estimateCostUsd(rec.inputTokens);
+          if (meteredBudget)
+            recordedCosts.push(
+              meteredBudget.record(tenant, actorId, cost).then(
+                () => true,
+                (error: unknown) => {
+                  reportFailure("orchestrator: record screening budget", error);
+                  return false;
+                },
+              ),
+            );
+          else if (!observe) void deps.budget?.record(tenant, actorId, cost);
         },
         ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
       });
+      if (recordedCosts.length && (await Promise.all(recordedCosts)).includes(false))
+        return { verdict: unscreenedVerdict() };
       return verdict ? { verdict } : undefined;
     };
 

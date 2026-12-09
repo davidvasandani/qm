@@ -126,35 +126,44 @@ export function createRunReads(
       const unmatchedKeys = [...keys].filter(([, nonce]) => !matched.has(nonce)).map(([key]) => key);
       const steerReceipts = unmatchedKeys.length
         ? await pg.forTenant(tenant).q(
-            `SELECT DISTINCT ON (payload#>>'{request,idempotencyKey}')
-               id::text, payload#>>'{request,idempotencyKey}' AS key,
-               CASE WHEN consumed_at IS NULL THEN 'pending' ELSE 'done' END AS status,
-               CASE WHEN replay_outcome->>'kind' = 'dropped' OR replay_outcome#>>'{result,status}' = 'refused'
-                 THEN COALESCE(payload#>>'{request,text}', text, '') END AS text,
-               payload#>'{request,attachments}' AS attachments,
-               replay_outcome#>>'{result,reason}' AS reason
-             FROM run_signals
-             WHERE tenant_id = $1 AND kind = 'steer' AND dedupe_key IS NOT NULL
+            `SELECT DISTINCT ON (s.payload#>>'{request,idempotencyKey}')
+               replay.id, s.payload#>>'{request,idempotencyKey}' AS key,
+               COALESCE(replay.status, CASE WHEN s.consumed_at IS NULL THEN 'pending' ELSE 'done' END) AS status,
+               CASE
+                 WHEN replay.id IS NOT NULL AND NOT qm_run_saved_chat_input(replay)
+                   AND (replay.result::jsonb->>'status' = 'refused' OR replay.status = 'failed')
+                   THEN COALESCE(replay.request::jsonb->>'displayText', s.payload#>>'{request,text}', s.text, '')
+                 WHEN s.replay_outcome->>'kind' = 'dropped' OR s.replay_outcome#>>'{result,status}' = 'refused'
+                   THEN COALESCE(s.payload#>>'{request,text}', s.text, '')
+               END AS text,
+               COALESCE(replay.request::jsonb->'attachments', s.payload#>'{request,attachments}') AS attachments,
+               COALESCE(replay.result::jsonb->>'reason', s.replay_outcome#>>'{result,reason}') AS reason,
+               replay.result::jsonb->>'refusalKind' AS "refusalKind"
+             FROM run_signals s
+             LEFT JOIN runs replay ON replay.tenant_id = s.tenant_id AND replay.id = s.replay_outcome->>'runId'
+               AND replay.session_id = $2 AND replay.request::jsonb#>>'{actor,id}' = ANY($3::text[])
+               AND replay.request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
+             WHERE s.tenant_id = $1 AND s.kind = 'steer' AND s.dedupe_key IS NOT NULL
                AND EXISTS (
-                 SELECT 1 FROM runs r WHERE r.tenant_id = run_signals.tenant_id AND r.id = run_signals.run_id
+                 SELECT 1 FROM runs r WHERE r.tenant_id = s.tenant_id AND r.id = s.run_id
                    AND r.request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
                )
                AND NOT EXISTS (
-                 SELECT 1 FROM sessions s WHERE s.tenant_id = run_signals.tenant_id AND s.thread_ref = $2 AND s.ephemeral
+                 SELECT 1 FROM sessions chat WHERE chat.tenant_id = s.tenant_id AND chat.thread_ref = $2 AND chat.ephemeral
                )
-               AND payload#>>'{request,ephemeral}' IS DISTINCT FROM 'true'
-               AND payload#>>'{request,conversation,threadRef}' = $2
-               AND payload#>>'{request,actor,externalId}' = ANY($3::text[])
-               AND payload#>>'{request,idempotencyKey}' = ANY($4::text[])
-               AND (dedupe_key = payload#>>'{request,idempotencyKey}'
-                 OR starts_with(dedupe_key, (payload#>>'{request,idempotencyKey}') || ':project-'))
-             ORDER BY payload#>>'{request,idempotencyKey}', run_signals.id DESC`,
+               AND s.payload#>>'{request,ephemeral}' IS DISTINCT FROM 'true'
+               AND s.payload#>>'{request,conversation,threadRef}' = $2
+               AND s.payload#>>'{request,actor,externalId}' = ANY($3::text[])
+               AND s.payload#>>'{request,idempotencyKey}' = ANY($4::text[])
+               AND (s.dedupe_key = s.payload#>>'{request,idempotencyKey}'
+                 OR starts_with(s.dedupe_key, (s.payload#>>'{request,idempotencyKey}') || ':project-'))
+             ORDER BY s.payload#>>'{request,idempotencyKey}', s.id DESC`,
             [tenant.id, threadRef, actorIds, unmatchedKeys],
           )
         : [];
       for (const receipt of steerReceipts) {
         const nonce = keys.get(String(receipt.key));
-        if (nonce) matched.set(nonce, { ...receipt, id: nonce });
+        if (nonce) matched.set(nonce, { ...receipt, id: receipt.id ?? nonce });
       }
       const settled: string[] = [];
       const drafts = new Map<string, Awaited<ReturnType<RunStore["queuedRunRecovery"]>>["drafts"][number]>();
