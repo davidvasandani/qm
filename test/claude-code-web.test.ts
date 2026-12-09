@@ -286,6 +286,12 @@ try {
   const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
   assert.ok(privateFork);
   assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");
+  const nativeForkRoute = await fetch(
+    `${url}/api/turn?threadRef=${encodeURIComponent(privateFork.session.threadRef)}`,
+    { headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" } },
+  );
+  assert.equal(nativeForkRoute.status, 200);
+  assert.deepEqual(await nativeForkRoute.json(), { model: "claude-code", pinned: true, available: false });
   await built.sessions.setPersona(privateFork.session.id, "test-persona");
   const incompatiblePersona = await post("alice", { threadRef: privateFork.session.threadRef, regularChat: true });
   assert.equal(incompatiblePersona.status, 400);

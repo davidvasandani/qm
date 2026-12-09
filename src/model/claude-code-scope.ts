@@ -93,7 +93,6 @@ export function claudeCodeRoute(
       stored &&
       isPinnedPrivateClaudeCodeChat(stored, scope) &&
       turn.surface === "web" &&
-      turn.clientSurface === "browser" &&
       turn.origin?.kind === "human" &&
       turn.conversation.kind === "dm"
     )

@@ -297,18 +297,19 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       error: "forbidden",
       message: "Claude Code is reserved for the owner’s personal web chat.",
     });
-  let claudeRoute: ReturnType<typeof claudeCodeRoute> = "regular";
-  if (!approval) {
-    if (browser)
-      claudeRoute = claudeCodeRoute(
+  const claudeRoute = approval
+    ? "regular"
+    : claudeCodeRoute(
         tenantOf(ctx).id,
         user,
-        { ...turn, attachments: undefined, regularChat: p.regularChat === true },
+        {
+          ...turn,
+          clientSurface: browser ? "browser" : undefined,
+          attachments: undefined,
+          regularChat: p.regularChat === true,
+        },
         resolved.stored,
       );
-    else if (resolved.stored && isPinnedPrivateClaudeCodeChat(resolved.stored, personalScope(user)))
-      claudeRoute = "incompatible";
-  }
   if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
   if (claudeRoute === "incompatible")
     return sendJson(ctx.res, 400, {

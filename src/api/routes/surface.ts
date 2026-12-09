@@ -1,12 +1,5 @@
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
-import { samePerson } from "../../directory/person.ts";
-import { claudeCodeForTenant } from "../../config.ts";
-import {
-  allowsClaudeCode,
-  isPersonalClaudeCodeSession,
-  isPinnedPrivateClaudeCodeChat,
-  usesClaudeCodeRoute,
-} from "../../model/claude-code-scope.ts";
+import { claudeCodeRoute } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
 import { isSideChatAnchor } from "../../sessions/side-chat.ts";
 import type { CapabilityClaims } from "../../auth/capability-token.ts";
@@ -285,29 +278,22 @@ async function getSession(ctx: ApiCtx): Promise<void> {
   const found = await app.getSessionForViewer(id, { actorId: viewer }, Object.keys(window).length ? window : undefined);
   if (!found) return sendJson(res, 404, { error: "not_found" });
   if (ctx.actor?.imp) return sendJson(res, 200, found);
-  const scope = personalScope(viewer);
   const session = found.session;
-  const clientSurface = clientSurfaceOf(ctx.req.headers);
-  if (
-    isPinnedPrivateClaudeCodeChat(session, scope) &&
-    (clientSurface !== "browser" || !isPersonalClaudeCodeSession(session, scope))
-  )
-    return sendJson(res, 200, { ...found, session: { ...session, claudeCodeRoute: "unavailable" } });
-  if (
-    !allowsClaudeCode(viewer, viewer, scope, {
+  const route = claudeCodeRoute(
+    tenantOf(ctx).id,
+    viewer,
+    {
       surface: session.surface,
-      clientSurface,
+      clientSurface: clientSurfaceOf(ctx.req.headers),
       origin: { kind: "human" },
       conversation: { kind: session.type, threadRef: session.threadRef },
-    })
-  )
-    return sendJson(res, 200, found);
-  const configured = samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, viewer);
-  const pinned = usesClaudeCodeRoute(session, scope, configured);
-  const pinnedRoute = configured ? "claude-code" : "unavailable";
+    },
+    session,
+  );
+  if (route === "regular") return sendJson(res, 200, found);
   return sendJson(res, 200, {
     ...found,
-    session: { ...session, claudeCodeRoute: pinned ? pinnedRoute : "standard" },
+    session: { ...session, claudeCodeRoute: route === "configured" ? "claude-code" : "unavailable" },
   });
 }
 
