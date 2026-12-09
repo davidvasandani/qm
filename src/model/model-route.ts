@@ -1,3 +1,4 @@
+import type { AnthropicRouteCredential } from "./model-credential-store.ts";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { modelGatewayRequest, type ModelGatewayTransportConfig } from "./provider-endpoints.ts";
 import { usableAnthropicKey } from "./claude-subscription.ts";
@@ -66,7 +67,8 @@ export interface ModelRouteOptions {
   openaiApiKey?: string;
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
-  resolveProviderKeys?: (provider: string) => Promise<ProviderKeys>;
+  resolveProviderKeys?: (provider: string, anthropic?: Promise<AnthropicRouteCredential>) => Promise<ProviderKeys>;
+  resolveAnthropicForRoute?: () => Promise<AnthropicRouteCredential>;
   ownProviders?: (includePending?: boolean) => Promise<ReadonlySet<string>>;
 }
 
@@ -110,8 +112,11 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
         ...(opts.openaiApiKey ? { openai: opts.openaiApiKey } : {}),
         ...(opts.openrouterApiKey ? { openrouter: opts.openrouterApiKey } : {}),
       };
-  const companyKeys = async (provider: string): Promise<ProviderKeys> => {
-    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider)) };
+  const companyKeys = async (
+    provider: string,
+    anthropic?: Promise<AnthropicRouteCredential>,
+  ): Promise<ProviderKeys> => {
+    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider, anthropic)) };
     if (!usableAnthropicKey(keys.anthropic)) delete keys.anthropic;
     return keys;
   };
@@ -130,18 +135,18 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
   const route = async (requestedId: string, personalKeys?: ProviderKeys): Promise<ModelRoute> => {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
-    const [keys, companyTransport] = personalKeys
+    const provider = String(model.provider);
+    const anthropic =
+      !personalKeys && provider === "anthropic" && opts.modelGateway?.models[model.id] && !isGatewayModelId(model.id)
+        ? opts.resolveAnthropicForRoute?.()
+        : undefined;
+    const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
-      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model, model.provider === "anthropic")]);
-    const gateway =
-      !personalKeys &&
-      model.provider === "anthropic" &&
-      !keys.anthropic &&
-      !companyTransport &&
-      opts.modelGateway?.models[model.id] &&
-      !isGatewayModelId(model.id)
-        ? await companyGateway(model, true)
-        : companyTransport;
+      : await Promise.all([
+          companyKeys(provider, anthropic),
+          anthropic?.then(({ preferDirect }) => (preferDirect ? undefined : opts.modelGateway)) ??
+            companyGateway(model),
+        ]);
     return {
       modelId,
       model,

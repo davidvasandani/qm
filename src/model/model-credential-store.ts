@@ -31,8 +31,14 @@ interface ModelCredentialStatus {
   updatedBy?: string;
 }
 
+export interface AnthropicRouteCredential {
+  key: string | null;
+  preferDirect: boolean;
+}
+
 export interface ModelCredentialStore {
   resolve(provider: ModelProvider): Promise<string | null>;
+  resolveAnthropicForRoute(): Promise<AnthropicRouteCredential>;
   backfillLegacyAnthropicCredential(): Promise<boolean>;
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
@@ -78,14 +84,6 @@ export function createModelCredentialStore(input: {
     if (saved?.disabled) return null;
     const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
     const secretEnc = saved?.secretEnc;
-    if (filterLegacy && secretEnc && saved.legacyClaudeSubscription === undefined) {
-      const classified = await classify(saved);
-      return classified?.current.secretEnc === secretEnc &&
-        !classified.current.disabled &&
-        classified.current.legacyClaudeSubscription === false
-        ? (usableAnthropicKey(classified.key, false) ?? null)
-        : null;
-    }
     if (filterLegacy && secretEnc && saved.legacyClaudeSubscription !== false) return null;
     const key = secretEnc ? await secrets.get(secretEnc) : input.fallback?.[provider]?.trim();
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
@@ -134,7 +132,23 @@ export function createModelCredentialStore(input: {
     return check;
   }
 
+  async function resolveAnthropicForRoute(): Promise<AnthropicRouteCredential> {
+    const saved = await record("anthropic");
+    if (!legacyClaudeOAuthEnabled() && saved?.secretEnc && !saved.disabled) {
+      if (saved.legacyClaudeSubscription === undefined) {
+        const classified = await classify(saved);
+        if (classified?.current.secretEnc !== saved.secretEnc || classified.current.disabled)
+          return { key: null, preferDirect: true };
+        if (classified.current.legacyClaudeSubscription) return { key: null, preferDirect: false };
+        return { key: usableAnthropicKey(classified.key, false) ?? null, preferDirect: true };
+      }
+      if (saved.legacyClaudeSubscription) return { key: null, preferDirect: false };
+    }
+    return { key: await resolve("anthropic", saved), preferDirect: !!saved && !saved.disabled };
+  }
+
   return {
+    resolveAnthropicForRoute,
     async classifyPendingAnthropic() {
       if (legacyClaudeOAuthEnabled()) return null;
       const saved = await record("anthropic");
@@ -148,7 +162,9 @@ export function createModelCredentialStore(input: {
       return !!classified && classified.current.secretEnc === saved?.secretEnc;
     },
     async resolve(provider) {
-      return resolve(provider, await record(provider));
+      return provider === "anthropic"
+        ? (await resolveAnthropicForRoute()).key
+        : resolve(provider, await record(provider));
     },
 
     async set(provider, apiKey, updatedBy) {

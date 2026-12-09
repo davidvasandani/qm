@@ -324,6 +324,7 @@ import { createOAuthFlowStore, type OAuthFlowStore } from "./connectors/oauth-fl
 import {
   createCustomProviderStore,
   createModelCredentialStore,
+  type AnthropicRouteCredential,
   type ModelCredentialStore,
 } from "./model/model-credential-store.ts";
 import { refreshChatGPTTokens, refreshClaudeTokens } from "./model/subscription-oauth.ts";
@@ -1463,10 +1464,11 @@ export function buildApp(
     const key = model.provider === "openai" ? await modelCredentials.resolve("openai") : null;
     return createMemoryEmbedder(model, key, await modelRoutes.companyGateway(model), overrides.modelCredentialFetch);
   };
-  const resolveModelProviderKeys = async (provider: string) => {
+  const resolveModelProviderKeys = async (provider: string, resolvedAnthropic?: Promise<AnthropicRouteCredential>) => {
     await refreshModels();
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
-      provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null,
+      resolvedAnthropic?.then(({ key }) => key) ??
+        (provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null),
       modelCredentials.resolve("openai"),
       modelCredentials.resolve("openrouter"),
       customProviders.enabled(),
@@ -1522,10 +1524,13 @@ export function buildApp(
       );
     return token ? { anthropic: token } : {};
   };
-  const resolveCompanyProviderKeys = async (provider: string): Promise<ProviderKeys> => {
+  const resolveCompanyProviderKeys = async (
+    provider: string,
+    anthropic?: Promise<AnthropicRouteCredential>,
+  ): Promise<ProviderKeys> => {
     const [claude, metered, chatgpt] = await Promise.all([
       resolveCompanyClaudeKeys(),
-      resolveModelProviderKeys(provider),
+      resolveModelProviderKeys(provider, anthropic),
       resolveCompanySubscriptionKeys(),
     ]);
     return { ...claude, ...metered, ...chatgpt };
@@ -1546,6 +1551,9 @@ export function buildApp(
     resolveBaseModelId: () => orgBaseModelId() ?? deploymentDefaultModel(),
     ...(configDefault ? { defaultModelId: configDefault } : {}),
     resolveProviderKeys: resolveCompanyProviderKeys,
+    ...(!legacyClaudeOAuthEnabled()
+      ? { resolveAnthropicForRoute: directModelCredentials.resolveAnthropicForRoute }
+      : {}),
     ownProviders: ownModelProviders,
     ...(gatewayTransport ? { modelGateway: gatewayTransport } : {}),
     companyModelId: (id: string) => companyModelId(id, directProviderAvailability),

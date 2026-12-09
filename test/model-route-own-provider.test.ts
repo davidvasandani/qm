@@ -80,3 +80,36 @@ test("provider-specific credential resolution preserves its failure without affe
   assert.ok(models.servable(await models.route(gpt)));
   await assert.rejects(models.route(claude), (error: unknown) => error === unavailable);
 });
+
+test("an Anthropic alias uses the credential resolution result without scanning provider statuses", async () => {
+  for (const [key, preferDirect, billing] of [
+    [null, true, "org_key"],
+    [null, false, "model_gateway"],
+    ["sk-ant-api-metered", true, "org_key"],
+  ] as const) {
+    let reads = 0;
+    const models = createModelRoutes({
+      modelGateway: {
+        url: "http://gateway.invalid",
+        apiKey: "k",
+        apiKeyHeader: "x-api-key",
+        models: { [claude]: claude },
+      },
+      async resolveAnthropicForRoute() {
+        reads++;
+        return { key, preferDirect };
+      },
+      async resolveProviderKeys(_provider, anthropic) {
+        const credential = await anthropic;
+        return credential?.key ? { anthropic: credential.key } : {};
+      },
+      ownProviders: async () => assert.fail("routing reread provider statuses"),
+    });
+    await withTenant(TEST_TENANT, async () => {
+      const route = await models.route(claude);
+      assert.equal(route.billing, billing);
+      assert.equal(Boolean(models.servable(route)), Boolean(key) || !preferDirect);
+      assert.equal(reads, 1);
+    });
+  }
+});
