@@ -35,5 +35,5 @@ Never edit a migration once it has merged; add another. A file that is exactly o
 dropped and rebuilt on the next start. Set `lock_timeout` with `SET LOCAL` when altering a
 busy table.
 
-A migration containing a single `CALL` executes outside the migration transaction.
-Use a restart-safe procedure when a data backfill needs to commit in batches.
+A migration with the `.standalone.sql` suffix executes one argument-free procedure call outside the migration transaction.
+The procedure must be safe to rerun after a crash because QM records the migration after the call completes.

@@ -23,7 +23,11 @@ test("a standalone procedure migration can commit batches and is recorded once",
   const pool = new pg.Pool({ connectionString: databaseUrl });
   const { id, table } = names();
   const procedure = `${table}_backfill`;
-  const migration = definePgMigration({ id, statements: [`CALL ${procedure}()`] });
+  const migration = definePgMigration({ id, standalone: true, statements: [`CALL ${procedure}()`] });
+  assert.throws(
+    () => definePgMigration({ id, standalone: true, statements: [`CALL ${procedure}(); SELECT 1;`] }),
+    /exactly one argument-free procedure call/,
+  );
   try {
     await pool.query(`CREATE TABLE ${table}(value INT NOT NULL)`);
     await pool.query(`CREATE PROCEDURE ${procedure}() LANGUAGE plpgsql AS $$
@@ -32,6 +36,9 @@ test("a standalone procedure migration can commit batches and is recorded once",
         COMMIT;
         INSERT INTO ${table} VALUES (2);
       END $$`);
+    const transactional = definePgMigration({ id, statements: [`CALL ${procedure}()`] });
+    await assert.rejects(applyPgMigrations(pool, [transactional]), /invalid transaction termination/);
+    assert.deepEqual((await pool.query(`SELECT value FROM ${table}`)).rows, []);
     await applyPgMigrations(pool, [migration]);
     await applyPgMigrations(pool, [migration]);
     assert.deepEqual((await pool.query(`SELECT value FROM ${table} ORDER BY value`)).rows, [

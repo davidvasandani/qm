@@ -141,6 +141,7 @@ function pooledDatabaseUrl(connectionString: string): string {
 export const PG_MIGRATIONS_TABLE = "qm_schema_migrations";
 
 export interface PgMigration {
+  standalone?: true;
   id: string;
   statements: readonly string[];
   checksum: string;
@@ -429,7 +430,7 @@ export async function applyPgMigrations(pool: Pool, migrations: readonly PgMigra
         ]);
         continue;
       }
-      if (migration.statements.length === 1 && /^\s*CALL\s/i.test(migration.statements[0]!)) {
+      if (migration.standalone) {
         await client.query(migration.statements[0]!);
         await client.query(`INSERT INTO ${PG_MIGRATIONS_TABLE}(id, checksum) VALUES ($1, $2)`, [
           migration.id,
@@ -492,15 +493,31 @@ export function pgConnectionOptions(connectionString: string, ca = installedCaTr
 
 const DB_DIR = new URL("../../db/", import.meta.url);
 
-export function definePgMigration({ id, statements, replaces }: Omit<PgMigration, "checksum">): PgMigration {
+export function definePgMigration({
+  id,
+  statements,
+  replaces,
+  standalone,
+}: Omit<PgMigration, "checksum">): PgMigration {
   const normalized = statements.map((statement) => statement.trim()).filter(Boolean);
-  return { id, statements: normalized, checksum: pgMigrationChecksum(normalized), ...(replaces ? { replaces } : {}) };
+  const call = /^CALL\s+(?:[a-z_][a-z0-9_]*\.)?[a-z_][a-z0-9_]*\(\s*\)\s*;?$/i;
+  if (standalone && (normalized.length !== 1 || !call.test(normalized[0]!))) {
+    throw new Error(`pg-pool: standalone migration ${id} must contain exactly one argument-free procedure call`);
+  }
+  return {
+    id,
+    statements: normalized,
+    checksum: pgMigrationChecksum(standalone ? ["standalone", ...normalized] : normalized),
+    ...(replaces ? { replaces } : {}),
+    ...(standalone ? { standalone } : {}),
+  };
 }
 
 function sqlMigration(id: string, file: string, replaces?: string): PgMigration {
   return definePgMigration({
     id,
     statements: [readFileSync(new URL(file, DB_DIR), "utf8")],
+    ...(file.endsWith(".standalone.sql") ? { standalone: true } : {}),
     ...(replaces ? { replaces: readFileSync(new URL(replaces, DB_DIR), "utf8").split("\n").filter(Boolean) } : {}),
   });
 }
