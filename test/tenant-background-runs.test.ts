@@ -346,7 +346,11 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     await withTenant(A, async (tenant) => {
       const { run } = await store.runs.enqueue({
         sessionId: thread,
-        request: { ...turn("project message"), conversation: { ...turn("").conversation, threadRef: thread } },
+        request: {
+          ...turn("project message"),
+          conversation: { ...turn("").conversation, threadRef: thread },
+          idempotencyKey: `web:${encodeURIComponent(actor.id)}:${nonce}`,
+        },
         dedupKey: `web:${encodeURIComponent(actor.id)}:${nonce}:project-1730000000000`,
       });
       assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [token]), {

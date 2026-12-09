@@ -193,23 +193,19 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
             ...(context.chargeMeteredScreening && metered ? { chargeAtDispatch: true } : {}),
             recordModelCall: (rec) => {
               const cost = rec.costUsd ?? estimateCostUsd(rec.inputTokens);
-              if (metered && (meteredBudget || context.recordMeteredScopeSpend))
-                recordedCosts.push(
-                  Promise.allSettled([
-                    (meteredBudget?.recordRequired ?? meteredBudget?.record)?.call(
-                      meteredBudget,
-                      tenant,
-                      actorId,
-                      cost,
+              if (metered && context.recordMeteredScopeSpend) {
+                const recorded = context.recordMeteredScopeSpend(rec.inputTokens, cost, rec.outputTokens);
+                if (recorded)
+                  recordedCosts.push(
+                    recorded.then(
+                      () => true,
+                      (error: unknown) => {
+                        reportFailure("orchestrator: record screening budget", error);
+                        return false;
+                      },
                     ),
-                    context.recordMeteredScopeSpend?.(rec.inputTokens, cost, rec.outputTokens),
-                  ]).then((charges) => {
-                    const failed = charges.find((charge) => charge.status === "rejected");
-                    if (failed) reportFailure("orchestrator: record screening budget", failed.reason);
-                    return !failed;
-                  }),
-                );
-              else if (!observe && !context.chargeMeteredScreening) void deps.budget?.record(tenant, actorId, cost);
+                  );
+              } else if (!observe && !context.chargeMeteredScreening) void deps.budget?.record(tenant, actorId, cost);
             },
             ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
           });

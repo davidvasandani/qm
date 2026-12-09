@@ -639,6 +639,7 @@ export interface SessionStore {
     inputTokens: number,
     outputTokens: number,
     costUsd: number,
+    receipt?: { id: string; budget?: { principalId: string; windowMs: number } },
   ): Promise<void>;
 
   scopeSpend?(

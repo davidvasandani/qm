@@ -4761,13 +4761,13 @@ CREATE INDEX run_signals_by_tenant_run ON public.run_signals USING btree (tenant
 
 CREATE INDEX run_signals_by_web_send_key ON public.run_signals USING btree (tenant_id, ((payload #>> '{request,idempotencyKey}'::text[]))) WHERE ((kind = 'steer'::text) AND (dedupe_key IS NOT NULL));
 
-CREATE INDEX runs_original_send_key ON public.runs USING btree (tenant_id, regexp_replace(idempotency_key, ':project-[0-9]+$'::text, ''::text)) WHERE (idempotency_key IS NOT NULL);
-
 CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND public.qm_run_uses_claude_code(request));
 
 CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
 
 CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND public.qm_run_uses_claude_code(request));
+
+CREATE INDEX runs_stored_browser_send_key ON public.runs USING btree (tenant_id, COALESCE(((request)::jsonb ->> 'idempotencyKey'::text), idempotency_key)) WHERE (COALESCE(((request)::jsonb ->> 'idempotencyKey'::text), idempotency_key) IS NOT NULL);
 
 CREATE INDEX scope_metered_check_spend_by_scope_time ON public.scope_metered_check_spend USING btree (tenant_id, scope_id, recorded_at);
 
@@ -6219,6 +6219,7 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-deduplicate-moved-session-spend-days', '6ae3bb3d4f0c18a68a7645ef2dec26a2e9d4000899c33125c92b57746e763fb1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0081-roll-up-metered-check-spend-days', 'd095e9b283b5a3cc7f392e0ce0502c14942ff2c355fe2f27c458d6d205005b82');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-index-original-run-send-key', '10daa3fd94db8cdd2d25c4d8945c364f6970f3e79782386f6d67c6fb0c3872fc');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-replace-original-run-send-key-index', 'f6a40f1d099d986f1175f9b81d9f6b1a5ad0f3ddabee32a85783bbf27053494d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-reconcile-scope-spend-rollup-gap', 'caf576fd27932fc0108805ef492549825c6346c8342acf08622699943eab5b15');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-refresh-completed-scope-spend-after-trigger', '0c2d86140cd561c294bf68783b02020eceddfe6d57f2fea3fd428b6fc8add426');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0084-classify-queued-claude-code-declines', 'f6ff9c85fa9b7364c9e508ea4c23b780cf37a24b988e3c19e0cebec2455a80b6');
@@ -6226,3 +6227,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0085-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0086-backfill-historical-web-chat-routes', '0e9ba6897e1b85b86c3b02c947a16466e08b4fa2db5c230b974399ddb6abc447');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0086-backfill-historical-web-chat-routes.standalone', 'f93772bd0fb7904f8437326913a1fb9515667a26a68c5fe3a2f713f3eb868f08');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0087-remove-historical-web-chat-backfill-procedure', '20ca5b31a91e677ff64c7a5f2eb9cf8aca52e3c595e1ef1dea372c329605f618');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0088-index-stored-browser-send-key', '45c48b77c9ccb4966d6aa52bc2654b938ae8ee5bfcb784d92dd9962637b1430d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0089-retire-inferred-browser-send-key-index', 'd8fc51b6a4aad41fb17426243cc40962a3895f8c6cc4e2da681e3fd27288a6c8');

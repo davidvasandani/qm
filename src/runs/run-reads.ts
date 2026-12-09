@@ -144,7 +144,7 @@ export function createRunReads(
         ),
       );
       const rows = await pg.forTenant(tenant).q(
-        `SELECT id, status, regexp_replace(idempotency_key, ':project-[0-9]+$', '') AS key,
+        `SELECT id, status, COALESCE(request::jsonb->>'idempotencyKey', idempotency_key) AS key,
            CASE WHEN status IN ('done', 'failed') AND NOT qm_run_saved_chat_input(runs)
              AND ((request::jsonb->>'surface' = 'web' AND (status = 'failed' OR result::jsonb->>'status' IN ('refused', 'failed')))
                OR result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent'))
@@ -153,8 +153,9 @@ export function createRunReads(
            result::jsonb->>'reason' AS reason,
            result::jsonb->>'refusalKind' AS "refusalKind"
          FROM runs WHERE tenant_id = $1 AND session_id = $2
-           AND (id = ANY($3::text[]) OR (idempotency_key IS NOT NULL
-             AND regexp_replace(idempotency_key, ':project-[0-9]+$', '') = ANY($5::text[])))
+           AND (id = ANY($3::text[]) OR (
+             COALESCE(request::jsonb->>'idempotencyKey', idempotency_key) IS NOT NULL
+             AND COALESCE(request::jsonb->>'idempotencyKey', idempotency_key) = ANY($5::text[])))
            AND request::jsonb#>>'{actor,id}' = ANY($4::text[])
            AND request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
            AND NOT EXISTS (

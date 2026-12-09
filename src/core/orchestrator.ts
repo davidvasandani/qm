@@ -152,7 +152,7 @@ import { supportsScopeProfile } from "../sandbox/sandbox.ts";
 import { firedByPoll } from "../triggers/run-trigger.ts";
 import { askResolutionEvents } from "../credentials/keychain.ts";
 import { configuredConnectorProviders } from "../credentials/connector-status.ts";
-import { estimateCostUsd } from "../ratelimit/budget.ts";
+import { DEFAULT_BUDGET_WINDOW_MS, estimateCostUsd } from "../ratelimit/budget.ts";
 import { createSpendLimits, spendLimitNote } from "../ratelimit/spend-limits.ts";
 import { CAPABILITY_TTL_MS, isValidCapabilityTimezone, type CapabilityClaims } from "../auth/capability-token.ts";
 import type {
@@ -973,7 +973,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           : undefined;
       const recordMeteredScopeSpend = claudeCode
         ? (tokens: number, cost = estimateCostUsd(tokens), outputTokens = 0) =>
-            deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, outputTokens, cost)
+            deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, outputTokens, cost, {
+              id: randomUUID(),
+              ...(deps.budget
+                ? { budget: { principalId: actor.id, windowMs: deps.budget.windowMs ?? DEFAULT_BUDGET_WINDOW_MS } }
+                : {}),
+            })
         : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",

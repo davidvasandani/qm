@@ -363,7 +363,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             runId: input.runId,
             cancel: signal,
             invokeGateway,
-            ...(deps.budget || recordMeteredScopeSpend
+            ...(recordMeteredScopeSpend
               ? {
                   recordGatewayUsage: async (tokens, usage) => {
                     const model =
@@ -373,12 +373,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                     const cost = model
                       ? estimateCostUsd(tokens, model.cost.input) + estimateCostUsd(output, model.cost.output)
                       : estimateCostUsd(tokens + output);
-                    const charges = await Promise.allSettled([
-                      (deps.budget?.recordRequired ?? deps.budget?.record)?.call(deps.budget, tenant, actorId, cost),
-                      recordMeteredScopeSpend?.(tokens, cost, output),
-                    ]);
-                    const failed = charges.find((charge) => charge.status === "rejected");
-                    if (failed) throw failed.reason;
+                    await recordMeteredScopeSpend(tokens, cost, output);
                   },
                 }
               : {}),

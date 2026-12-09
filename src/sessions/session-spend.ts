@@ -1,3 +1,4 @@
+import { recordBudgetSpend } from "../ratelimit/postgres-budget.ts";
 import { type PgPool, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify } from "../util/text.ts";
 import { reportFailure } from "../util/errors.ts";
@@ -162,17 +163,36 @@ export function createSessionSpend(deps: {
   }
 
   return {
-    async recordMeteredCheckSpend(tenant, scope, inputTokens, outputTokens, costUsd) {
-      await db.forTenant(tenant).q(
-        `INSERT INTO scope_metered_check_spend (tenant_id, recorded_at, scope_id, calls, input_tokens, output_tokens, cost_usd)
+    async recordMeteredCheckSpend(tenant, scope, inputTokens, outputTokens, costUsd, receipt) {
+      const at = now();
+      const dbTenant = db.forTenant(tenant);
+      const sql = `INSERT INTO scope_metered_check_spend (tenant_id, recorded_at, scope_id, calls, input_tokens, output_tokens, cost_usd)
          VALUES ($1, $2, $3, 1, $4, $5, $6)
          ON CONFLICT (tenant_id, recorded_at, scope_id) DO UPDATE SET
            calls = scope_metered_check_spend.calls + 1,
            input_tokens = scope_metered_check_spend.input_tokens + EXCLUDED.input_tokens,
            output_tokens = scope_metered_check_spend.output_tokens + EXCLUDED.output_tokens,
-           cost_usd = scope_metered_check_spend.cost_usd + EXCLUDED.cost_usd`,
-        [tenant.id, now(), scope, Math.ceil(inputTokens), Math.ceil(outputTokens), costUsd],
-      );
+           cost_usd = scope_metered_check_spend.cost_usd + EXCLUDED.cost_usd`;
+      const params = [tenant.id, at, scope, Math.ceil(inputTokens), Math.ceil(outputTokens), costUsd];
+      if (!receipt) {
+        await dbTenant.q(sql, params);
+        return;
+      }
+      const persist = () =>
+        dbTenant.transaction(async (client) => {
+          const key = `metered-check:${receipt.id}`;
+          const claim = await client.query(
+            `INSERT INTO idempotency(tenant_id, id, json)
+           VALUES ($1, $2, jsonb_build_object('key', $2::text, 'at', $3::bigint))
+           ON CONFLICT (tenant_id, id) DO NOTHING RETURNING id`,
+            [tenant.id, key, at],
+          );
+          if (!claim.rowCount) return;
+          await client.query(sql, params);
+          if (receipt.budget)
+            await recordBudgetSpend(client, tenant, receipt.budget.principalId, costUsd, at, receipt.budget.windowMs);
+        });
+      await persist().catch(persist);
     },
 
     async scopeSpend(tenant, scope, range) {

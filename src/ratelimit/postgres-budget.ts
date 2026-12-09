@@ -1,8 +1,26 @@
+import type { PoolClient } from "pg";
 import { createPgPool } from "../persistence/pg-pool.ts";
 import type { Tenant } from "../tenants/context.ts";
 import type { BudgetTracker } from "./budget.ts";
 import { DEFAULT_BUDGET_WINDOW_MS } from "./budget.ts";
 import { reportFailure } from "../util/errors.ts";
+
+export async function recordBudgetSpend(
+  client: PoolClient,
+  tenant: Tenant,
+  principalId: string,
+  costUsd: number,
+  now: number,
+  windowMs: number,
+): Promise<void> {
+  for (const key of [principalId, "@org"]) {
+    await client.query(
+      `WITH ins AS (INSERT INTO budget_spend(tenant_id, principal_id, at, usd) VALUES ($1, $2, $3, $4))
+       DELETE FROM budget_spend WHERE tenant_id = $1 AND principal_id = $2 AND at < $5`,
+      [tenant.id, key, now, costUsd, now - windowMs],
+    );
+  }
+}
 
 export function createPostgresBudgetTracker(
   connectionString: string,
@@ -13,18 +31,6 @@ export function createPostgresBudgetTracker(
   const windowMs = opts.windowMs ?? DEFAULT_BUDGET_WINDOW_MS;
   const orgKey = "@org";
   const pg = createPgPool(connectionString);
-
-  async function recordRequired(tenant: Tenant, principalId: string, costUsd: number, now = Date.now()): Promise<void> {
-    await pg.forTenant(tenant).transaction(async (client) => {
-      for (const key of [principalId, orgKey]) {
-        await client.query(
-          `WITH ins AS (INSERT INTO budget_spend(tenant_id, principal_id, at, usd) VALUES ($1, $2, $3, $4))
-           DELETE FROM budget_spend WHERE tenant_id = $1 AND principal_id = $2 AND at < $5`,
-          [tenant.id, key, now, costUsd, now - windowMs],
-        );
-      }
-    });
-  }
 
   return {
     async check(tenant, principalId, now = Date.now()) {
@@ -42,10 +48,11 @@ export function createPostgresBudgetTracker(
       const orgSpent = Number(orgRows[0]?.spent ?? 0);
       return { allowed: orgSpent < orgLimitUsd, spentUsd: orgSpent, limitUsd: orgLimitUsd };
     },
-    recordRequired,
-    record: (tenant, principalId, costUsd, now) =>
-      recordRequired(tenant, principalId, costUsd, now).catch((error: unknown) =>
-        reportFailure("budget: persist spend", error),
-      ),
+    windowMs,
+    record: (tenant, principalId, costUsd, now = Date.now()) =>
+      pg
+        .forTenant(tenant)
+        .transaction((client) => recordBudgetSpend(client, tenant, principalId, costUsd, now, windowMs))
+        .catch((error: unknown) => reportFailure("budget: persist spend", error)),
   };
 }
