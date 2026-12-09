@@ -1623,22 +1623,28 @@ try {
       const knownModel = resolveModel(rule.model.model);
       assert.ok(knownModel && knownModel.cost.input > 0);
       const spendBeforeReply = await scopeSpend();
+      const budget = built.budget;
+      assert.ok(budget);
+      const checkBudget = budget.check.bind(budget);
+      const countedBudget = t.mock.method(budget, "check", checkBudget);
       subscriptionScreening = true;
-      const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
-      assert.equal(checked.result?.status, "ok");
-      assert.equal(checked.result.reply, "revised reply from CLI");
-      subscriptionScreening = false;
+      try {
+        const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
+        assert.equal(checked.result?.status, "ok");
+        assert.equal(checked.result.reply, "revised reply from CLI");
+        assert.equal(countedBudget.mock.callCount(), 3);
+      } finally {
+        countedBudget.mock.restore();
+        subscriptionScreening = false;
+      }
       const expectedCheckCost = (1_000 * knownModel.cost.input + 2 * knownModel.cost.output) / 1_000_000;
       const charge = (await scopeSpend()) - spendBeforeReply;
       assert.ok(Math.abs(charge - 2 * expectedCheckCost) < 1e-9, `expected priced reply checks, recorded ${charge}`);
       assert.equal((await readFile(authChecks, "utf8")).slice(priorAuthChecks), "check\n");
       subscriptionScreening = true;
-      const budget = built.budget;
-      assert.ok(budget);
-      const checkBudget = budget.check.bind(budget);
       let budgetReads = 0;
       const failedBudget = t.mock.method(budget, "check", async (...args: Parameters<typeof checkBudget>) => {
-        if (++budgetReads === 3) throw new Error("budget store unavailable under lock");
+        if (++budgetReads === 2) throw new Error("budget store unavailable under lock");
         return checkBudget(...args);
       });
       try {

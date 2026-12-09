@@ -466,11 +466,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
       for (;;) {
-        const block = await withAbort(replyCheckBudgetBlock, signal);
-        if (replyCheck.requiresMetered && block) return replyCheckBudgetRefusal(block);
         let verdict: ReplyVerdict | undefined;
         try {
-          verdict = await withAbort(() => replyCheck.check(reply, !block), signal);
+          verdict = await withAbort(() => replyCheck.check(reply), signal);
         } catch (error) {
           if (error instanceof GatewayDecisionBudgetError) return replyCheckBudgetRefusal(error.message);
           throw error;
