@@ -476,6 +476,25 @@ test("pg spend rollup handles unusual usage rows and later writes", { skip }, as
   }
 });
 
+test("historical browser chat keeps its regular route without rewriting the stored row", { skip }, async () => {
+  const store = createPostgresSessionStore(URL!);
+  const thread = "web:route-history:existing";
+  const session = await store.getOrCreateByThread(thread, "dm", personalScope("route-history"), undefined, "web");
+  assert.equal((await store.getByThread(thread))?.claudeCodeChat, undefined);
+  await store.append({ sessionId: session.id }, { kind: "UserMessage", text: "Earlier browser message" });
+  const { default: pg } = await import("pg");
+  const raw = new pg.Pool({ connectionString: URL });
+  try {
+    await raw.query("UPDATE sessions SET claude_code_chat = NULL WHERE id = $1", [session.id]);
+    assert.equal((await store.get(session.id))?.claudeCodeChat, false);
+    assert.equal((await store.getByThread(thread))?.claudeCodeChat, false);
+    const { rows } = await raw.query("SELECT claude_code_chat FROM sessions WHERE id = $1", [session.id]);
+    assert.equal(rows[0]?.claude_code_chat, null);
+  } finally {
+    await raw.end();
+  }
+});
+
 test("scope spend retains clean completed days and accounts for a session moved between scopes", { skip }, async () => {
   const day = 86_400_000;
   const month = Date.UTC(2026, 10, 1);

@@ -51,7 +51,21 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
   }): Promise<Session[]> {
     if (!ids.length && !threadRefs.length) return [];
     return (
-      await q("SELECT * FROM sessions WHERE id = ANY($1::text[]) OR thread_ref = ANY($2::text[])", [ids, threadRefs])
+      await q(
+        `SELECT s.*, CASE WHEN s.claude_code_chat IS NULL AND s.surface = 'web' AND s.type = 'dm' THEN
+          EXISTS (
+            SELECT 1 FROM items i
+            WHERE i.tenant_id = s.tenant_id AND i.session_id = s.id AND i.variant IS NULL
+              AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
+          ) OR EXISTS (
+            SELECT 1 FROM approvals a
+            WHERE a.tenant_id = s.tenant_id AND lower(a.json->>'sessionId') = lower(s.id)
+              AND a.json->>'kind' = 'input'
+              AND COALESCE(a.json#>>'{request,model}', '') NOT IN ('claude-code', 'claude-code:auto')
+          ) ELSE false END AS legacy_web_chat
+         FROM sessions s WHERE s.id = ANY($1::text[]) OR s.thread_ref = ANY($2::text[])`,
+        [ids, threadRefs],
+      )
     ).map(rowToSession);
   }
 

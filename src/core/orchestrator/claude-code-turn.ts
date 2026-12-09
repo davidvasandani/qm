@@ -329,15 +329,15 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       if (capBlock) return capBlock;
       if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
     };
-    const invokeGateway: InvokeGatewayDecision = (invoke) => {
+    const invokeGateway: InvokeGatewayDecision = (invoke, decisionSignal) => {
       const check = async () => {
-        signal.throwIfAborted();
-        const blocked = await gatewayBlock();
+        decisionSignal.throwIfAborted();
+        const blocked = await withAbort(gatewayBlock, decisionSignal);
         if (blocked) throw new GatewayDecisionBudgetError(blocked);
-        signal.throwIfAborted();
+        decisionSignal.throwIfAborted();
         return invoke();
       };
-      return serialMeteredCheck ? serialMeteredCheck(check, signal) : check();
+      return serialMeteredCheck ? serialMeteredCheck(check, decisionSignal) : check();
     };
     const replyCheck = await withAbort(
       async () =>

@@ -194,6 +194,7 @@ const ask = (
   model: { provider: string; model: string },
   recordGatewayUsage?: RecordGatewayDecisionUsage,
   invokeGateway?: InvokeGatewayDecision,
+  signal = new AbortController().signal,
 ) =>
   backend
     .choose({
@@ -201,7 +202,7 @@ const ask = (
       questions: { decision: { question: "q?", options: { yes: "a", no: "b" } } },
       state: "s",
       model,
-      signal: new AbortController().signal,
+      signal,
       recordGatewayUsage,
       invokeGateway,
     })
@@ -256,13 +257,15 @@ test("decision dispatch checks a gateway budget against the selected endpoint", 
     credential: async () => ({ host: "decision.example", enabled: true, headers: { authorization: "Bearer stub" } }),
     fetch: fetchImpl,
   });
-  const block = async () => {
+  const decisionDeadline = AbortSignal.timeout(500);
+  const block: InvokeGatewayDecision = async (_invoke, signal) => {
+    assert.equal(signal, decisionDeadline);
     throw new GatewayDecisionBudgetError("cap reached");
   };
   const model = { provider: provider.id, model: "decision-model" };
-  assert.deepEqual(await ask(backend, model, undefined, block), { yes: 1, no: 0 });
+  assert.deepEqual(await ask(backend, model, undefined, block, decisionDeadline), { yes: 1, no: 0 });
   provider = { id: provider.id, protocol: provider.protocol };
-  await assert.rejects(ask(backend, model, undefined, block), GatewayDecisionBudgetError);
+  await assert.rejects(ask(backend, model, undefined, block, decisionDeadline), GatewayDecisionBudgetError);
   await assert.rejects(
     ask(
       backend,

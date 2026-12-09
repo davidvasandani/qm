@@ -6172,6 +6172,7 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-keep-historical-web-chat-routes-on-read', 'f6a40f1d099d986f1175f9b81d9f6b1a5ad0f3ddabee32a85783bbf27053494d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-authorize-cli-queue-expiry', '5323d692dbf18b4c277a558492eaebd6523a92e98c36a9d0d93ce4e4a099535d');

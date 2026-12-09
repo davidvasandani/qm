@@ -60,7 +60,11 @@ export function rowToSession(r: Record<string, unknown>): Session {
     ...(r.bot_work === true ? { botWork: true as const } : {}),
     ...(r.ephemeral === true ? { ephemeral: true as const } : {}),
     ...(r.fire_and_forget === true ? { fireAndForget: true as const } : {}),
-    ...(typeof r.claude_code_chat === "boolean" ? { claudeCodeChat: r.claude_code_chat } : {}),
+    ...(typeof r.claude_code_chat === "boolean"
+      ? { claudeCodeChat: r.claude_code_chat }
+      : r.legacy_web_chat === true
+        ? { claudeCodeChat: false }
+        : {}),
     ...((r.slack_binding as { author?: unknown } | null)?.author
       ? { surfaceBinding: r.slack_binding as Session["surfaceBinding"] }
       : {}),

@@ -236,7 +236,8 @@ export function createDecisionBackend(opts: {
         if (!outcome.ok) throw outcome.error;
         return outcome.body;
       };
-      const body = !provider.baseUrl && invokeGateway ? await invokeGateway(requestDecision) : await requestDecision();
+      const body =
+        !provider.baseUrl && invokeGateway ? await invokeGateway(requestDecision, signal) : await requestDecision();
       const answers = wire.answers(body);
       return Object.fromEntries(
         keys.map((k) => {
