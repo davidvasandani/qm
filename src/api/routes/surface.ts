@@ -25,7 +25,7 @@ import { sessionSharingRoutes } from "./session-sharing.ts";
 import { sessionParticipantRoutes } from "./session-participants.ts";
 import { SHARE_ERROR_STATUS } from "./sharing.ts";
 import type { Grant, ScopeId, Session } from "../../types.ts";
-import { parseScopeId, personalScope, scopeId as makeScopeId } from "../../types.ts";
+import { parseScopeId, scopeId as makeScopeId } from "../../types.ts";
 import type { Skill, SkillResolution } from "../../skills/skill-store.ts";
 import type { ItemKind } from "../../sessions/items-schema.ts";
 import { compactItem } from "../../sessions/items.ts";
