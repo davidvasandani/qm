@@ -595,6 +595,22 @@ try {
   assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
   const standard = await post("alice", { threadRef }).then(waitFor);
   assert.equal(isClaudeCodeModel(standard.request.model), false);
+  const heldLegacyThread = claimThread();
+  const heldLegacy = await built.sessions.getOrCreateByThread(
+    heldLegacyThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  assert.equal(await routeFor("alice", heldLegacyThread), "claude-code");
+  await built.approvals.put("legacy-standard-held", {
+    sessionId: heldLegacy.id,
+    command: "security-screen",
+    kind: "input",
+    blocksInput: true,
+  });
+  assert.equal(await routeFor("alice", heldLegacyThread), null);
   const legacyThread = `web:alice:${randomUUID()}`;
   const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
   await built.sessions.append(

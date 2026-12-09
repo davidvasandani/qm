@@ -26,11 +26,20 @@ CREATE TRIGGER sessions_pin_standard_web_chat_route
         AND NEW.messages > COALESCE(OLD.messages, 0))
   EXECUTE FUNCTION public.pin_standard_web_chat_route();
 
-UPDATE public.sessions s
-SET claude_code_chat = false
-WHERE s.claude_code_chat IS NULL AND s.surface = 'web' AND s.type = 'dm'
-  AND EXISTS (
-    SELECT 1 FROM public.items i
-    WHERE i.tenant_id = s.tenant_id AND i.session_id = s.id AND i.variant IS NULL
-      AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
-  );
+CREATE FUNCTION public.pin_standard_web_chat_approval_route() RETURNS trigger
+    LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      UPDATE public.sessions SET claude_code_chat = false
+        WHERE tenant_id = NEW.tenant_id AND id = NEW.json->>'sessionId'
+          AND claude_code_chat IS NULL AND surface = 'web' AND type = 'dm';
+      RETURN NULL;
+    END;
+    $$;
+
+CREATE TRIGGER approvals_pin_standard_web_chat_route
+  AFTER INSERT OR UPDATE OF json ON public.approvals
+  FOR EACH ROW
+  WHEN (NEW.json->>'kind' = 'input'
+    AND COALESCE(NEW.json#>>'{request,model}', '') NOT IN ('claude-code', 'claude-code:auto'))
+  EXECUTE FUNCTION public.pin_standard_web_chat_approval_route();

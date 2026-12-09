@@ -1495,6 +1495,18 @@ CREATE FUNCTION public.pending_delivery_heads(text[]) RETURNS TABLE(tenant_id uu
              FROM deliveries
             WHERE delivered_at IS NULL AND expired_at IS NULL AND NOT shadow AND destination->>'type' = ANY($1) AND tenant_id IN (SELECT qm_serving_tenants()) $_$;
 
+CREATE FUNCTION public.pin_standard_web_chat_approval_route() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      UPDATE public.sessions SET claude_code_chat = false
+        WHERE tenant_id = NEW.tenant_id AND id = NEW.json->>'sessionId'
+          AND claude_code_chat IS NULL AND surface = 'web' AND type = 'dm';
+      RETURN NULL;
+    END;
+    $$;
+
 CREATE FUNCTION public.pin_standard_web_chat_route() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'public', 'pg_temp'
@@ -4638,6 +4650,8 @@ CREATE TRIGGER app_hosts_sync AFTER INSERT OR UPDATE OF json ON public.deploymen
 
 CREATE TRIGGER app_hosts_sync AFTER UPDATE OF settings ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.qm_sync_tenant_app_hosts();
 
+CREATE TRIGGER approvals_pin_standard_web_chat_route AFTER INSERT OR UPDATE OF json ON public.approvals FOR EACH ROW WHEN ((((new.json ->> 'kind'::text) = 'input'::text) AND (COALESCE((new.json #>> '{request,model}'::text[]), ''::text) <> ALL (ARRAY['claude-code'::text, 'claude-code:auto'::text])))) EXECUTE FUNCTION public.pin_standard_web_chat_approval_route();
+
 CREATE TRIGGER blobs_immutable BEFORE DELETE OR UPDATE ON public.blobs FOR EACH ROW EXECUTE FUNCTION public.forbid_mutation();
 
 CREATE TRIGGER blobs_no_truncate BEFORE TRUNCATE ON public.blobs FOR EACH STATEMENT EXECUTE FUNCTION public.forbid_mutation();
@@ -5892,6 +5906,7 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '0b35939b090c76b9d402cd8d5d1971e90b0a9cd04716fcbaa3acaacf13ca25e1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', '7734d3dcbf11e022f30ef857d4d50566c71f1747d4f7db1a037bbe2f4607005c');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-backfill-standard-web-chat-route', 'c8390bc9ddf7d4cbce4f9804d70cb1678e5f24e7eb421cd88d7ef6a447ce0d73');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-pin-routes-during-rolling-upgrade', '98c4c272a507943986ac791933fd71ce3057bcc84412cef1fe4cdc2cbd4251e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
