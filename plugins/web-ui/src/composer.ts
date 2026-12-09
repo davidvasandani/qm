@@ -1706,6 +1706,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const text = wired(typed);
     const staged = composerState.attachments;
     const generated = generatedDraft;
+    const ephemeral = ctx.chat.state.ephemeral;
     if ((!text && !staged.length) || !threadRef) return;
     clearActiveDraft();
     composerState.draft = "";
@@ -1716,7 +1717,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const { uploaded, skipped } = await uploadAttachments(staged);
     const stillHere = (): boolean => ctx.chat.state.threadRef === threadRef;
     const restoreQueueDraft = (note: string): void => {
-      if (stillHere()) return restoreStagedOnFailure(typed, sendable, note);
+      if (stillHere()) {
+        const retryFiles = [...uploaded.map(recoveredAttachment), ...sendable.filter((a) => transientIds.has(a.id))];
+        restoreStagedOnFailure(typed, retryFiles, note);
+        persistDraft(true);
+        return;
+      }
+      if (ephemeral) return;
       const merged = [...new Set([typed, storedDraft(threadRef)].filter(Boolean))].join("\n");
       const refs = [
         ...new Map(
