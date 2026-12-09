@@ -162,6 +162,13 @@ CREATE FUNCTION public.claim_available_runs(now bigint) RETURNS TABLE(tenant_id 
     $_$;
 
 CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT * FROM public.claim_available_runs($1, $2, NULL::bigint)
+    $_$;
+
+CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$
@@ -176,6 +183,7 @@ CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETU
       UNION ALL
       (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
         WHERE candidate.tenant_id=$2 AND qm_run_uses_claude_code(candidate.request)
+          AND ($3 IS NULL OR candidate.created_at > $3)
           AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
       LIMIT 1
     $_$;
@@ -1423,6 +1431,13 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RET
     $_$;
 
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT * FROM public.claim_waiting_runs($1, $2, $3, NULL::bigint)
+    $_$;
+
+CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid, claude_created_after bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$ WITH eligible AS NOT MATERIALIZED (
@@ -1436,6 +1451,7 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, cla
     UNION ALL
     (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
       WHERE candidate.tenant_id=$3 AND qm_run_uses_claude_code(candidate.request)
+        AND ($4 IS NULL OR candidate.created_at > $4)
         AND (SELECT qm_claude_code_slot_available($3, true)) LIMIT 1)
     LIMIT 1 $_$;
 
@@ -6090,3 +6106,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0066-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0067-reap-pending-discarded-ephemeral-runs', 'f0dbc9515143c60132d5a8fdc5ce9734621591c5fcb2fe7f6b4508dcc9c6102e');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0068-limit-discarded-run-sweep-to-serving-tenants', 'bdf01e7073bbb66a3b5bcdfade1b6b89df1f74209fc5ba25d5dcf405991ab37a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0069-respect-claude-code-queue-expiry', '54f97aa72709bef96b11cad5bc9f91444bb2324ad8ff8ad2045ba6a5147701db');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-ignore-expired-claude-code-probe-candidates', '97ec79564c933ed604fef98c11c225ed7fceeb7d36b129e1f58e88b80b758ccc');

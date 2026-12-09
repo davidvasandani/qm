@@ -53,7 +53,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     ]);
 
   it("workers skip expired Claude Code work before the reaper settles it", async () => {
-    const maxAgeMs = 60_000;
+    const maxAgeMs = 60_000.5;
     const claimant = createPostgresRunStore(db.appDatabaseUrl, {
       claudeCodeTenant: A,
       claudeCodeMaxAgeMs: maxAgeMs,
@@ -67,7 +67,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         ]),
       );
       await db.owner.q("UPDATE runs SET created_at = $1 WHERE id = ANY($2::text[])", [
-        Date.now() - maxAgeMs - 1_000,
+        Math.floor(Date.now() - maxAgeMs - 1_000),
         [expired.run.id, regular.run.id],
       ]);
       assert.equal(await withTenant(A, () => claimant.runs.claimById(expired.run.id, "targeted", 60_000)), null);
@@ -77,6 +77,13 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
         assert.equal((await claimant.runs.get(expired.run.id))?.status, "pending");
         for (const run of claimed) await claimant.runs.complete(run.id, run.leaseToken!, { status: "silent" });
       });
+      const now = Date.now();
+      assert.equal(await claimant.runs.personWaiting(now), false);
+      assert.deepEqual(await withTenant(A, () => claimant.runs.personWaitingIn(["expired-cli"], now)), new Set());
+      assert.deepEqual(
+        await db.owner.q("SELECT * FROM claim_available_runs($1,$2,$3)", [now, A, Math.floor(now - maxAgeMs)]),
+        [],
+      );
       await claimant.runs.reapExpired({ maxAgeMs });
       await withTenant(A, async () => {
         assert.equal((await claimant.runs.get(expired.run.id))?.result?.refusalKind, "claude_code_expired");

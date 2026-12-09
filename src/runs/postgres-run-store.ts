@@ -30,6 +30,7 @@ const claimable = (now: string, behindRunning = false) =>
    AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, ${now}, ${behindRunning}))`;
 
 const FENCE_HOLD_MS = 600_000;
+const runAgeCutoff = (now: number, maxAgeMs: number): number => Math.floor(now - maxAgeMs);
 
 export function createPostgresRunStore(
   connectionString: string,
@@ -44,7 +45,7 @@ export function createPostgresRunStore(
   const claudeCodeTenant = opts?.claudeCodeTenant ?? null;
   const claudeCodeMaxAgeMs = opts?.claudeCodeMaxAgeMs;
   const claudeCreatedAfter = (now: number): number | null =>
-    claudeCodeTenant && claudeCodeMaxAgeMs !== undefined ? Math.floor(now - claudeCodeMaxAgeMs) : null;
+    claudeCodeTenant && claudeCodeMaxAgeMs !== undefined ? runAgeCutoff(now, claudeCodeMaxAgeMs) : null;
   const privacy = opts?.privacy;
 
   const pg = createPgPool(connectionString);
@@ -54,7 +55,13 @@ export function createPostgresRunStore(
     const { rows } = await q("SELECT * FROM runs WHERE id = $1", [id]);
     return rows[0] ? rowToRun(rows[0]) : null;
   }
-  const { close: closeWatch, ...watch } = createRunWatch(connectionString, pg, getRun, claudeCodeTenant);
+  const { close: closeWatch, ...watch } = createRunWatch(
+    connectionString,
+    pg,
+    getRun,
+    claudeCodeTenant,
+    claudeCreatedAfter,
+  );
   function loaded(claim: () => Promise<ClaimedRow[]>): Promise<Run[]> {
     return claimThenLoad(claim, async (ids) =>
       (await q("SELECT * FROM runs WHERE id = ANY($1)", [ids])).rows.map(rowToRun),
@@ -211,15 +218,24 @@ export function createPostgresRunStore(
     },
     claimById: async (runId, workerId, ttlMs) => (await claim(workerId, ttlMs, { runId }))[0] ?? null,
     async personWaiting(createdBefore) {
-      return (await claimRows(pg, "claim_waiting_runs", [createdBefore, Date.now(), claudeCodeTenant])).length > 0;
+      const now = Date.now();
+      const waiting = await claimRows(pg, "claim_waiting_runs", [
+        createdBefore,
+        now,
+        claudeCodeTenant,
+        claudeCreatedAfter(now),
+      ]);
+      return waiting.length > 0;
     },
     async personWaitingIn(sessionIds, createdBefore) {
+      const now = Date.now();
       const { rows } = await q(
         `SELECT DISTINCT candidate.session_id FROM runs candidate WHERE candidate.session_id = ANY($1::text[])
            AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}
            AND (NOT qm_run_uses_claude_code(candidate.request) OR
-             (candidate.tenant_id=$4::uuid AND qm_claude_code_slot_available(candidate.tenant_id, true)))`,
-        [sessionIds, createdBefore, Date.now(), claudeCodeTenant],
+             (candidate.tenant_id=$4::uuid AND ($5::bigint IS NULL OR candidate.created_at > $5)
+               AND qm_claude_code_slot_available(candidate.tenant_id, true)))`,
+        [sessionIds, createdBefore, now, claudeCodeTenant, claudeCreatedAfter(now)],
       );
       return new Set(rows.map((row) => row.session_id as string));
     },
@@ -448,7 +464,7 @@ export function createPostgresRunStore(
       };
       await claimThenBind(() => claimRows(pg, "claim_expired_runs", [now]), reap);
       if (opts?.maxAgeMs !== undefined) {
-        const cutoff = now - opts.maxAgeMs;
+        const cutoff = runAgeCutoff(now, opts.maxAgeMs);
         const expired = await claimThenLoad(
           () => claimRows(pg, "claim_claude_code_expiry_candidates", [cutoff]),
           async (ids, tenant) =>
