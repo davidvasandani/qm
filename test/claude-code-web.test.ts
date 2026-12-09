@@ -738,6 +738,7 @@ try {
   assert.equal(hiddenSend.status, 202);
   const hiddenRunId = ((await hiddenSend.json()) as { runId: string }).runId;
   assert.equal(await built.sessions.getByThread(queuedHidden), null);
+  const hiddenRun = (await built.runs.get(hiddenRunId))!;
   await built.signals.send(hiddenRunId, {
     kind: "steer",
     text: "late Private follow-up",
@@ -755,6 +756,9 @@ try {
   });
   assert.deepEqual(await hiddenCleanup.json(), { deleted: true });
   assert.equal(await built.runs.get(hiddenRunId), null);
+  assert.deepEqual(await built.app.steerRun(hiddenRun, { kind: "steer", text: "stale steer after discard" }), {
+    sent: false,
+  });
   await built.app.replayOrphanedRunSignals(hiddenRunId, testTenant);
   assert.deepEqual(await built.signals.pending(hiddenRunId), []);
   assert.equal(await built.runs.activeForThread(queuedHidden), null);

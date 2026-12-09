@@ -167,7 +167,8 @@ export function createSessionParticipants(
       where.push(
         `NOT EXISTS (SELECT 1 FROM pinned_sessions ps WHERE ps.tenant_id = ${TENANT} AND ps.scope_id = ${param(ownScope)} AND ps.session_id = p.session_id)`,
       );
-    if (query.excludeClaudeCode) where.push("s.claude_code_chat IS DISTINCT FROM true");
+    if (query.claudeCodeRoute === "regular") where.push("s.claude_code_chat = false");
+    if (query.claudeCodeRoute === "not-pinned") where.push("s.claude_code_chat IS DISTINCT FROM true");
     if (query.surface !== undefined) where.push(`s.surface = ${param(query.surface)}`);
     if (query.scopeId !== undefined) where.push(`s.scope_id = ${param(query.scopeId)}`);
     if (query.sessionIds !== undefined) where.push(`p.session_id = ANY(${param([...query.sessionIds])}::text[])`);

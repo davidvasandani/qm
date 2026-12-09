@@ -2,7 +2,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { Agent } from "@earendil-works/pi-agent-core";
-import { queueTurn } from "../src/core-bridge.ts";
+import { fetchMe, queueTurn } from "../src/core-bridge.ts";
 import { primeDesktopName } from "../src/desktop-computer.ts";
 
 const MODEL = { id: "m", api: "anthropic", provider: "anthropic" } as unknown as Model<Api>;
@@ -56,4 +56,17 @@ test("a Mac's desktop app names the machine alongside its window id on every tur
       ["Ada's Mac Studio", "string"],
     ],
   );
+});
+
+test("browser /me keeps embed boot a simple request while desktop declares its surface", async () => {
+  const headers: Array<string | null> = [];
+  globalThis.fetch = async (_input, init) => {
+    headers.push(new Headers(init?.headers).get("x-qm-client"));
+    return Response.json({});
+  };
+  (globalThis as { window?: unknown }).window = new EventTarget();
+  await fetchMe();
+  (globalThis as { window?: unknown }).window = { qmDesktop: { platform: "linux" } };
+  await fetchMe();
+  assert.deepEqual(headers, [null, "desktop"]);
 });

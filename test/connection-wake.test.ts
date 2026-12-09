@@ -29,9 +29,12 @@ function harness(recent: string[]) {
     },
     sessions: {
       getForParticipant: async (id: string) => (known[id] ?? null) as Session | null,
-      listParticipantPage: async (_principal: string, query: { excludeClaudeCode?: boolean }) => ({
+      listParticipantPage: async (_principal: string, query: { claudeCodeRoute?: "regular" | "not-pinned" }) => ({
         sessions: recent
-          .filter((threadRef) => !query.excludeClaudeCode || threadRef !== known.pinned?.threadRef)
+          .filter((threadRef) => {
+            if (query.claudeCodeRoute === "regular") return threadRef === "web:U1:regular";
+            return threadRef !== known.pinned?.threadRef;
+          })
           .map((threadRef) => ({ threadRef }) as Session),
         next: null,
       }),
@@ -77,4 +80,28 @@ test("a connector follow-up uses a regular thread even when it originated from a
     sessionId: "pinned",
   });
   assert.equal(wake.conversation.threadRef, "web:U1:regular");
+});
+
+test("the profile owner’s connector follow-up skips chats that can still select Claude Code", async (t) => {
+  const values = {
+    CLAUDE_CODE_BIN: "/tmp/claude",
+    CLAUDE_CODE_HOME: "/tmp/profile",
+    CLAUDE_CODE_OWNER: "U1",
+    CLAUDE_CODE_TENANT: testTenant.id,
+  };
+  const previous = { ...process.env };
+  Object.assign(process.env, values);
+  t.after(() => {
+    for (const key of Object.keys(values)) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  const followUp = await harness(["web:U1:unpinned", "web:U1:regular"]).next({
+    principal: "U1",
+    connector: "Google",
+    linkId: "oauth:regular-only",
+    sessionId: "mine",
+  });
+  assert.equal(followUp.conversation.threadRef, "web:U1:regular");
 });

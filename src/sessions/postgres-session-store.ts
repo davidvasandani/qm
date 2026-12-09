@@ -126,7 +126,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
           ...(surface ? { surface } : {}),
         };
         const rows = await read(
-          "INSERT INTO sessions(id, type, scope_id, thread_ref, created_at, channel_name, surface, last_activity, messages, turns, origin, origin_id, ephemeral, fire_and_forget) VALUES ($1,$2,$3,$4,$5,$6,$7,$5,0,0,$8,$9,$10,$11) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET surface = COALESCE(sessions.surface, EXCLUDED.surface) RETURNING *",
+          "INSERT INTO sessions(id, type, scope_id, thread_ref, created_at, channel_name, surface, last_activity, messages, turns, origin, origin_id, ephemeral, fire_and_forget, claude_code_chat) VALUES ($1,$2,$3,$4,$5,$6,$7,$5,0,0,$8,$9,$10,$11,$12) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET surface = COALESCE(sessions.surface, EXCLUDED.surface) RETURNING *",
           [
             session.id,
             session.type,
@@ -139,6 +139,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             cronIdOf(threadRef),
             facts?.ephemeral === true,
             facts?.fireAndForget === true,
+            facts?.claudeCodeChat ?? null,
           ],
         );
         return heal(rows[0]!);

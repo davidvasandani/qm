@@ -46,7 +46,7 @@ import {
 import { selfReadAudience } from "../auth/self-read-audience.ts";
 import { isSharedRoomSession, sessionVisibleTo } from "../sessions/session-rows.ts";
 import { filterSessionsByParticipants } from "../sessions/session-participants.ts";
-import type { SessionSearchRoom } from "../sessions/session-store.ts";
+import { ephemeralDiscardLockKey, type SessionSearchRoom } from "../sessions/session-store.ts";
 import { UNLISTED_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
 import {
   createCanReadScope,
@@ -1377,14 +1377,26 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     if (!matched || "mismatch" in matched) return matched;
     return resolveSteerOutcome(matched.runId, { dedupeKey });
   }
+  async function withLiveHiddenRun<T>(run: Run, send: () => Promise<T>): Promise<T | undefined> {
+    if (!run.request.ephemeral) return send();
+    const threadRef = run.request.conversation.threadRef;
+    return inTenant(run.tenantId, (tenant) =>
+      deps.advisoryLock.withLock(ephemeralDiscardLockKey(tenant.id, threadRef), async () => {
+        if (!(await deps.runs.get(run.id)) || (await deps.sessions.wasEphemeralDiscarded(tenant, threadRef))) return;
+        return send();
+      }),
+    );
+  }
   async function steerRun(run: Run, sent: RunSignal, queuedRunId?: string): Promise<SteerResult> {
     const request = sent.request;
     const signal = request?.origin
       ? { ...sent, request: { ...request, origin: withMessageId(request.origin, isSessionTurn(request)) } }
       : sent;
-    const signalId = queuedRunId
-      ? await deps.runs.steerQueued(queuedRunId, run.id, signal, deps.signals!)
-      : await deps.signals!.send(run.id, signal);
+    const signalId = await withLiveHiddenRun(run, () =>
+      queuedRunId
+        ? deps.runs.steerQueued(queuedRunId, run.id, signal, deps.signals!)
+        : deps.signals!.send(run.id, signal),
+    );
     if (signalId) return resolveSteerOutcome(run.id, { id: signalId });
     if (signal.dedupeKey) {
       const prior = await resolveDedupedSteer(signal.dedupeKey, run.sessionId);
@@ -1614,6 +1626,7 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     ownedSignalRun,
     resolveSteeredSignal,
     resolveDedupedSteer,
+    withLiveHiddenRun,
     replayOrphanedRunSignals,
     steerRun,
   };

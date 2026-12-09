@@ -4,6 +4,8 @@ import type { SessionStore } from "../sessions/session-store.ts";
 import { buildEventWakeEnvelope } from "../wake/wake-envelope.ts";
 import { scopeId, type TurnRequest, type TurnResult } from "../types.ts";
 import type { Tenant } from "../tenants/context.ts";
+import { claudeCodeForTenant } from "../config.ts";
+import { samePerson } from "../directory/person.ts";
 import { reportFailureAs } from "../util/errors.ts";
 
 interface NewConnection {
@@ -44,16 +46,22 @@ export function createConnectionWake(
     run: (request: TurnRequest, tenant: Tenant) => Promise<TurnResult>;
   },
 ): ConnectionWake {
-  const conversation = async (principal: string, sessionId: string | null): Promise<string> => {
+  const conversation = async (tenant: Tenant, principal: string, sessionId: string | null): Promise<string> => {
     const home = scopeId("personal", principal);
     const from = sessionId ? await deps.sessions.getForParticipant(sessionId, principal) : null;
-    if (from?.scopeId === home && !from.parentSessionId && from.surface === "web" && !from.claudeCodeChat)
+    const requiresRegularPin = samePerson(claudeCodeForTenant(tenant.id)?.owner, principal);
+    if (
+      from?.scopeId === home &&
+      !from.parentSessionId &&
+      from.surface === "web" &&
+      (requiresRegularPin ? from.claudeCodeChat === false : from.claudeCodeChat !== true)
+    )
       return from.threadRef;
     const page = await deps.sessions.listParticipantPage(principal, {
       limit: 1,
       surface: "web",
       scopeId: home,
-      excludeClaudeCode: true,
+      claudeCodeRoute: requiresRegularPin ? "regular" : "not-pinned",
     });
     if (page.sessions[0]) return page.sessions[0].threadRef;
     const created = await deps.sessions.getOrCreateByThread(
@@ -62,12 +70,13 @@ export function createConnectionWake(
       home,
       undefined,
       "web",
+      { claudeCodeChat: false },
     );
     await deps.sessions.addParticipant(created.id, principal);
     return created.threadRef;
   };
   return (connection, tenant) =>
-    void conversation(connection.principal, connection.sessionId ?? null)
+    void conversation(tenant, connection.principal, connection.sessionId ?? null)
       .then((threadRef) =>
         runTrigger(
           { ...deps, run: (request) => deps.run(request, tenant) },

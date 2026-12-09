@@ -233,7 +233,7 @@ export interface DistinctScope {
 }
 
 export interface ParticipantPageQuery {
-  excludeClaudeCode?: boolean;
+  claudeCodeRoute?: "regular" | "not-pinned";
   limit: number;
   before?: { activity: number; id: string };
   archived?: boolean;
@@ -444,6 +444,7 @@ export interface SessionScreeningState {
 }
 
 interface SessionFacts {
+  claudeCodeChat?: false;
   surfaceBinding?: Session["surfaceBinding"];
   context?: SpawnMeta;
   ephemeral?: true;

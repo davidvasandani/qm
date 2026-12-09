@@ -1095,7 +1095,7 @@ function fetchForClient(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export function fetchMe(): Promise<Response> {
-  return fetchForClient("/me");
+  return webClientSurface() === "desktop" ? fetchForClient("/me") : webFetch(withBase("/me"));
 }
 
 export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {

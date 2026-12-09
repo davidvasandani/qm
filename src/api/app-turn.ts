@@ -106,6 +106,7 @@ export function createTurnMethods(
     ownedSignalRun,
     resolveSteeredSignal,
     resolveDedupedSteer,
+    withLiveHiddenRun,
     replayOrphanedRunSignals,
     steerRun,
   } = h;
@@ -674,13 +675,15 @@ export function createTurnMethods(
           const steerDedupeKey = redeliveryKey ?? dedupKey;
           const routedRunId = await withCurrentProjectRoster(async () => {
             if (route.kind === "steer") {
-              signalId = await deps.signals!.send(target.id, {
-                kind: "steer",
-                ...(req.text ? { text: req.text } : {}),
-                ts: steerTs,
-                request: { ...req, origin },
-                ...(steerDedupeKey ? { dedupeKey: steerDedupeKey } : {}),
-              });
+              signalId = await withLiveHiddenRun(target, () =>
+                deps.signals!.send(target.id, {
+                  kind: "steer",
+                  ...(req.text ? { text: req.text } : {}),
+                  ts: steerTs,
+                  request: { ...req, origin },
+                  ...(steerDedupeKey ? { dedupeKey: steerDedupeKey } : {}),
+                }),
+              );
             }
             return target.id;
           });
@@ -832,17 +835,20 @@ export function createTurnMethods(
     async getApproval(requestId, viewer) {
       const record = await deps.approvals?.get(requestId);
       if (!record || !(await approvalRecordIsCurrent(record))) return null;
-      if (viewer) {
-        const session = await deps.sessions.get(record.sessionId);
-        if (!session || !(await approvalVisibleToViewer(session, viewer, record))) return null;
-      }
+      const session = viewer ? await deps.sessions.get(record.sessionId) : undefined;
+      if (viewer && (!session || !(await approvalVisibleToViewer(session, viewer, record)))) return null;
       const {
         call: _call,
         classifiedAttachments: _classifiedAttachments,
         allowedInputBy: _allowedInputBy,
         ...view
       } = record;
-      return { requestId, ...view, ...executesOnApprove(record) };
+      return {
+        requestId,
+        ...view,
+        ...(session?.ephemeral && view.request ? { request: { ...view.request, ephemeral: true } } : {}),
+        ...executesOnApprove(record),
+      };
     },
 
     async listSessionApprovals(sessionId, viewer) {
