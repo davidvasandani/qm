@@ -562,12 +562,18 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     );
   }
 
+  function needsNewChatForRegularModel(): boolean {
+    const { sessionId, agent, forkSession } = ctx.chat.state;
+    return Boolean(sessionId || agent?.state.messages.length || forkSession?.claudeCodeChat);
+  }
+
+  function regularChatButtonLabel(): string {
+    if (!needsNewChatForRegularModel()) return "Use a regular model";
+    return ctx.chat.state.ephemeral ? "Discard and start a new Hidden Chat with a regular model" : "Start regular chat";
+  }
+
   function openRegularChat(): void {
-    if (
-      ctx.chat.state.sessionId ||
-      ctx.chat.state.agent?.state.messages.length ||
-      ctx.chat.state.forkSession?.claudeCodeChat
-    ) {
+    if (needsNewChatForRegularModel()) {
       const { draft, attachments } = composerState;
       const ephemeral = ctx.chat.state.ephemeral;
       const thread = ephemeral ? ctx.chat.newTemporaryChat() : ctx.chat.newChat(undefined, undefined, false);
@@ -819,9 +825,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
-        <button type="button" @click=${openRegularChat}>
-          ${ctx.chat.state.ephemeral ? "Use a regular model" : "Start regular chat"}
-        </button>
+        <button type="button" @click=${openRegularChat}>${regularChatButtonLabel()}</button>
         ${ctx.chat
           .activePendingApprovals()
           .map(
@@ -910,9 +914,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const runtimeControls =
       selectedModel === claudeCodeOption
         ? html`<span>${claudeCodeOption.label}</span>
-            <button type="button" @click=${openRegularChat}>
-              ${ctx.chat.state.sessionId && !ctx.chat.state.ephemeral ? "Start regular chat" : "Use a regular model"}
-            </button>`
+            <button type="button" @click=${openRegularChat}>${regularChatButtonLabel()}</button>`
         : modelPicker.render(agent, selectedModel, inputBlocked, routed);
     return html`
       <form

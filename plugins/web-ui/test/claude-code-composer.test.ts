@@ -691,7 +691,7 @@ test("switching a started Hidden Chat to the regular model carries its draft onl
     conversation.composer.state.draft = "Keep this private draft";
     conversation.redraw();
     const switchModel = Array.from(conversation.state.host?.querySelectorAll("button") ?? []).find(
-      (button) => button.textContent?.trim() === "Use a regular model",
+      (button) => button.textContent?.trim() === "Discard and start a new Hidden Chat with a regular model",
     );
     assert.ok(switchModel);
     switchModel.click();

@@ -27,7 +27,7 @@ type Dispatch = (start: () => Promise<void>) => Promise<void>;
 
 const CLAUDE_CODE_SUPERVISOR = `
   const { spawn } = require("node:child_process");
-  const { rmSync, writeFileSync } = require("node:fs");
+  const { rmSync, writeFileSync, writeSync } = require("node:fs");
   const { dirname, join } = require("node:path");
   const [bin, ...args] = process.argv.slice(1);
   const cwd = process.cwd();
@@ -38,7 +38,8 @@ const CLAUDE_CODE_SUPERVISOR = `
       process.chdir(dirname(cwd));
       rmSync(cwd, { recursive: true, force: true });
     } catch (error) {
-      if (process.connected) process.send?.({ cleanupError: error.code });
+      const code = typeof error.code === "string" && /^[A-Z][A-Z0-9_]+$/.test(error.code) ? error.code : "UNKNOWN";
+      try { writeSync(4, "[claude-code] supervisor could not remove its working directory (" + code + ")\\n"); } catch {}
     }
     if (finished) return;
     if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
@@ -111,7 +112,7 @@ async function invoke(
           cwd,
           env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
           detached: processGroup,
-          stdio: ["pipe", "pipe", "pipe", "ipc"],
+          stdio: ["pipe", "pipe", "pipe", "ipc", process.stderr],
         });
         const { stdin, stdout, stderr: stderrStream } = child;
         let stopped = false;
@@ -158,7 +159,6 @@ async function invoke(
             spawnError?: unknown;
             signal?: unknown;
             setupError?: unknown;
-            cleanupError?: unknown;
           } | null;
           if (diagnostic?.started && !stopped) {
             stdin!.end(prompt);
@@ -167,10 +167,6 @@ async function invoke(
           cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
           cliSignal ??= validatedErrorCode(diagnostic?.signal);
           setupError ??= validatedErrorCode(diagnostic?.setupError);
-          if (diagnostic?.cleanupError)
-            console.warn("[claude-code] could not remove the supervisor working directory", {
-              code: validatedErrorCode(diagnostic.cleanupError) ?? "UNKNOWN",
-            });
         });
         function recordLine(part: string, end: boolean) {
           lineBytes += Buffer.byteLength(part);
