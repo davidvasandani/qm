@@ -498,7 +498,6 @@ CREATE FUNCTION public.claim_ephemeral_discard_prune_candidates(cutoff bigint, l
     AS $_$
         SELECT d.tenant_id, d.thread_ref FROM ephemeral_chat_discards d
         WHERE d.discarded_at < $1
-          AND d.tenant_id IN (SELECT qm_serving_tenants())
           AND (SELECT has_table_privilege(
             COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
             'public.ephemeral_chat_discards', 'SELECT'
@@ -6273,3 +6272,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0090-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0091-select-hidden-chat-expiry-and-discards-separately', '784a814223108d9253d6f30c6e66c7f0bb2275fe241e8a15b780b1703ce4b159');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0092-expire-old-discards-for-parked-tenants', '51524568de6a9cb17ebb23eaefa15767082f33d1ad9394c05eca7358a06cf1f4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0093-expire-discarded-ephemeral-runs-for-parked-tenants', '8c2631196d9d0ec79dab7f43d10093662ce95d50361852439c63fc314de7ad00');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0094-prune-expired-discard-receipts-for-parked-tenants', '267876c496d991d49269369beab53d8b0d10f2dfdc72e84823e97ce10f1916e2');

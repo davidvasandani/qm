@@ -918,7 +918,9 @@ export function createChatSurface(
       drawActiveChat(agent);
     }
     const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-    const promise = api<{ model: "claude-code" | null; available?: false; pinned?: true }>(`/api/turn?${query}`)
+    const promise = api<{ model: "claude-code" | null; available?: false; pinned?: true }>(`/api/turn?${query}`, {
+      signal: AbortSignal.timeout(15_000),
+    })
       .then(({ model, available, pinned }) => {
         if (agent !== chatState.agent || claudeCodeLookup?.promise !== promise) return;
         if (regularChat) {

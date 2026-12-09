@@ -3,8 +3,10 @@ import test from "node:test";
 import { harness, runtimeConfig, SESSION, settle } from "./deep-link-boot-fixture.ts";
 
 for (const regularModels of [false, true]) {
-  test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
+  test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async (t) => {
     let routeUnavailable = true;
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    if (!regularModels) t.mock.method(AbortSignal, "timeout", (ms: number) => timeout(ms === 15_000 ? 20 : ms));
     let submitted: { model?: string; expectedChatRoute?: string } | undefined;
     const h = await harness({
       path: "/",
@@ -25,6 +27,14 @@ for (const regularModels of [false, true]) {
             : Response.json({ error: "Unavailable" }, { status: 503 });
         if (path.startsWith("/api/turn?")) {
           if (routeUnavailable) {
+            if (!regularModels) {
+              const signal = init?.signal;
+              assert.ok(signal);
+              return new Promise<Response>((_resolve, reject) => {
+                if (signal.aborted) reject(signal.reason);
+                else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              });
+            }
             return Response.json({ error: "Route lookup unavailable" }, { status: 503 });
           }
           return Response.json({ model: "claude-code" });

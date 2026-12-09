@@ -167,6 +167,12 @@ test("the Hidden Chat reaper removes parked discarded runs past retention", { sk
   assert.equal(await sessions.reapDiscardedEphemeralRuns(2, 10), 2);
   const remaining = await owner.query("SELECT session_id FROM runs WHERE session_id LIKE 'discarded:%'");
   assert.deepEqual(remaining.rows, [{ session_id: leasedRef }]);
+  assert.equal(await sessions.reapExpiredEphemeralDiscards(2, 10), 2);
+  await withTenant(parked, async (tenant) => {
+    assert.equal(await sessions.wasEphemeralDiscarded(tenant, parkedRef), false);
+    assert.equal(await sessions.wasEphemeralDiscarded(tenant, expiredRef), false);
+    assert.equal(await sessions.wasEphemeralDiscarded(tenant, leasedRef), true);
+  });
 });
 
 test("discarded Hidden Chat transcripts wait for serving or the retention cutoff", { skip }, async () => {
