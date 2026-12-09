@@ -338,7 +338,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         status: "refused",
         sessionId: session.id,
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
-        reason: "This message exceeds the Claude Code context budget or 512 KiB request limit.",
+        reason: claudeCode.brokerStdin
+          ? "This message exceeds the Claude Code context budget or 512 KiB request limit."
+          : "This message exceeds the Claude Code context budget.",
       };
     if (historyUnavailable)
       return {

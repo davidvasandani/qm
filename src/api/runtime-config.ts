@@ -328,14 +328,19 @@ export async function turnModelRefusal(
   let runtime: RuntimeChoice;
   let pickerModels: string[];
   try {
-    runtime = await resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
-    if (resolveModel(runtime.modelId)?.provider === "anthropic" && !providers?.anthropic)
-      providers = (await deps.modelCredentials?.availability(true)) ?? providers;
+    const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
+    const checkedProviders = resolved.then(async (choice) =>
+      resolveModel(choice.modelId)?.provider === "anthropic" && !providers?.anthropic
+        ? ((await deps.modelCredentials?.availability(true)) ?? providers)
+        : providers,
+    );
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
-      availability: async () => providers!,
+      availability: async (needsAnthropic?: boolean) =>
+        (needsAnthropic && !providers?.anthropic ? await checkedProviders : providers)!,
     };
-    ({ models: pickerModels } = await runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope));
+    const picker = runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope);
+    [runtime, { models: pickerModels }, providers] = await Promise.all([resolved, picker, checkedProviders]);
   } catch (error) {
     swallow("turn: runtime resolution", error);
     return `I couldn't set up that runtime choice — ${GENERIC_FAILURE_CLAUSE}`;
