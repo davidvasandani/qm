@@ -62,9 +62,32 @@ test("an allowlisted origin's preflight for a chat route is answered without a s
   assert.equal(r.headers.get("vary"), "Origin");
 });
 
+test("an allowlisted origin can reserve and discard Hidden Chat with its session", async () => {
+  const cookie = sessionCookie("U1");
+  for (const method of ["POST", "DELETE"]) {
+    const path = "/api/ephemeral";
+    const grant = await preflight(path, EMBEDDER, method);
+    assert.equal(grant.status, 204);
+    assert.equal(grant.headers.get("access-control-allow-origin"), EMBEDDER);
+    assert.equal(grant.headers.get("access-control-allow-credentials"), "true");
+    assert.equal(grant.headers.get("access-control-allow-methods"), method);
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers: { cookie, origin: EMBEDDER, "content-type": "application/json" },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("access-control-allow-origin"), EMBEDDER);
+    const hit = (await response.json()) as CoreHit;
+    assert.equal(hit.url, path);
+    assert.equal(hit.cookie, cookie);
+  }
+});
+
 test("a preflight from an unlisted origin, or for a route outside the chat API, gets no CORS grant", async () => {
   for (const r of [
     await preflight("/api/turn", STRANGER),
+    await preflight("/api/ephemeral", STRANGER),
+    await preflight("/api/ephemeral", EMBEDDER, "PUT"),
     await preflight("/api/memory", EMBEDDER, "PUT"),
     await preflight("/auth/logout", EMBEDDER),
     await preflight("/settings/users", EMBEDDER, "GET"),

@@ -797,7 +797,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   const crossOrigin = prepareCors(req, res, pathname, API_ALLOWED_ORIGINS.origins);
-  if (crossOrigin && method === "OPTIONS") return answerPreflight(res);
+  if (crossOrigin && method === "OPTIONS") return answerPreflight(req, res);
 
   const brokerPath = brokerRouteFor(method, pathname);
   const reauthentication =

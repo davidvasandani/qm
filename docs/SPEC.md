@@ -37,7 +37,7 @@ The ones most often assumed: Slack; app connections, which work only where a [Co
 
 **Models.** Agents have a single tool catalog; their turns are fulfilled by Pi, which calls into the model catalog, the canonical source for model varieties, effort levels, speed multipliers, and their prices. A particular selection of those variables fulfilling a turn is called the _runtime_.
 
-The Mini-1 deployment's owner-only [Claude Code personal browser chat](./model-gateway.md#claude-code-personal-browser-chat) is a text-only exception. Its turns use the official Claude Code executable and the service's dedicated subscription profile. QM disables CLI tools and retains its own run queue, chat transcript, and configured input screening.
+The optional owner-only [Claude Code personal browser chat](./model-gateway.md#claude-code-personal-browser-chat) is a text-only exception. Its turns use the official Claude Code executable and the service's dedicated subscription profile. QM disables CLI tools and retains its own run queue, chat transcript, and configured input screening.
 
 **Scopes.** The original model was one OpenClaw per-person or per-channel. That means isolated compute, memory, files, crons, and apps. Breaking through that isolation requires an explicit and auditable _grant_.
 

@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const ALLOWED_METHODS = "GET, POST";
 const ALLOWED_HEADERS = "content-type";
 const EXPOSED_HEADERS = "content-disposition";
 const PREFLIGHT_MAX_AGE_S = 600;
@@ -11,6 +10,8 @@ const CHAT_API_ROUTES: ReadonlyArray<{ method: string; re: RegExp }> = [
   { method: "GET", re: /^\/me$/ },
   { method: "GET", re: /^\/api\/turn$/ },
   { method: "POST", re: /^\/api\/turn$/ },
+  { method: "POST", re: /^\/api\/ephemeral$/ },
+  { method: "DELETE", re: /^\/api\/ephemeral$/ },
   { method: "GET", re: /^\/api\/runs\/active$/ },
   { method: "GET", re: new RegExp(`^/api/runs/${ID}$`) },
   { method: "GET", re: new RegExp(`^/api/runs/${ID}/events$`) },
@@ -73,9 +74,9 @@ export function prepareCors(
   return origin;
 }
 
-export function answerPreflight(res: ServerResponse): void {
+export function answerPreflight(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(204, {
-    "access-control-allow-methods": ALLOWED_METHODS,
+    "access-control-allow-methods": String(req.headers["access-control-request-method"] ?? ""),
     "access-control-allow-headers": ALLOWED_HEADERS,
     "access-control-max-age": String(PREFLIGHT_MAX_AGE_S),
     "cache-control": "no-store",
