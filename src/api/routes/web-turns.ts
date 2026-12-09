@@ -486,6 +486,11 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
   if (!threadRef || !ownsWebThread(threadRef, user)) return sendJson(ctx.res, 403, { error: "forbidden" });
   const result = await ctx.app.deleteEphemeralSession(tenantOf(ctx), threadRef, user);
+  if (!result.deleted && result.reason === "rate_limited")
+    return sendJson(ctx.res, 429, {
+      error: "rate_limited",
+      message: "Too many unstarted Hidden Chats were discarded.",
+    });
   return sendJson(ctx.res, 200, result);
 }
 

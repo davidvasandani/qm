@@ -2899,7 +2899,8 @@ CREATE TABLE public.environments (
 CREATE TABLE public.ephemeral_chat_discards (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
     thread_ref text NOT NULL,
-    discarded_at bigint NOT NULL
+    discarded_at bigint NOT NULL,
+    unstarted_owner text
 );
 
 CREATE TABLE public.error_events (
@@ -4494,6 +4495,8 @@ CREATE INDEX environment_attachments_by_env ON public.environment_attachments US
 
 CREATE INDEX ephemeral_chat_discards_by_age ON public.ephemeral_chat_discards USING btree (discarded_at);
 
+CREATE INDEX ephemeral_chat_discards_by_unstarted_owner ON public.ephemeral_chat_discards USING btree (tenant_id, unstarted_owner) WHERE (unstarted_owner IS NOT NULL);
+
 CREATE INDEX error_events_by_scope_ts ON public.error_events USING btree (scope_label, ts DESC);
 
 CREATE INDEX error_events_by_session_ts ON public.error_events USING btree (session_id, ts DESC);
@@ -6042,3 +6045,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0058-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0059-index-run-signal-cleanup', '4a17279416a9d61f941991ef7b866cb5771733568333cf7f9dfa199d3e3867f7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0060-retire-preview-maintenance-functions', 'c9d8e01d77537fa77f4f55d3673f7427cd55b2479dbb9c24296fec25e396cf22');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0061-authorize-claude-code-run-claims', '633d027f91ca1c3bd77cfb8c8b52ff504b618e3b0c5bb4d82ab0dc335d8c9b23');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0062-track-unstarted-ephemeral-discards', '2e381d7dfd6250c0aa3c73b9fe2036ca8100dba155ac1b81d1200df55d16c83d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0063-index-unstarted-ephemeral-discards', '4ba7dbb78648eaf42abe7e24d36805864c8c2994c11cb6ab0ad8e7f3882e965b');

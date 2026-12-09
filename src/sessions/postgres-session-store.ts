@@ -528,12 +528,29 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return claimRows(db, "claim_expired_ephemeral_sessions", [cutoff, limit, afterId]);
     },
 
-    async recordEphemeralDiscard(tenant, threadRef) {
-      await db.forTenant(tenant).q(
-        `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
-         ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
-        [tenant.id, threadRef, now()],
-      );
+    async recordEphemeralDiscard(tenant, threadRef, unstartedOwner) {
+      return db.forTenant(tenant).transaction(async (client) => {
+        if (unstartedOwner)
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            JSON.stringify(["unstarted-ephemeral-discard", tenant.id, unstartedOwner]),
+          ]);
+        const result = await client.query(
+          `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
+           SELECT $1, $2, $3, $4::text
+           WHERE $4::text IS NULL
+             OR EXISTS (SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2)
+             OR NOT EXISTS (
+               SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND unstarted_owner = $4
+               OFFSET 99 LIMIT 1
+             )
+           ON CONFLICT (tenant_id, thread_ref) DO UPDATE
+             SET discarded_at = CASE WHEN excluded.unstarted_owner IS NULL
+               THEN excluded.discarded_at ELSE ephemeral_chat_discards.discarded_at END
+           RETURNING thread_ref`,
+          [tenant.id, threadRef, now(), unstartedOwner ?? null],
+        );
+        return Boolean(result.rowCount);
+      });
     },
 
     async wasEphemeralDiscarded(tenant, threadRef) {

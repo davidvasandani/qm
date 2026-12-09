@@ -32,7 +32,7 @@ import { supportsProcessSessions } from "../sandbox/sandbox.ts";
 import { ProcessSessionGoneError } from "../sandbox/exec-process-session.ts";
 import { cronIsActive, cronTiedTo } from "../cron/cron-store.ts";
 import { cronRef, deployRef, encodeRef, fileRef, parseRef, skillRef } from "../acl/resource-ref.ts";
-import { ownsWebThread, personIds, personKey, samePerson } from "../directory/person.ts";
+import { canonicalPerson, ownsWebThread, personIds, personKey, samePerson } from "../directory/person.ts";
 import { AdminError } from "../admin/admin-service.ts";
 import { swallowAs } from "../util/errors.ts";
 import { waitForNoRunningRun, type Run } from "../runs/run-store.ts";
@@ -1625,10 +1625,11 @@ export function createSessionMethods(
       const stopping = await deps.advisoryLock.withLock(key, async () => {
         const session = await deps.sessions.getByThread(threadRef);
         if (session && (!session.ephemeral || !(await sessionForViewer(session.id, principalId)))) return null;
-        await deps.sessions.recordEphemeralDiscard(tenant, threadRef);
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
+        const unstartedOwner = session || active.length ? undefined : canonicalPerson(principalId);
+        if (!(await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner))) return "rate_limited";
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id))) continue;
@@ -1637,6 +1638,7 @@ export function createSessionMethods(
         return active.length > 0;
       });
       if (stopping == null) return { deleted: false, reason: "not_found" };
+      if (stopping === "rate_limited") return { deleted: false, reason: "rate_limited" };
       if (stopping)
         await waitForNoRunningRun(deps.runs, threadRef, 5_000).catch((err: unknown) =>
           reportFailure("ephemeral.delete.wait", err),
