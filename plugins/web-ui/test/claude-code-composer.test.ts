@@ -612,3 +612,48 @@ test("a new chat does not inherit another chat's awaiting draft", async () => {
     await h.close();
   }
 });
+
+test("reopening checks submission before restoring the draft and retries with its original key", async () => {
+  const nonce = "94df0c34-9fe7-4b60-989a-66d16d64560a";
+  const token = `send:${nonce}`;
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const lookup = Promise.withResolvers<Response>();
+  let submitted: string | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path.startsWith("/api/runs/active?") && path.includes(nonce)) return lookup.promise;
+      if (path === "/api/turn") {
+        submitted = (JSON.parse(String(init?.body)) as { idempotencyKey?: string }).idempotencyKey;
+        return Response.json({ status: "silent" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    localStorage.setItem(
+      "web-ui:drafts",
+      JSON.stringify([[session.threadRef, "Retained message", null, null, null, null, token]]),
+    );
+    const conversation = h.visibleConversation();
+    conversation.newChat(undefined, session.threadRef);
+    await settle(() => h.requests.some((path) => path.includes(nonce)));
+    assert.ok(h.requests.some((path) => path.includes(nonce)));
+    assert.equal(conversation.composer.state.draft, "");
+    lookup.resolve(Response.json({ runId: null, run: null, recovery: { drafts: [], settled: [], missing: [token] } }));
+    await settle(() => conversation.composer.state.draft === "Retained message");
+    assert.equal(conversation.composer.state.draft, "Retained message");
+    await conversation.composer.submit();
+    assert.equal(submitted, nonce);
+  } finally {
+    lookup.resolve(Response.json({ runId: null, run: null }));
+    await h.close();
+  }
+});

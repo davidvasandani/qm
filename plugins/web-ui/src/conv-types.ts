@@ -165,6 +165,7 @@ export interface ComposerSurface {
     token?: string,
   ): boolean;
   settleQueuedSend(token: string): void;
+  restoreUnmatchedSend(token: string): void;
   loadRecoveredAttachments(attachments: CoreAttachment[]): void;
   composerApprovalPanel(
     approvals: PendingApproval[],

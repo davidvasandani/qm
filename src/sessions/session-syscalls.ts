@@ -1,3 +1,4 @@
+import { isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isAgentReply, type Item, proseText } from "./items.ts";
 import { isSessionTurn, sessionTurnOrigin } from "../core/turn-origin.ts";
 import type { ScopePinResult } from "../api/app-types.ts";
@@ -1185,7 +1186,7 @@ export function createSessionSyscalls(deps: SessionSyscallDeps): SessionSyscalls
                 };
               if (deps.authorize && !(await deps.authorize(target, caller)))
                 return { ok: false, message: "you no longer have access to the target session" };
-              if (target.claudeCodeChat === true)
+              if (isPinnedPrivateClaudeCodeChat(target, target.scopeId))
                 return {
                   ok: false,
                   message: "Claude Code personal chats only accept messages from their owner in the browser.",

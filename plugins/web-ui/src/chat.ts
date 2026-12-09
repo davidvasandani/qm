@@ -756,9 +756,10 @@ export function createChatSurface(
     chatState.rememberedSessionId = ephemeral ? null : sessionId;
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
-    ctx.composer.state.draft = ephemeral ? "" : storedDraft(threadRef);
-    if (!ephemeral) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));
-    if (restoredGeneratedDraft && !ctx.composer.state.draft)
+    const awaitingAdmission = !ephemeral && !!draftSubmission(threadRef);
+    ctx.composer.state.draft = ephemeral || awaitingAdmission ? "" : storedDraft(threadRef);
+    if (!ephemeral && !awaitingAdmission) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));
+    if (restoredGeneratedDraft && !awaitingAdmission && !ctx.composer.state.draft)
       ctx.composer.state.error =
         "This generated prompt could not be saved because browser storage was full. Open the original action to generate it again.";
     syncLocation();
@@ -1332,6 +1333,8 @@ export function createChatSurface(
 
   function trackedQueueIds(threadRef: string): string[] {
     const stored = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
+    const submission = !chatState.ephemeral ? draftSubmission(threadRef) : undefined;
+    if (submission) stored.push(submission);
     if (!stored.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return [];
     return [...new Set([...stored, ...ctx.composer.queuedRunsFor(threadRef).map((run) => run.runId)])];
   }
@@ -1361,6 +1364,7 @@ export function createChatSurface(
     for (const id of active.recovery?.settled ?? []) {
       if (!unsaved.has(id)) ctx.composer.settleQueuedSend(id);
     }
+    for (const id of active.recovery?.missing ?? []) ctx.composer.restoreUnmatchedSend(id);
     if (
       !chatState.ephemeral &&
       (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")

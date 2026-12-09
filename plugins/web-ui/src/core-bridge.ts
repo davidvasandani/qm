@@ -1487,11 +1487,16 @@ function sendKeyOf(message: unknown): string | undefined {
 
 export type RetainSubmittedDraft = (token: string, attachments: CoreAttachment[]) => () => void;
 
-export function userSendMessage(text: string, attachments?: unknown[], retained?: RetainSubmittedDraft): AgentMessage {
+export function userSendMessage(
+  text: string,
+  attachments?: unknown[],
+  retained?: RetainSubmittedDraft,
+  idempotencyKey = mintSendKey(),
+): AgentMessage {
   const base = attachments?.length
     ? { role: "user-with-attachments", content: text, attachments, timestamp: Date.now() }
     : { role: "user", content: text, timestamp: Date.now() };
-  return { ...base, idempotencyKey: mintSendKey(), ...(retained ? { retained } : {}) } as unknown as AgentMessage;
+  return { ...base, idempotencyKey, ...(retained ? { retained } : {}) } as unknown as AgentMessage;
 }
 
 async function drive(
