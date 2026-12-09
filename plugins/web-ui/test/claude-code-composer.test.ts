@@ -442,12 +442,17 @@ test("a direct agent prompt waits for the owner route", async () => {
 
 test("a saved Claude Code chat remains pinned when its profile is disabled", async () => {
   const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "unavailable" as const };
+  let stop: unknown;
   const h = await harness({
     path: "/",
     listSessions: [session],
     session,
-    api(path) {
+    api(path, init) {
       if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
+      if (path === "/api/turn") {
+        stop = JSON.parse(String(init?.body));
+        return Response.json({ status: "silent", stopped: true });
+      }
       return undefined;
     },
   });
@@ -459,6 +464,11 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     await settle(() => host?.textContent?.includes("Claude Code is unavailable") === true);
     assert.match(host?.textContent ?? "", /Claude Code is unavailable/);
     assert.equal(host?.querySelector("textarea"), null);
+    const button = [...(host?.querySelectorAll("button") ?? [])].find((el) => el.textContent?.trim() === "Stop");
+    assert.ok(button);
+    button.click();
+    await settle(() => stop !== undefined);
+    assert.deepEqual(stop, { threadRef: session.threadRef, scopeId: session.scopeId, text: "stop" });
     assert.ok(!h.requests.some((path) => path.startsWith("/api/turn?")));
   } finally {
     await h.close();
@@ -673,14 +683,20 @@ test("reopening checks submission before restoring the draft and retries with it
 });
 
 test("switching a started Hidden Chat to the regular model carries its draft only in memory", async () => {
+  const retry = Promise.withResolvers<Response>();
+  let discards = 0;
   const h = await harness({
     path: "/",
     listSessions: [],
-    api(path) {
+    api(path, init) {
       if (path === "/me")
         return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
       if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
       if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path.startsWith("/api/ephemeral?") && init?.method === "DELETE") {
+        if (++discards === 1) return Response.json({ error: "Try again" }, { status: 503 });
+        return retry.promise;
+      }
       return undefined;
     },
   });
@@ -698,12 +714,27 @@ test("switching a started Hidden Chat to the regular model carries its draft onl
     );
     assert.ok(switchModel);
     switchModel.click();
+    assert.equal(conversation.state.threadRef, original);
+    const retryButton = () =>
+      [...(conversation.state.host?.querySelectorAll("button") ?? [])].find(
+        (button) => button.textContent?.trim() === "Retry discard",
+      );
+    await settle(() => !!retryButton());
+    assert.ok(retryButton());
+    assert.equal(conversation.state.threadRef, original);
+    retryButton()!.click();
+    await settle(() => discards === 2);
+    assert.equal(discards, 2);
+    assert.equal(conversation.state.threadRef, original);
+    retry.resolve(Response.json({ deleted: true }));
+    await settle(() => conversation.state.threadRef !== original);
     assert.notEqual(conversation.state.threadRef, original);
     assert.equal(conversation.state.ephemeral, true);
     assert.equal(conversation.state.claudeCodeRoute, "standard");
     assert.equal(conversation.composer.state.draft, "Keep this private draft");
     assert.doesNotMatch(localStorage.getItem("web-ui:drafts") ?? "", /Keep this private draft/);
   } finally {
+    retry.resolve(Response.json({ deleted: true }));
     await h.close();
   }
 });

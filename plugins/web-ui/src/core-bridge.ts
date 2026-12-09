@@ -1325,6 +1325,14 @@ export async function queueTurn(
   };
 }
 
+export async function stopUnavailableChat(threadRef: string, scopeId: string | null): Promise<void> {
+  await api("/api/turn", {
+    method: "POST",
+    signal: AbortSignal.timeout(RUN_REQUEST_TIMEOUT_MS),
+    body: JSON.stringify({ threadRef, scopeId, text: "stop" }),
+  });
+}
+
 export async function editQueuedRun(runId: string, text: string, expectedText: string): Promise<void> {
   await api(runPath(runId, "/input"), { method: "PATCH", body: JSON.stringify({ text, expectedText }) });
 }

@@ -1648,16 +1648,18 @@ export function createSessionMethods(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
         if (
-          session ||
-          active.length ||
-          (await deps.sessions.hasEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))) ||
-          (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)))
+          !session &&
+          !active.length &&
+          !(await deps.sessions.hasEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))) &&
+          !(await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId))) &&
+          !(await deps.sessions.wasEphemeralDiscarded(tenant, threadRef))
         )
-          await deps.sessions.recordEphemeralDiscardAndAbort(
-            tenant,
-            threadRef,
-            session ? undefined : personIds(principalId),
-          );
+          return null;
+        await deps.sessions.recordEphemeralDiscardAndAbort(
+          tenant,
+          threadRef,
+          session ? undefined : personIds(principalId),
+        );
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id, { purgeSignals: true }))) continue;

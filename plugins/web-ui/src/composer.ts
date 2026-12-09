@@ -53,6 +53,7 @@ import {
   alwaysSteer,
   botRouting,
   switchedDefault,
+  stopUnavailableChat,
 } from "./core-bridge";
 import { approvalCall, approvalHeading } from "./approval-call";
 import { approvalCard, approvalReceipt, type ApprovalReceipt } from "./approval-card";
@@ -583,17 +584,39 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function openRegularChat(): void {
-    if (needsNewChatForRegularModel()) {
-      const { draft, attachments } = composerState;
-      const ephemeral = ctx.chat.state.ephemeral;
+    if (!needsNewChatForRegularModel()) {
+      ctx.chat.useRegularChat();
+      return;
+    }
+    const { draft, attachments } = composerState;
+    const { agent, ephemeral } = ctx.chat.state;
+    const open = () => {
       const thread = ephemeral ? ctx.chat.newTemporaryChat() : ctx.chat.newChat(undefined, undefined, false);
       composerState.draft = draft;
       composerState.attachments = attachments;
       if (!ephemeral) saveDraft(thread, draft, false, true, recoveredRefs(attachments));
       ctx.chat.useRegularChat({ carryDraft: false });
-      return;
+    };
+    if (ephemeral && agent) void ctx.chat.restoreHiddenChat(agent, open);
+    else open();
+  }
+
+  let stoppingUnavailable: Agent | undefined;
+
+  async function stopWithoutModel(agent: Agent): Promise<void> {
+    const { threadRef, scopeId } = ctx.chat.state;
+    if (!threadRef || stoppingUnavailable === agent) return;
+    stoppingUnavailable = agent;
+    composerState.error = "";
+    ctx.chat.drawActiveChat(agent);
+    try {
+      await stopUnavailableChat(threadRef, scopeId);
+    } catch {
+      if (agent === ctx.chat.state.agent) composerState.error = "Could not request stop. Try again.";
+    } finally {
+      if (stoppingUnavailable === agent) stoppingUnavailable = undefined;
+      if (agent === ctx.chat.state.agent) ctx.chat.drawActiveChat(agent);
     }
-    ctx.chat.useRegularChat();
   }
 
   function currentModelOption(): ModelOption | undefined {
@@ -842,6 +865,17 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
         ${composerState.error ? html`<p class="composer-error" role="alert">${composerState.error}</p>` : nothing}
+        ${
+          ctx.chat.state.sessionId
+            ? html`<button
+                type="button"
+                ?disabled=${stoppingUnavailable === agent}
+                @click=${() => void stopWithoutModel(agent)}
+              >
+                ${stoppingUnavailable === agent ? "Stopping…" : "Stop"}
+              </button>`
+            : nothing
+        }
         <button type="button" @click=${openRegularChat}>${regularChatButtonLabel()}</button>
         ${ctx.chat
           .activePendingApprovals()

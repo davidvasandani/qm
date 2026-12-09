@@ -1072,16 +1072,32 @@ try {
   );
   assert.equal(await routeFor("alice", legacyThread), null);
   assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
+  const oldWorkerThread = claimThread();
+  const oldWorkerSession = await built.sessions.getOrCreateByThread(
+    oldWorkerThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  assert.equal(await routeFor("alice", oldWorkerThread), "claude-code");
   const pool = createPgPool(config.databaseUrl!);
   try {
     await pool.forTenant(testTenant).transaction(async (client) => {
-      await client.query("UPDATE sessions SET claude_code_chat = NULL, messages = 0 WHERE id = $1", [legacy.id]);
-      await client.query("UPDATE sessions SET messages = 1 WHERE id = $1", [legacy.id]);
+      await client.query(
+        `WITH inserted AS (
+           INSERT INTO items (tenant_id, session_id, seq, kind, body, created_at)
+           VALUES ($1, $2, 0, 'UserMessage', '{}', now())
+         )
+         UPDATE sessions SET messages = 1 WHERE tenant_id = $1 AND id = $2`,
+        [testTenant.id, oldWorkerSession.id],
+      );
     });
   } finally {
     await pool.close();
   }
-  assert.equal(await routeFor("alice", legacyThread), null);
+  assert.equal(await routeFor("alice", oldWorkerThread), null);
+  assert.equal((await built.sessions.getByThread(oldWorkerThread))?.claudeCodeChat, false);
   const staleSelection = { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL, text: "hello" };
   assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
   assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);

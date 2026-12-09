@@ -594,6 +594,7 @@ export function createChatSurface(
   const discardedHiddenAgents = new WeakSet<Agent>();
   const confirmedHiddenDiscards = new WeakSet<Agent>();
   const retryingHiddenDiscards = new WeakSet<Agent>();
+  const afterHiddenDiscard = new WeakMap<Agent, () => void>();
 
   async function cleanupEphemeral(keepalive = false): Promise<boolean> {
     const { agent, threadRef, ephemeral, sessionId } = chatState;
@@ -1066,19 +1067,26 @@ export function createChatSurface(
   const stopAvatarWatch = onSpeakerAvatars(() => {
     drawActiveChat();
   });
-  async function restoreHiddenChat(agent: Agent): Promise<void> {
+  async function restoreHiddenChat(agent: Agent, afterDiscard?: () => void): Promise<void> {
     if (agent !== chatState.agent || retryingHiddenDiscards.has(agent)) return;
+    if (afterDiscard) afterHiddenDiscard.set(agent, afterDiscard);
+    const finish = () => {
+      const next = afterHiddenDiscard.get(agent) ?? newTemporaryChat;
+      afterHiddenDiscard.delete(agent);
+      next();
+    };
     if (confirmedHiddenDiscards.has(agent)) {
-      newTemporaryChat();
+      finish();
       return;
     }
     retryingHiddenDiscards.add(agent);
     ctx.composer.state.error = "";
+    const confirmation = cleanupEphemeral();
     drawActiveChat(agent);
-    const confirmed = await cleanupEphemeral();
+    const confirmed = await confirmation;
     retryingHiddenDiscards.delete(agent);
     if (agent !== chatState.agent) return;
-    if (confirmed) newTemporaryChat();
+    if (confirmed) finish();
     else drawActiveChat(agent);
   }
 
@@ -4284,6 +4292,7 @@ export function createChatSurface(
     turnRuntime,
     newChat,
     newTemporaryChat,
+    restoreHiddenChat,
     armFireAndForget,
     teardown: teardownActiveChat,
     resetChatState,

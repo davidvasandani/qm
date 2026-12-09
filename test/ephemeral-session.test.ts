@@ -148,6 +148,13 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     const leftSignals = await pool.query("SELECT id FROM run_signals WHERE run_id = $1", [enqueued.run.id]);
     assert.equal(leftSignals.rowCount, 0);
 
+    const notStarted = `web:${user}:not-started`;
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), notStarted, user), {
+      deleted: false,
+      reason: "not_found",
+    });
+    assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), notStarted), false);
+
     const quotaOwner = "unstarted-quota";
     await pool.query(
       `INSERT INTO ephemeral_chat_admissions(tenant_id, thread_ref, principal_id, expires_at)
