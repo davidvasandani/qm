@@ -89,6 +89,7 @@ export interface ChatSurface {
   turnRuntime(): TurnRuntime | null;
   newChat(context?: { scopeId: string; name: string | null }, threadRef?: string, carryDraft?: boolean): string;
   newTemporaryChat(): string;
+  restoreHiddenChat(agent: Agent, afterDiscard?: () => void): Promise<void>;
   armFireAndForget(): void;
   useRegularChat(options?: { carryDraft?: boolean }): void;
   teardown(): void;
