@@ -8,7 +8,6 @@ import {
   type SecretStoreFactory,
 } from "../credentials/secret-store.ts";
 import { VaultError } from "../credentials/vault-secret-store.ts";
-import { errMessage } from "../util/errors.ts";
 import type { DurableMap } from "../persistence/durable-map.ts";
 import type { ModelProviderAvailability } from "./pi-models.ts";
 import { MODEL_PROVIDERS, type ModelProvider } from "./provider-endpoints.ts";
@@ -42,10 +41,6 @@ export interface ModelCredentialStore {
 
 function credentialReadFailure(error: unknown): string {
   if (error instanceof VaultError) return `Vault HTTP ${error.status}`;
-  const detail = errMessage(error);
-  if (/VAULT_ADDR is not set|Vault token auth needs/.test(detail)) return "Vault is not configured";
-  if (/malformed encrypted secret|authenticate data/.test(detail)) return "encrypted credential could not be decoded";
-  if (error instanceof TypeError && detail === "fetch failed") return "credential backend connection failed";
   return "credential backend read failed";
 }
 

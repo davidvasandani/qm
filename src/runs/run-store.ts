@@ -228,7 +228,7 @@ export interface RunStore {
 
   waitFor(runId: string, timeoutMs?: number): Promise<Run>;
 
-  deleteByThread(tenant: Tenant, threadRef: string, ephemeralActorIds?: readonly string[]): Promise<string[]>;
+  deleteByThread(tenant: Tenant, threadRef: string, ephemeralActorIds?: readonly string[]): Promise<void>;
 
   close?(): Promise<void>;
 }

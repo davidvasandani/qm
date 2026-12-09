@@ -428,14 +428,17 @@ export function createPostgresRunStore(
       return { requeued, parked };
     },
 
-    async deleteByThread(tenant: Tenant, threadRef: string, ephemeralActorIds?: readonly string[]): Promise<string[]> {
-      const { rows } = await pg.forTenant(tenant).query(
-        `DELETE FROM runs WHERE tenant_id = $1 AND session_id = $2 AND status NOT IN ('pending', 'running')
-           AND ($3::text[] IS NULL OR (request::jsonb->>'ephemeral' = 'true'
-             AND request::jsonb#>>'{actor,id}' = ANY($3::text[]))) RETURNING id`,
+    async deleteByThread(tenant: Tenant, threadRef: string, ephemeralActorIds?: readonly string[]): Promise<void> {
+      await pg.forTenant(tenant).query(
+        `WITH removed AS (
+           DELETE FROM runs WHERE tenant_id = $1 AND session_id = $2 AND status NOT IN ('pending', 'running')
+             AND ($3::text[] IS NULL OR (request::jsonb->>'ephemeral' = 'true'
+               AND request::jsonb#>>'{actor,id}' = ANY($3::text[])))
+           RETURNING tenant_id, id
+         )
+         DELETE FROM run_activity a USING removed r WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id`,
         [tenant.id, threadRef, ephemeralActorIds ?? null],
       );
-      return rows.map((r) => r.id as string);
     },
 
     async close(): Promise<void> {

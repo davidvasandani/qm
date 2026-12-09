@@ -181,6 +181,22 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(await runs.get(live.id), null);
     assert.deepEqual(await runActivity.list(live.id), []);
 
+    const immediateRef = `web:${user}:discarded-terminal-first-message`;
+    const immediate = await runs.enqueue({
+      sessionId: immediateRef,
+      request: {
+        ...enqueued.run.request,
+        conversation: { ...enqueued.run.request.conversation, threadRef: immediateRef },
+      },
+    });
+    const terminal = (await runs.claim("w-terminal", 60_000, 5)).find(({ id }) => id === immediate.run.id);
+    assert.ok(terminal);
+    await runActivity.append(terminal.id, { marker: "text_start", seq: 0, createdAt: Date.now() });
+    await runs.complete(terminal.id, terminal.leaseToken!, { status: "refused", reason: "discarded" });
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), immediateRef, user), { deleted: true });
+    assert.equal(await runs.get(terminal.id), null);
+    assert.deepEqual(await runActivity.list(terminal.id), []);
+
     const discardedRef = `web:${user}:discarded-after-transcript`;
     const discarded = await sessions.getOrCreateByThread(
       discardedRef,

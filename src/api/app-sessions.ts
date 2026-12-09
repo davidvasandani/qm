@@ -665,8 +665,7 @@ export function createSessionMethods(
 
   async function purgeSession(tenant: Tenant, sessionId: string, threadRef: string): Promise<void> {
     await deps.promptSnapshots?.delete(sessionId);
-    const deletedRuns = await deps.runs.deleteByThread(tenant, threadRef);
-    if (deletedRuns.length) await deps.runActivity?.deleteForRuns(tenant, deletedRuns);
+    await deps.runs.deleteByThread(tenant, threadRef);
     await deps.sessions.deleteSession(sessionId);
   }
 
@@ -1653,8 +1652,7 @@ export function createSessionMethods(
             return { deleted: false, reason: "not_found" };
           await purgeSession(tenant, session.id, threadRef);
         } else {
-          const deleted = await deps.runs.deleteByThread(tenant, threadRef, personIds(principalId));
-          if (deleted.length) await deps.runActivity?.deleteForRuns(tenant, deleted);
+          await deps.runs.deleteByThread(tenant, threadRef, personIds(principalId));
         }
         return { deleted: true };
       });
