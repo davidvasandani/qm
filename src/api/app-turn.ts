@@ -794,7 +794,8 @@ export function createTurnMethods(
       if (spineRouted && !deduped) markTriggerHandled(input as OrchestratorInput);
       if (spineRouted) deps.engaged?.engage({ tenantId: run.tenantId, threadRef: conversation.threadRef });
       const terminalResult = deduped && isTerminal(run.status) ? run.result : null;
-      if (req.async && (!terminalResult || replay)) return { status: "queued", runId: run.id };
+      if (req.async && (!terminalResult || replay || (options.ownerClaudeCode && !req.approval)))
+        return { status: "queued", runId: run.id };
       return terminalResult ? withAdminLink(terminalResult) : awaitRun(run.id);
     },
 

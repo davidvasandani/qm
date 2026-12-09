@@ -1137,9 +1137,16 @@ try {
   await unlink(join(home, "signed-out"));
   await writeFile(pauseFile, "");
   try {
-    const deadline = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    const delayedSend = { threadRef: claimThread(), idempotencyKey: randomUUID() };
+    const deadline = await post("alice", delayedSend).then(waitFor);
     assert.equal(deadline.result?.status, "refused");
     assert.match(deadline.result.reason ?? "", /turn's time limit/);
+    assert.ok(deadline.result.sessionId);
+    const items = await built.sessions.getItems(deadline.result.sessionId, { messagesOnly: true });
+    assert.equal(items.filter((item) => item.kind === "UserMessage").length, 1);
+    const sameSend = await post("alice", delayedSend);
+    assert.equal(sameSend.status, 202, await sameSend.clone().text());
+    assert.deepEqual(await sameSend.json(), { status: "queued", runId: deadline.id });
   } finally {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
