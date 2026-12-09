@@ -1636,7 +1636,7 @@ export function createSessionMethods(
         if (!(await deps.sessions.recordEphemeralDiscard(tenant, threadRef, unstartedOwner))) return "rate_limited";
         if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
-          if (run.status === "pending" && (await deps.runs.withdraw(run.id))) continue;
+          if (run.status === "pending" && (await deps.runs.withdraw(run.id, { purgeSignals: true }))) continue;
           await deps.signals?.send(run.id, { kind: "abort" });
         }
         return active.length > 0;

@@ -314,12 +314,12 @@ export function createPostgresRunStore(
              AND (NOT $2::boolean OR (attempts = 0 AND turn_user_seq IS NULL))
            RETURNING tenant_id, id, session_id
          ), signals AS (
-           DELETE FROM run_signals s USING removed r WHERE s.tenant_id = r.tenant_id AND s.run_id = r.id
+           DELETE FROM run_signals s USING removed r WHERE $3 AND s.tenant_id = r.tenant_id AND s.run_id = r.id
          ), activity AS (
-           DELETE FROM run_activity a USING removed r WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
+           DELETE FROM run_activity a USING removed r WHERE $3 AND a.tenant_id = r.tenant_id AND a.run_id = r.id
          )
          SELECT ${NOTIFY_SESSION_AVAILABLE} FROM removed`,
-        [runId, Boolean(opts?.unstartedOnly)],
+        [runId, Boolean(opts?.unstartedOnly), Boolean(opts?.purgeSignals)],
       );
       return (rowCount ?? 0) > 0;
     },

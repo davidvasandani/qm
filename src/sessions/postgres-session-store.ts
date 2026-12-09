@@ -6,6 +6,7 @@ import {
   ChatRouteConflict,
   EphemeralChatDiscarded,
   ephemeralDiscardLockKey,
+  ephemeralDiscardOverflowKey,
   sessionPrivacyLockKey,
 } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
@@ -550,6 +551,12 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
            RETURNING thread_ref`,
           [tenant.id, threadRef, now(), unstartedOwner ?? null],
         );
+        if (!result.rowCount && unstartedOwner)
+          await client.query(
+            `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at)
+             VALUES ($1, $2, $3) ON CONFLICT (tenant_id, thread_ref) DO UPDATE SET discarded_at = excluded.discarded_at`,
+            [tenant.id, ephemeralDiscardOverflowKey(unstartedOwner), now()],
+          );
         return Boolean(result.rowCount);
       });
     },

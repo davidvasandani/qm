@@ -1556,6 +1556,26 @@ try {
     assert.equal(externalCheck.result?.status, "ok");
     assert.ok(checks > before);
   }
+  const discardQuotaDb = createPgPool(config.databaseUrl!);
+  const delayedHidden = claimThread();
+  try {
+    await discardQuotaDb.forTenant(testTenant).q(
+      `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at, unstarted_owner)
+       SELECT $1, 'web:alice:prior-quota-' || n, $2, 'alice' FROM generate_series(1, 100) n`,
+      [testTenant.id, Date.now()],
+    );
+    const limited = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(delayedHidden)}`, {
+      method: "DELETE",
+      headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+    });
+    assert.equal(limited.status, 429);
+    const delayed = await post("alice", { threadRef: delayedHidden, ephemeral: true });
+    assert.equal(delayed.status, 403);
+    assert.match(await delayed.text(), /New Hidden Chats are paused/);
+    assert.equal(await built.runs.activeForThread(delayedHidden), null);
+  } finally {
+    await discardQuotaDb.close();
+  }
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

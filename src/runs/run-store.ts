@@ -208,7 +208,7 @@ export interface RunStore {
 
   inFlight(tenant: Tenant, actorIds: string[]): Promise<Run[]>;
 
-  withdraw(runId: string, opts?: { unstartedOnly?: boolean }): Promise<boolean>;
+  withdraw(runId: string, opts?: { unstartedOnly?: boolean; purgeSignals?: boolean }): Promise<boolean>;
   steerQueued(
     queuedRunId: string,
     targetRunId: string,

@@ -1,4 +1,4 @@
-import { ephemeralDiscardLockKey } from "../sessions/session-store.ts";
+import { ephemeralDiscardLockKey, ephemeralDiscardOverflowKey } from "../sessions/session-store.ts";
 import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSystemActor, personaSlackAccount, personalScope } from "../types.ts";
 import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
@@ -724,6 +724,15 @@ export function createTurnMethods(
                     const current = await deps.sessions.getByThread(conversation.threadRef);
                     if (current?.id !== access.existingSessionId) return "conversation_deleted" as const;
                   }
+                  if (
+                    request.ephemeral &&
+                    !access.existingSessionId &&
+                    (await deps.sessions.wasEphemeralDiscarded(
+                      enqueueTenant,
+                      ephemeralDiscardOverflowKey(canonicalPerson(actor.id)),
+                    ))
+                  )
+                    return "discard_limit" as const;
                   if (!request.ephemeral && !request.approval && !replay) return enqueue();
                   if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
                     return enqueue();
@@ -740,7 +749,7 @@ export function createTurnMethods(
                 },
               )
             : await enqueue();
-        if (queued === "conversation_deleted") return queued;
+        if (queued === "conversation_deleted" || queued === "discard_limit") return queued;
         if (!queued || (queued.deduped && queued.run.sessionId !== conversation.threadRef)) return queued;
         if (botTurn)
           await stopRun(botTurn, false, true).catch(
@@ -748,6 +757,11 @@ export function createTurnMethods(
           );
         return queued;
       });
+      if (enqueued === "discard_limit")
+        return {
+          status: "refused",
+          reason: "New Hidden Chats are paused because too many unstarted chats were discarded.",
+        };
       if (enqueued === "conversation_deleted")
         return { status: "refused", reason: "This conversation was deleted. Start a new chat." };
       if (enqueued === false) return { status: "refused", reason: "This Hidden Chat was discarded. Start a new chat." };

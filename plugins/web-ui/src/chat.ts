@@ -593,7 +593,11 @@ export function createChatSurface(
   function cleanupEphemeral(keepalive = false): void {
     if (!chatState.ephemeral || !chatState.threadRef) return;
     const hasSent = (chatState.agent?.state.messages.length ?? 0) > 0 || chatState.sessionId !== null;
-    if (hasSent) void deleteEphemeralSession(chatState.threadRef, keepalive);
+    if (hasSent)
+      void deleteEphemeralSession(chatState.threadRef, keepalive).catch((error: unknown) => {
+        ctx.composer.state.error = errMessage(error, "Could not confirm Hidden Chat discard.");
+        drawActiveChat(chatState.agent);
+      });
   }
 
   function newTemporaryChat(): string {

@@ -489,7 +489,7 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
   if (!result.deleted && result.reason === "rate_limited")
     return sendJson(ctx.res, 429, {
       error: "rate_limited",
-      message: "Too many unstarted Hidden Chats were discarded.",
+      message: "New Hidden Chats are paused because too many unstarted chats were discarded.",
     });
   return sendJson(ctx.res, 200, result);
 }

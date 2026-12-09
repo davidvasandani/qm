@@ -671,9 +671,7 @@ export async function deleteEphemeralSession(threadRef: string, keepalive = fals
     void webFetch(withBase(path), { method: "DELETE", keepalive: true }).catch(() => {});
     return;
   }
-  await api<{ deleted?: boolean }>(path, { method: "DELETE" }).catch((e) =>
-    swallow("web-ui: delete ephemeral session", e),
-  );
+  await api<{ deleted?: boolean }>(path, { method: "DELETE" });
 }
 
 export interface ActiveRun {

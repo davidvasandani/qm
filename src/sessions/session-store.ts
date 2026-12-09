@@ -55,6 +55,10 @@ export function ephemeralDiscardLockKey(tenantId: string, threadRef: string): st
   return `ephemeral-discard:${tenantId}:${threadRef}`;
 }
 
+export function ephemeralDiscardOverflowKey(owner: string): string {
+  return `ephemeral-discard-overflow:${owner}`;
+}
+
 export function sessionPrivacyLockKey(tenantId: string, sessionId: string): string {
   return `session-privacy:${tenantId}:${sessionId}`;
 }
