@@ -7,7 +7,12 @@ AS $$
     SELECT s.tenant_id, s.id
     FROM sessions s
     WHERE s.ephemeral = true AND s.id > $3 AND COALESCE(s.last_activity, s.created_at) < $1
-      AND (s.last_activity IS DISTINCT FROM 0 OR (s.created_at > 0 AND s.created_at < $1))
+      AND (
+        s.last_activity IS DISTINCT FROM 0 OR (s.created_at > 0 AND s.created_at < $1)
+        OR (s.created_at = 0 AND NOT EXISTS (
+          SELECT 1 FROM ephemeral_chat_discards d WHERE d.tenant_id = s.tenant_id AND d.thread_ref = s.thread_ref
+        ))
+      )
     ORDER BY s.id LIMIT $2
   ), discarded AS (
     SELECT s.tenant_id, s.id

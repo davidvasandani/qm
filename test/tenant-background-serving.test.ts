@@ -205,7 +205,20 @@ test("discarded Hidden Chat transcripts wait for serving or the retention cutoff
     await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     return session;
   });
+  const legacy = await withTenant(parked, (tenant) =>
+    sessions.getOrCreateByThread(
+      `hidden:legacy:${parked}`,
+      "dm",
+      personalScope(actor.id),
+      undefined,
+      "web",
+      { ephemeral: true },
+      tenant,
+    ),
+  );
+  await owner.query("UPDATE sessions SET created_at = 0, last_activity = 0 WHERE id = $1", [legacy.id]);
   const claimed = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
+  assert.equal(claimed.filter(({ id }) => id === legacy.id).length, 1);
   assert.ok(claimed.some(({ id }) => id === servingRun.id));
   assert.ok(!claimed.some(({ id }) => id === parkedRun.id));
   await owner.query("UPDATE sessions SET created_at = 1, last_activity = 1 WHERE id = $1", [parkedRun.id]);

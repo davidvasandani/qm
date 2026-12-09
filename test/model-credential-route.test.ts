@@ -17,6 +17,9 @@ import { MODEL_REGISTRY } from "../src/model/model-registry.ts";
 import { testMap } from "./support/test-database.ts";
 import { runtimeConfigBody } from "../src/api/runtime-config.ts";
 import { personalScope } from "../src/types.ts";
+import { createPgPool } from "../src/persistence/pg-pool.ts";
+import { loadTenant } from "../src/tenants/cache.ts";
+import { testTenant } from "./support/test-tenant.ts";
 
 const buildApp = (...args: Parameters<typeof buildProductionApp>) => stopAtEnd(buildProductionApp(...args));
 
@@ -640,6 +643,32 @@ test("a missing historical Anthropic secret leaves OpenAI available with legacy 
   assert.equal(await credentials.resolve("anthropic"), null);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
   assert.equal(await credentials.resolve("openai"), "openai-test");
+});
+
+test("tenant initialization classifies an existing Anthropic key before enforcing the toggle", async (t) => {
+  const databaseUrl = testConfig().databaseUrl!;
+  const before = start({ databaseUrl });
+  t.after(before.close);
+  await before.built.modelCredentials.set("anthropic", "sk-ant-api-existing", "test");
+  const pool = createPgPool(databaseUrl);
+  t.after(() => pool.close());
+  await pool
+    .forTenant(testTenant)
+    .q(
+      "UPDATE model_credentials SET json = json - 'legacyClaudeSubscription' WHERE tenant_id = $1 AND id = 'anthropic'",
+      [testTenant.id],
+    );
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const after = start({ databaseUrl });
+  t.after(after.close);
+  await loadTenant();
+  assert.equal((await after.built.modelCredentials.availability()).anthropic, true);
+  assert.equal(await after.built.modelCredentials.resolve("anthropic"), "sk-ant-api-existing");
 });
 
 test("legacy credential classification backfills the marker after one secret read", async (t) => {

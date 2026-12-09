@@ -534,7 +534,12 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     SELECT s.tenant_id, s.id
     FROM sessions s
     WHERE s.ephemeral = true AND s.id > $3 AND COALESCE(s.last_activity, s.created_at) < $1
-      AND (s.last_activity IS DISTINCT FROM 0 OR (s.created_at > 0 AND s.created_at < $1))
+      AND (
+        s.last_activity IS DISTINCT FROM 0 OR (s.created_at > 0 AND s.created_at < $1)
+        OR (s.created_at = 0 AND NOT EXISTS (
+          SELECT 1 FROM ephemeral_chat_discards d WHERE d.tenant_id = s.tenant_id AND d.thread_ref = s.thread_ref
+        ))
+      )
     ORDER BY s.id LIMIT $2
   ), discarded AS (
     SELECT s.tenant_id, s.id
@@ -6272,4 +6277,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0091-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0092-expire-old-discards-for-parked-tenants', '51524568de6a9cb17ebb23eaefa15767082f33d1ad9394c05eca7358a06cf1f4');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0093-expire-discarded-ephemeral-runs-for-parked-tenants', '8c2631196d9d0ec79dab7f43d10093662ce95d50361852439c63fc314de7ad00');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0094-prune-expired-discard-receipts-for-parked-tenants', '267876c496d991d49269369beab53d8b0d10f2dfdc72e84823e97ce10f1916e2');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0095-expire-aged-hidden-transcripts-with-recent-discards', '275fe97a4d3c085051b743fe5afb91a47dc57f87c7f890345088c2f071ca196c');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0095-expire-aged-hidden-transcripts-with-recent-discards', '51af2610ad409aa43c80cdb2e149b35c4d9aa84a48aede3569e6ce4cb50627b3');
