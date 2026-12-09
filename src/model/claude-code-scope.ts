@@ -1,10 +1,12 @@
+import type { AdvisoryLock } from "../persistence/advisory-lock.ts";
+import { sessionPrivacyLockKey, type SessionStore } from "../sessions/session-store.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
 import { freshWebThread, ownsWebThread, personIds, samePerson } from "../directory/person.ts";
 import { hashId } from "../util/crypto.ts";
 import { uuidSchema } from "../util/ids.ts";
-import { personalScope, type Session, type TurnRequest } from "../types.ts";
+import { personalScope, type ScopeId, type Session, type TurnRequest } from "../types.ts";
 
 export function allowsClaudeCode(
   owner: string,
@@ -20,6 +22,7 @@ export function allowsClaudeCode(
     | "personaId"
     | "proactiveOpener"
     | "attachments"
+    | "clientTools"
     | "fireAndForget"
     | "conversationHeader"
     | "surfaceOrigin"
@@ -49,6 +52,7 @@ export function allowsClaudeCode(
     !input.personaId &&
     !input.proactiveOpener &&
     !input.attachments?.length &&
+    !input.clientTools?.length &&
     !input.fireAndForget &&
     !input.conversationHeader &&
     !input.surfaceBriefing &&
@@ -106,3 +110,27 @@ export function claudeCodeRoute(
 }
 
 export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);
+
+export function withPrivateClaudeCodeSession<T>(
+  deps: { advisoryLock: AdvisoryLock; sessions: Pick<SessionStore, "get" | "participantsOf"> },
+  tenantId: string,
+  sessionId: string,
+  scopeId: ScopeId,
+  actorId: string,
+  signal: AbortSignal | undefined,
+  fn: () => Promise<T>,
+): Promise<T | null> {
+  return deps.advisoryLock.withLock(
+    sessionPrivacyLockKey(tenantId, sessionId),
+    async () => {
+      const current = await deps.sessions.get(sessionId);
+      const privateChat =
+        current &&
+        isPersonalClaudeCodeSession(current, scopeId) &&
+        (await deps.sessions.participantsOf(sessionId)).every((participant) => samePerson(participant, actorId));
+      signal?.throwIfAborted();
+      return privateChat ? fn() : null;
+    },
+    signal,
+  );
+}

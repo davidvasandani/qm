@@ -2,7 +2,6 @@ import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
-import { samePerson } from "../../directory/person.ts";
 import {
   CLAUDE_CODE_MODEL,
   ClaudeCodeError,
@@ -17,19 +16,14 @@ import {
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../../model/claude-code-history.ts";
-import { isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
+import { withPrivateClaudeCodeSession } from "../../model/claude-code-scope.ts";
 import {
   MAX_SCREEN_CHARS,
   type ResolvedSecurityPolicy,
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
 import { claudeCodeDisplayReply, type Item } from "../../sessions/items.ts";
-import {
-  ChatRouteConflict,
-  sessionPrivacyLockKey,
-  type ApprovedChatInput,
-  type SessionWriter,
-} from "../../sessions/session-store.ts";
+import { ChatRouteConflict, type ApprovedChatInput, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
@@ -73,30 +67,6 @@ interface ClaudeCodeTurn {
   ) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
-}
-
-export function withPrivateClaudeCodeSession<T>(
-  deps: Pick<OrchestratorDeps, "advisoryLock" | "sessions">,
-  tenantId: string,
-  sessionId: string,
-  scopeId: ScopeId,
-  actorId: string,
-  signal: AbortSignal,
-  fn: () => Promise<T>,
-): Promise<T | null> {
-  return deps.advisoryLock.withLock(
-    sessionPrivacyLockKey(tenantId, sessionId),
-    async () => {
-      const current = await deps.sessions.get(sessionId);
-      const privateChat =
-        current &&
-        isPersonalClaudeCodeSession(current, scopeId) &&
-        (await deps.sessions.participantsOf(sessionId)).every((participant) => samePerson(participant, actorId));
-      signal.throwIfAborted();
-      return privateChat ? fn() : null;
-    },
-    signal,
-  );
 }
 
 export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnResult> {

@@ -495,6 +495,11 @@ try {
   assert.match(refusedRegular.result?.reason ?? "", /Start a new chat/);
   const recoveredFile = await built.app.queuedRunRecovery(testTenant, pinnedFirstThread, "alice", [refusedRegular.id]);
   assert.deepEqual(recoveredFile.drafts[0]?.attachments, [queuedAttachment]);
+  const clientTools = [{ name: "ui__test", description: "Test browser tool", inputSchema: { type: "object" } }];
+  const clientToolRun = await post("alice", { threadRef: claimThread(), clientTools }).then(waitFor);
+  assert.equal(isClaudeCodeModel(clientToolRun.request.model), false);
+  const pinnedClientTool = await post("alice", { threadRef: pinnedFirstThread, clientTools });
+  assert.equal(pinnedClientTool.status, 400);
   const sharedThread = `web:alice:${randomUUID()}`;
   const pauseFile = join(home, "pause-chat");
   await writeFile(pauseFile, "");
@@ -804,41 +809,53 @@ try {
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
 
-  claimRuns = false;
-  const replayThread = claimThread();
-  const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
-  assert.equal(replayRequest.status, 202);
-  const { runId: replayId } = (await replayRequest.json()) as { runId: string };
-  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
-  assert.ok(replayLease?.leaseToken);
-  const persisted = await built.sessions.getOrCreateByThread(
-    replayThread,
-    "dm",
-    personalScope("alice"),
-    undefined,
-    "web",
-  );
-  const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
-  await built.sessions.append(
-    { ...replayWriter, claudeCodeChat: true },
-    { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
-  );
-  await built.sessions.append(
-    { ...replayWriter, claudeCodeReplySaved: true },
-    { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
-  );
-  delete process.env.CLAUDE_CODE_BIN;
-  try {
-    await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
-    await built.runs.reapExpired({ maxAgeMs: 0 });
-    const recovery = await built.runs.get(replayId);
-    assert.equal(recovery?.status, "done");
-    claimRuns = true;
-    const replayed = await built.runs.waitFor(replayId, 20_000);
-    assert.equal(replayed.result?.status, "ok");
-    assert.equal(replayed.result.reply, "already saved");
-  } finally {
-    process.env.CLAUDE_CODE_BIN = bin;
+  for (const shared of [false, true]) {
+    claimRuns = false;
+    const replayThread = claimThread();
+    const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
+    assert.equal(replayRequest.status, 202);
+    const { runId: replayId } = (await replayRequest.json()) as { runId: string };
+    const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
+    assert.ok(replayLease?.leaseToken);
+    const persisted = await built.sessions.getOrCreateByThread(
+      replayThread,
+      "dm",
+      personalScope("alice"),
+      undefined,
+      "web",
+    );
+    const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
+    await built.sessions.append(
+      { ...replayWriter, claudeCodeChat: true },
+      { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
+    );
+    await built.sessions.append(
+      { ...replayWriter, claudeCodeReplySaved: true },
+      { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
+    );
+    if (shared) {
+      await built.sessions.shareChat(
+        testTenant,
+        persisted.id,
+        [persisted.id],
+        ["bob"],
+        sharedChatScope(replayThread),
+        new Map(),
+      );
+    }
+    delete process.env.CLAUDE_CODE_BIN;
+    try {
+      await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
+      await built.runs.reapExpired({ maxAgeMs: 0 });
+      const recovery = await built.runs.get(replayId);
+      assert.equal(recovery?.status, "done");
+      claimRuns = true;
+      const replayed = await built.runs.waitFor(replayId, 20_000);
+      assert.equal(replayed.result?.status, shared ? "refused" : "ok");
+      assert.equal(replayed.result?.reply, shared ? undefined : "already saved");
+    } finally {
+      process.env.CLAUDE_CODE_BIN = bin;
+    }
   }
 
   const queuedThread = claimThread();

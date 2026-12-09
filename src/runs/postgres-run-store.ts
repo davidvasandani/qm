@@ -1,3 +1,4 @@
+import { withPrivateClaudeCodeSession } from "../model/claude-code-scope.ts";
 import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
@@ -5,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { createPgPool } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
 import { isObj } from "../util/objects.ts";
-import type { TurnResult } from "../types.ts";
+import { personalScope, type TurnResult } from "../types.ts";
 import type { EnqueueInput, EnqueueResult, ReapEvent, Run, RunStop, RunStore } from "./run-store.ts";
 import { countedClaims, isTerminal, runPriority, stopErrorCode, withTraceCarrier } from "./run-store.ts";
 import { createRunWatch, NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
@@ -31,10 +32,15 @@ const FENCE_HOLD_MS = 600_000;
 
 export function createPostgresRunStore(
   connectionString: string,
-  opts?: { maxClaims?: number; claudeCodeTenant?: string },
+  opts?: {
+    maxClaims?: number;
+    claudeCodeTenant?: string;
+    privacy?: Parameters<typeof withPrivateClaudeCodeSession>[0];
+  },
 ): PostgresRuntime {
   const maxClaims = opts?.maxClaims ?? Number.POSITIVE_INFINITY;
   const claudeCodeTenant = opts?.claudeCodeTenant ?? null;
+  const privacy = opts?.privacy;
 
   const pg = createPgPool(connectionString);
   const { query: q, close: closePool } = pg;
@@ -361,13 +367,32 @@ export function createPostgresRunStore(
             [tenant.id, fencedRun.id],
           );
           if (saved && typeof saved.text === "string") {
-            await runs.complete(fencedRun.id, fenceToken, {
-              status: "ok",
-              sessionId: String(saved.session_id),
-              reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
-              sourceAssistantEntrySeq: Number(saved.seq),
-              ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
-            });
+            const sessionId = String(saved.session_id);
+            const actor = fencedRun.request.actor.id;
+            const recovered =
+              privacy &&
+              (await withPrivateClaudeCodeSession(
+                privacy,
+                tenant.id,
+                sessionId,
+                personalScope(actor),
+                actor,
+                undefined,
+                () =>
+                  runs.complete(fencedRun.id, fenceToken, {
+                    status: "ok",
+                    sessionId,
+                    reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
+                    sourceAssistantEntrySeq: Number(saved.seq),
+                    ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
+                  }),
+              ));
+            if (recovered == null)
+              await runs.complete(fencedRun.id, fenceToken, {
+                status: "refused",
+                sessionId,
+                reason: "Claude Code requires a private personal chat.",
+              });
             return;
           }
         }

@@ -1,7 +1,7 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
 import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
+import { handleClaudeCodeTurn } from "./orchestrator/claude-code-turn.ts";
 import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
@@ -9,6 +9,7 @@ import {
   isPersonalClaudeCodeSession,
   isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
+  withPrivateClaudeCodeSession,
 } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";

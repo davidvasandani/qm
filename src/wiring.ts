@@ -1635,6 +1635,7 @@ export function buildApp(
   const runStore = createPostgresRunStore(databaseUrl, {
     maxClaims: config.maxClaims,
     claudeCodeTenant: claudeCodeConfig()?.tenant,
+    privacy: { sessions, advisoryLock },
   });
   const blockingApprovalSessions = async (sessionIds: readonly string[]): Promise<Set<string>> => {
     if (!sessionIds.length) return new Set();
