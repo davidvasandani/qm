@@ -101,7 +101,7 @@ export function createRunReads(
     async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
       const rows = await pg.forTenant(tenant).q(
         `SELECT id, status,
-           CASE WHEN result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+           CASE WHEN NOT qm_run_saved_chat_input(runs) AND result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
              THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
            request::jsonb->'attachments' AS attachments,
            result::jsonb->>'reason' AS reason,

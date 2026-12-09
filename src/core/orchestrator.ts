@@ -741,7 +741,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (wantsClaudeCode && !claudeCodeDeclined && storedSession && isSharedScope(storedSession.scopeId))
         return {
           status: "refused",
-          refusalKind: "claude_code_route_changed",
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
           reason: "This chat is shared. Start a personal chat to send using Claude Code.",
         };
       const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
@@ -760,7 +760,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             },
           }))
       ) {
-        return { status: "refused", reason: "Claude Code is reserved for the owner’s personal web chat." };
+        return {
+          status: "refused",
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+          reason: "Claude Code is reserved for the owner’s personal web chat.",
+        };
       }
       const claudeCode = cli && usesClaudeCodeRoute(storedSession, scopeId) ? cli : undefined;
       if (

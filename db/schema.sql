@@ -1422,7 +1422,11 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
         FOR UPDATE SKIP LOCKED LIMIT 100
       ), settled AS (
         UPDATE runs SET status='done', finished_at=$2,
-          result=jsonb_build_object('status','refused','refusalKind','claude_code_expired','reason','Claude Code was unavailable before this queued turn expired.')::text
+          result=CASE WHEN qm_run_saved_chat_input(runs) THEN
+            jsonb_build_object('status','refused','reason','Claude Code did not finish before the saved turn expired.')::text
+          ELSE
+            jsonb_build_object('status','refused','refusalKind','claude_code_expired','reason','Claude Code was unavailable before this queued turn expired.')::text
+          END
         FROM expired WHERE runs.tenant_id=expired.tenant_id AND runs.id=expired.id
         RETURNING runs.tenant_id, runs.id,
           pg_notify('qm_run_available', to_json(encode(sha256(convert_to(runs.session_id, 'UTF8')), 'hex'))::text)
@@ -1874,6 +1878,18 @@ CREATE FUNCTION public.qm_run_order_rank(candidate public.runs) RETURNS TABLE(ra
             AND ahead.claim_priority > 0 AND NOT public.qm_run_is_parked(ahead)
             AND (ahead.created_at, ahead.seq) < (($1).created_at, ($1).seq)
         ) THEN 1 ELSE 0 END
+    $_$;
+
+CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT ($1).turn_user_seq IS NOT NULL OR EXISTS (
+        SELECT 1 FROM items
+        WHERE items.tenant_id = ($1).tenant_id
+          AND items.turn_id = CASE WHEN ($1).id ~ '^[0-9a-fA-F-]{36}$' THEN ($1).id::uuid END
+          AND items.kind IN ('UserMessage', 'SteeringMessage')
+      )
     $_$;
 
 CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
@@ -5922,3 +5938,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-u
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');

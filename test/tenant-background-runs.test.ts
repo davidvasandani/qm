@@ -1,3 +1,4 @@
+import { createPostgresSessionStore } from "../src/sessions/postgres-session-store.ts";
 import assert from "node:assert/strict";
 import { testTenant } from "./support/test-tenant.ts";
 import { after, before, it } from "node:test";
@@ -10,7 +11,7 @@ import { createReaper } from "../src/runs/reaper.ts";
 import { createRunPreemption, createWorker } from "../src/runs/worker.ts";
 import { boundTenant, currentTenant, withTenant } from "../src/tenants/context.ts";
 import type { LeaderLease } from "../src/persistence/leader-lease.ts";
-import type { Principal } from "../src/types.ts";
+import { personalScope, type Principal } from "../src/types.ts";
 import { describeTwoTenants } from "./support/two-tenants.ts";
 
 const actor: Principal = { id: "internal:U1", type: "internal" };
@@ -228,6 +229,43 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       assert.ok(next?.leaseToken);
       await store.runs.complete(next.id, next.leaseToken, { status: "silent" });
     });
+  });
+
+  it("does not recover an expired prompt with a durable user item and no recorded input sequence", async () => {
+    const sessions = createPostgresSessionStore(db.appDatabaseUrl);
+    try {
+      const thread = "expired-after-user-save";
+      const saved = await withTenant(A, async () => {
+        const session = await sessions.getOrCreateByThread(thread, "dm", personalScope(actor.id), undefined, "web");
+        const { run } = await store.runs.enqueue({
+          sessionId: thread,
+          request: { ...turn("saved text"), model: "claude-code" },
+        });
+        await sessions.append(
+          { sessionId: session.id, turnId: run.id, claudeCodeChat: true },
+          {
+            kind: "UserMessage",
+            author: actor.id,
+            text: "saved text",
+          },
+        );
+        return run;
+      });
+      await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [saved.id]);
+      await store.runs.reapExpired({ maxAgeMs: 500 });
+      await withTenant(A, async (tenant) => {
+        const expired = await store.runs.get(saved.id);
+        assert.equal(expired?.turnUserSeq, null);
+        assert.equal(expired?.result?.refusalKind, undefined);
+        assert.match(expired?.result?.reason ?? "", /saved turn expired/);
+        assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [saved.id]), {
+          settled: [saved.id],
+          drafts: [],
+        });
+      });
+    } finally {
+      await sessions.close();
+    }
   });
 
   it("claims a Claude Code decline ahead of all pending turns when the profile is unavailable", async () => {
