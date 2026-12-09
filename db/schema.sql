@@ -2246,6 +2246,25 @@ CREATE FUNCTION public.spend_usage_json(t text) RETURNS jsonb
              END
              $$;
 
+CREATE FUNCTION public.sync_session_scope_spend_day() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    DELETE FROM session_scope_spend_days WHERE tenant_id = OLD.tenant_id AND day = OLD.day;
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    INSERT INTO session_scope_spend_days (tenant_id, scope_id, day, cost_usd)
+    SELECT NEW.tenant_id, r.scope_id, NEW.day, COALESCE(sum(r.cost_usd), 0)
+    FROM jsonb_to_recordset(NEW.rows) AS r(scope_id text, cost_usd double precision)
+    WHERE r.scope_id IS NOT NULL
+    GROUP BY r.scope_id;
+  END IF;
+  RETURN NULL;
+END
+$$;
+
 CREATE FUNCTION public.undelivered_delivery_tenants(text) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -4839,6 +4858,8 @@ CREATE TRIGGER memory_facts_text_hash BEFORE INSERT OR UPDATE OF text ON public.
 
 CREATE TRIGGER session_llm_requests_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF created_at, session_id, model, usage_json ON public.session_llm_requests FOR EACH ROW EXECUTE FUNCTION public.invalidate_request_spend();
 
+CREATE TRIGGER session_scope_spend_sync AFTER INSERT OR DELETE OR UPDATE OF rows, tenant_id, day ON public.session_spend_days FOR EACH ROW EXECUTE FUNCTION public.sync_session_scope_spend_day();
+
 CREATE TRIGGER sessions_pin_standard_web_chat_route AFTER UPDATE OF messages ON public.sessions FOR EACH ROW WHEN (((new.claude_code_chat IS NULL) AND (new.type = 'dm'::text) AND (new.surface = 'web'::text) AND (new.messages > COALESCE(old.messages, 0)))) EXECUTE FUNCTION public.pin_standard_web_chat_route();
 
 CREATE TRIGGER sessions_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF id, scope_id, origin, thread_ref, parent_session_id ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.invalidate_session_spend();
@@ -6138,3 +6159,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-metered-check-output-tokens', '2ee645534642157a4c6cde1b6d2b7ada3097fde61633b7726e69e35fe7c11e7a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-invalidate-scope-spend-days-for-moved-sessions', 'efa7ab0dba2092a82b96b212fa346aa93d5adb8a237700e25c6e9c826d97124a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-index-completed-spend-by-scope', '311149ee50f63c6465cf12814012797a09d9d1b36cb81ddcdde1e9dcddb47441');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-sync-scope-spend-on-rollup-writes', 'e4b67c0aa9a6e7ea5fe41fe8dafe16b505f9a31eae572cf4880a8db11eec9fb7');

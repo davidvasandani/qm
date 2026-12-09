@@ -2,7 +2,6 @@ import type { ReplyVerdict } from "../../agent/agent.ts";
 import { GatewayDecisionBudgetError, type InvokeGatewayDecision } from "../../decisions/decisions.ts";
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import { resolveModel } from "../../model/pi-models.ts";
-import { piUsageToCallUsage } from "../../model/model-runtime.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
@@ -298,7 +297,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                       (usage ? resolveModel(usage.model) : undefined);
                     const output = usage?.outputTokens ?? 0;
                     const cost = model
-                      ? piUsageToCallUsage({ input: tokens, output }, model, false, undefined)!.costUsd
+                      ? estimateCostUsd(tokens, model.cost.input) + estimateCostUsd(output, model.cost.output)
                       : estimateCostUsd(tokens + output);
                     const charges = await Promise.allSettled([
                       (deps.budget?.recordRequired ?? deps.budget?.record)?.call(deps.budget, tenant, actorId, cost),

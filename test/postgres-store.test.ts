@@ -502,6 +502,12 @@ test("scope spend retains clean completed days and accounts for a session moved 
   const { default: pg } = await import("pg");
   const raw = new pg.Pool({ connectionString: URL });
   try {
+    await raw.query("UPDATE session_spend_days SET rows = $1::jsonb WHERE day = $2 AND tenant_id = $3", [
+      JSON.stringify([{ scope_id: source, cost_usd: 7 }]),
+      month / day,
+      testTenant.id,
+    ]);
+    assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 11 });
     await raw.query("UPDATE sessions SET scope_id = $1 WHERE id = $2", [destination, session.id]);
     assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 0 });
     assert.deepEqual(await store.scopeSpend!(testTenant, destination, range), { today: 0, month: 6 });

@@ -2,7 +2,6 @@ import { type PgPool, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify } from "../util/text.ts";
 import { reportFailure } from "../util/errors.ts";
 import { claimRows, claimThenBind } from "../tenants/claim.ts";
-import type { Tenant } from "../tenants/context.ts";
 import type { ScopeId } from "../types.ts";
 import type { SessionOrigin, SessionStore, SpendRow } from "./session-store.ts";
 import { ancestry, SPEND_INDEXABLE } from "./session-schema.ts";
@@ -97,7 +96,7 @@ export function createSessionSpend(deps: {
     return rows.map(rowToSpendRow);
   }
 
-  async function refreshTenantSpend(tenant: Tenant): Promise<void> {
+  async function refreshTenantSpend(): Promise<void> {
     const started = Date.now();
     await withPgTransaction(await pool(), async (client) => {
       const changed = await client.query(
@@ -141,17 +140,6 @@ export function createSessionSpend(deps: {
             `INSERT INTO session_spend_days(day, rows, updated_at) VALUES ($1, $2, $3)
                ON CONFLICT (tenant_id, day) DO UPDATE SET rows = EXCLUDED.rows, updated_at = EXCLUDED.updated_at`,
             [day, report, updatedAt],
-          );
-          await client.query("DELETE FROM session_scope_spend_days WHERE tenant_id = $1 AND day = $2", [
-            tenant.id,
-            day,
-          ]);
-          await client.query(
-            `INSERT INTO session_scope_spend_days (tenant_id, scope_id, day, cost_usd)
-             SELECT $1, r.scope_id, $2, COALESCE(sum(r.cost_usd), 0)
-             FROM jsonb_to_recordset($3::jsonb) AS r(scope_id text, cost_usd double precision)
-             GROUP BY r.scope_id`,
-            [tenant.id, day, report],
           );
         });
       } catch (error) {

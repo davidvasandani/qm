@@ -37,6 +37,7 @@ import {
   runClaudeCode,
 } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
+import { resolveModel } from "../src/model/pi-models.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
 import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
@@ -1512,6 +1513,12 @@ try {
   const blockedApproval = await post("alice", { approved: true }, `/api/approvals/${heldHistoryId}`).then(waitFor);
   assert.equal(blockedApproval.result?.status, "refused");
   assert.ok(await built.app.getApproval(heldHistoryId, "alice"));
+  const dayMs = 86_400_000;
+  const dayStart = Math.floor(Date.now() / dayMs) * dayMs;
+  const scopeSpend = async (from = dayStart, to = dayStart + dayMs) =>
+    (await built.sessions.spendReport!({ from, to })).rows
+      .filter(({ scopeId, model }) => scopeId === personalScope("alice") && model === null)
+      .reduce((sum, { costUsd }) => sum + costUsd, 0);
   if (built.decisions) {
     const by = { actorId: "alice" };
     await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
@@ -1523,7 +1530,7 @@ try {
         keep: { description: "Keep", action: "keep" },
         revise: { description: "Revise", action: "retry", message: "Revise the draft" },
       },
-      model: { provider: "gw", model: "test" },
+      model: { provider: "gw", model: "gpt-5" },
       mode: "enforce",
       onError: "keep",
     } as const;
@@ -1532,9 +1539,17 @@ try {
     await writeFile(join(home, "expect-guidance"), "");
     try {
       const priorAuthChecks = (await readFile(authChecks, "utf8")).length;
+      const knownModel = resolveModel(rule.model.model);
+      assert.ok(knownModel && knownModel.cost.input > 0);
+      const spendBeforeReply = await scopeSpend();
+      subscriptionScreening = true;
       const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
       assert.equal(checked.result?.status, "ok");
       assert.equal(checked.result.reply, "revised reply from CLI");
+      subscriptionScreening = false;
+      const expectedCheckCost = (1_000 * knownModel.cost.input + 2 * knownModel.cost.output) / 1_000_000;
+      const charge = (await scopeSpend()) - spendBeforeReply;
+      assert.ok(Math.abs(charge - 2 * expectedCheckCost) < 1e-9, `expected priced reply checks, recorded ${charge}`);
       assert.equal((await readFile(authChecks, "utf8")).slice(priorAuthChecks), "check\n");
       checks = 0;
       await built.decisions.saveRule(
@@ -1552,15 +1567,10 @@ try {
       assert.equal(continuedReply.result?.status, "ok");
       assert.equal(continuedReply.result.reply, "continued reply from CLI");
     } finally {
+      subscriptionScreening = false;
       await unlink(join(home, "expect-guidance"));
     }
   }
-  const dayMs = 86_400_000;
-  const dayStart = Math.floor(Date.now() / dayMs) * dayMs;
-  const scopeSpend = async (from = dayStart, to = dayStart + dayMs) =>
-    (await built.sessions.spendReport!({ from, to })).rows
-      .filter(({ scopeId, model }) => scopeId === personalScope("alice") && model === null)
-      .reduce((sum, { costUsd }) => sum + costUsd, 0);
   const spendBeforeScreen = await scopeSpend();
   if (built.decisions) {
     assert.ok(spendBeforeScreen > 0);
