@@ -137,16 +137,15 @@ export function createModelCredentialStore(input: {
     if (!legacyClaudeOAuthEnabled() && saved?.secretEnc && !saved.disabled) {
       if (saved.legacyClaudeSubscription === undefined) {
         const classified = await classify(saved);
-        if (!classified) return { key: null, preferDirect: true };
-        const { current, key } = classified;
+        const current = classified ? classified.current : await record("anthropic");
         if (!current || current.disabled || current.legacyClaudeSubscription === true)
           return { key: null, preferDirect: false };
-        if (current.secretEnc !== saved.secretEnc)
+        if (!classified || current.secretEnc !== saved.secretEnc)
           return {
             key: current.legacyClaudeSubscription === false ? await resolve("anthropic", current) : null,
             preferDirect: true,
           };
-        return { key: usableAnthropicKey(key, false) ?? null, preferDirect: true };
+        return { key: usableAnthropicKey(classified.key, false) ?? null, preferDirect: true };
       }
       if (saved.legacyClaudeSubscription) return { key: null, preferDirect: false };
     }

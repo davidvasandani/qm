@@ -856,21 +856,24 @@ test("deleting an Anthropic credential during classification leaves the gateway 
     if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
     else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
   });
-  const backing = testMap<StoredModelCredential>();
-  await backing.put("anthropic", { provider: "anthropic", secretEnc: "old", updatedAt: 1, updatedBy: "admin" });
-  const credentials = createModelCredentialStore({
-    backing,
-    keyMaterial: "shared-model-key",
-    secrets: () => ({
-      async get() {
-        await backing.put("anthropic", { provider: "anthropic", disabled: true, updatedAt: 2, updatedBy: "admin" });
-        return "sk-ant-api-old";
-      },
-      async put() {
-        return "unused";
-      },
-      async delete() {},
-    }),
-  });
-  assert.deepEqual(await credentials.resolveAnthropicForRoute(), { key: null, preferDirect: false });
+  for (const readFails of [false, true]) {
+    const backing = testMap<StoredModelCredential>();
+    await backing.put("anthropic", { provider: "anthropic", secretEnc: "old", updatedAt: 1, updatedBy: "admin" });
+    const credentials = createModelCredentialStore({
+      backing,
+      keyMaterial: "shared-model-key",
+      secrets: () => ({
+        async get() {
+          await backing.put("anthropic", { provider: "anthropic", disabled: true, updatedAt: 2, updatedBy: "admin" });
+          if (readFails) throw new Error("secret was removed");
+          return "sk-ant-api-old";
+        },
+        async put() {
+          return "unused";
+        },
+        async delete() {},
+      }),
+    });
+    assert.deepEqual(await credentials.resolveAnthropicForRoute(), { key: null, preferDirect: false });
+  }
 });
