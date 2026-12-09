@@ -429,15 +429,15 @@ async function webApproval(ctx: ApiCtx, preloaded?: Awaited<ReturnType<ApiCtx["a
       error: "forbidden",
       message: "Resolve this approval in its original Claude Code browser chat.",
     });
-  const approvalSession = isClaudeCodeModel(request.model) ? await ctx.deps.sessions.getByThread(threadRef) : null;
-  if (isClaudeCodeModel(request.model) && (!approvalSession || approvalSession.id !== record.sessionId))
+  const approvalSession = await ctx.deps.sessions.getByThread(threadRef);
+  if (isClaudeCodeModel(request.model) && approvalSession?.id !== record.sessionId)
     return sendJson(res, 404, { error: "not_found" });
   const cli = declinesHeldInput ? undefined : claudeCodeForTenant(tenantOf(ctx).id);
   return submitTurn(
     ctx,
     {
       ...replay,
-      ...(approvalSession?.ephemeral ? { ephemeral: true } : {}),
+      ...(approvalSession?.id === record.sessionId && approvalSession?.ephemeral ? { ephemeral: true } : {}),
       approval: approvalOf({ ...p, requestId }),
       clientSurface: clientSurfaceOf(ctx.req.headers),
       ...(idempotencyKey ? { idempotencyKey } : {}),

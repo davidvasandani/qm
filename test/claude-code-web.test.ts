@@ -1293,11 +1293,17 @@ try {
   const heldRegular = await post("alice", {
     threadRef: heldRegularThread,
     regularChat: true,
+    ephemeral: true,
     text: "hello",
     attachments: [{ name: "notes.txt", mimetype: "text/plain", ...attachment }],
   }).then(waitFor);
   assert.equal(heldRegular.result?.status, "pending_approval");
   assert.equal(await routeFor("alice", heldRegularThread), null);
+  const heldRegularId = heldRegular.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldRegularId);
+  const replayedRegular = await post("alice", { approved: true }, `/api/approvals/${heldRegularId}`).then(waitFor);
+  assert.equal(replayedRegular.request.ephemeral, true);
+  assert.equal(isClaudeCodeModel(replayedRegular.request.model), false);
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
   assert.equal(heldHistoryStart.result?.status, "ok");

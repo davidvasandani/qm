@@ -715,13 +715,13 @@ export function createTurnMethods(
       const enqueueTenant = options.tenant;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
-          (request.ephemeral || replay) && enqueueTenant
+          (request.ephemeral || request.approval || replay) && enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
                 async () => {
                   if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
                     return enqueue();
-                  if (replay && !request.ephemeral) {
+                  if (replay && !request.ephemeral && !request.approval) {
                     const current = await deps.sessions.getByThread(conversation.threadRef);
                     if (current && !current.ephemeral) return enqueue();
                   }

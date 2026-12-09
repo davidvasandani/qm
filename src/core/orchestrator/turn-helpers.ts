@@ -236,6 +236,7 @@ export function replayableRequest(input: OrchestratorInput): TurnRequest {
     ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
     ...(input.readOnly ? { readOnly: true } : {}),
     ...(input.privateSessionMessage ? { privateSessionMessage: true as const } : {}),
+    ...(input.ephemeral ? { ephemeral: true } : {}),
     ...(input.sessionMessageDepth !== undefined ? { sessionMessageDepth: input.sessionMessageDepth } : {}),
     ...(input.skipMemory ? { skipMemory: true } : {}),
     ...(input.memoryNotebookOnly ? { memoryNotebookOnly: true } : {}),

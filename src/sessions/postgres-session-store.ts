@@ -654,7 +654,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     async hasPinnedClaudeCodeChat(tenant, scope) {
       const [row] = await db.forTenant(tenant).q(
         `SELECT EXISTS(SELECT 1 FROM sessions
-          WHERE tenant_id = $1 AND scope_id = $2 AND type = 'dm' AND claude_code_chat IS TRUE) AS present`,
+          WHERE tenant_id = $1 AND scope_id = $2 AND type = 'dm' AND claude_code_chat IS TRUE AND NOT ephemeral) AS present`,
         [tenant.id, scope],
       );
       return row?.present === true;
