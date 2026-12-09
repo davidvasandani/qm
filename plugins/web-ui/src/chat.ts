@@ -1402,11 +1402,8 @@ export function createChatSurface(
     }
     const tracked = new Set(trackedQueueIds(threadRef));
     const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
-    const checkingDraft = chatState.checkingDraft;
-    if (checkingDraft && active.recovery) {
+    if (chatState.checkingDraft && active.recovery) {
       chatState.checkingDraft = undefined;
-      if (!active.recovery.missing.includes(checkingDraft) && !active.recovery.settled.includes(checkingDraft))
-        ctx.composer.settleQueuedSend(checkingDraft);
       drawActiveChat(agent);
     }
     const unsaved = new Set<string>();

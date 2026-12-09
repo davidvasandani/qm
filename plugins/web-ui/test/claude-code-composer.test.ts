@@ -971,3 +971,36 @@ test("an unsent queued Hidden Chat message returns to the open composer only", a
     await h.close();
   }
 });
+
+test("reloading while a submitted message is still pending keeps its retained draft", async () => {
+  const thread = "web:tester:994fde33-4199-4e89-a59c-a81ae5b503d8";
+  const token = "send:6c7142e5-c8f4-4e01-972e-4161eb5fc4fc";
+  const text = "Still waiting for the server to save this";
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path.startsWith("/api/runs/active?"))
+        return Response.json({ runId: null, run: null, recovery: { drafts: [], settled: [], missing: [] } });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    localStorage.setItem("web-ui:drafts", JSON.stringify([[thread, text, null, null, null, null, token]]));
+    const conversation = h.visibleConversation();
+    conversation.newChat(undefined, thread);
+    await settle(() => h.requests.some((path) => path.includes(encodeURIComponent(token))));
+    await settle(() => conversation.state.checkingDraft === undefined);
+    assert.equal(conversation.state.checkingDraft, undefined);
+    assert.equal(conversation.composer.state.draft, "");
+    assert.ok(localStorage.getItem("web-ui:drafts")?.includes(text));
+  } finally {
+    await h.close();
+  }
+});

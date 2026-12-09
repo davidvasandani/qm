@@ -270,6 +270,12 @@ test("gateway provider sends the native typesafe body and records gateway decisi
     questions: { decision: { type: "choice", instructions: "q?", criteria: { yes: "a", no: "b" } } },
     state: "s",
   });
+  assert.deepEqual(
+    await ask(backend, { provider: "gw", model: "example/decision-model" }, async () => {
+      throw new Error("usage ledger unavailable");
+    }),
+    { yes: 0.8, no: 0.2 },
+  );
 });
 
 test("decisions protocol calls the Decisions API and reads its probability array", async () => {

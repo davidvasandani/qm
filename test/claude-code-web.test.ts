@@ -1529,6 +1529,10 @@ try {
   assert.equal(screeningCalls, beforeRetry + 1);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const meteredDraft = await built.app.queuedRunRecovery(testTenant, meteredOverBudget.sessionId, "alice", [
+    meteredOverBudget.id,
+  ]);
+  assert.equal(meteredDraft.drafts[0]?.text, "hello");
   const fallback = await built.runs.enqueue({
     sessionId: sharedThread,
     request: {

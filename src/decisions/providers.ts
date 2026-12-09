@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { asError, type DecisionBackend, type DecisionProvider, type DecisionQuestion } from "./decisions.ts";
 import { modelGatewayHeaders, type ModelGatewayTransportConfig } from "../model/provider-endpoints.ts";
 import { publicFetch, type AddressFetch } from "../util/network.ts";
+import { swallow } from "../util/errors.ts";
 import { countTokens } from "../util/tokens.ts";
 import type { Tenant } from "../tenants/context.ts";
 
@@ -192,11 +193,15 @@ export function createDecisionBackend(opts: {
       if (!provider.baseUrl && recordGatewayUsage) {
         const usage = body.usage as { prompt_tokens?: unknown; input_tokens?: unknown } | undefined;
         const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
-        await recordGatewayUsage(
-          typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
-            ? tokens
-            : countTokens(JSON.stringify(request)),
-        );
+        try {
+          await recordGatewayUsage(
+            typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+              ? tokens
+              : countTokens(JSON.stringify(request)),
+          );
+        } catch (error) {
+          swallow("decision provider: record gateway usage", error);
+        }
       }
       const answers = wire.answers(body);
       return Object.fromEntries(

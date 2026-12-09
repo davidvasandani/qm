@@ -145,7 +145,9 @@ export function createRunReads(
       );
       const rows = await pg.forTenant(tenant).q(
         `SELECT id, status, idempotency_key AS key,
-           CASE WHEN NOT qm_run_saved_chat_input(runs) AND result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+           CASE WHEN status IN ('done', 'failed') AND NOT qm_run_saved_chat_input(runs)
+             AND ((request::jsonb->>'surface' = 'web' AND (status = 'failed' OR result::jsonb->>'status' IN ('refused', 'failed')))
+               OR result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent'))
              THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
            request::jsonb->'attachments' AS attachments,
            result::jsonb->>'reason' AS reason,
