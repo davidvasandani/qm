@@ -536,7 +536,7 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
   assert.ok(await built.runs.withdraw(cliApproval.runId));
   await done(cli);
   const origThread = `slack:${cid}:${crypto.randomUUID()}`;
-  await built.app.upsertChannels(ch, both, Date.now() + 30, [cid]);
+  await setMembers(true);
   const { run: origRun } = await enq(origThread, {
     actor: { id: "U1", type: "internal" },
     surface: "slack",
@@ -576,7 +576,7 @@ test("orphaned signal replay stays durable across errors/OCC, deduplicates retri
       conversation: convOf(origThread),
     },
   });
-  await built.app.upsertChannels(ch, [both[0]!], Date.now() + 40, [cid]);
+  await setMembers(false);
   await completeRun(origRun.id, { status: "ok", reply: "private secret" });
   await replay(origRun.id);
   const replayedOrig = await built.runs.inFlightForThread(origThread);

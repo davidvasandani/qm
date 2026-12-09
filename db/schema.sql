@@ -6212,7 +6212,9 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-metered-check-output-tokens', '2ee645534642157a4c6cde1b6d2b7ada3097fde61633b7726e69e35fe7c11e7a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-invalidate-scope-spend-days-for-moved-sessions', 'efa7ab0dba2092a82b96b212fa346aa93d5adb8a237700e25c6e9c826d97124a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-index-completed-spend-by-scope', '311149ee50f63c6465cf12814012797a09d9d1b36cb81ddcdde1e9dcddb47441');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-install-scope-spend-rollup-trigger', 'e0796148254193c08a2da35dc8f017560e52049b6ee83b49eb29fc0257f21b73');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-sync-scope-spend-on-rollup-writes', 'e4b67c0aa9a6e7ea5fe41fe8dafe16b505f9a31eae572cf4880a8db11eec9fb7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-deduplicate-moved-session-spend-days', '6ae3bb3d4f0c18a68a7645ef2dec26a2e9d4000899c33125c92b57746e763fb1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0081-roll-up-metered-check-spend-days', 'd095e9b283b5a3cc7f392e0ce0502c14942ff2c355fe2f27c458d6d205005b82');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-index-original-run-send-key', '10daa3fd94db8cdd2d25c4d8945c364f6970f3e79782386f6d67c6fb0c3872fc');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0083-refresh-completed-scope-spend-after-trigger', '0c2d86140cd561c294bf68783b02020eceddfe6d57f2fea3fd428b6fc8add426');

@@ -593,6 +593,7 @@ export function createChatSurface(
 
   const discardedHiddenAgents = new WeakSet<Agent>();
   const confirmedHiddenDiscards = new WeakSet<Agent>();
+  const retryingHiddenDiscards = new WeakSet<Agent>();
 
   async function cleanupEphemeral(keepalive = false): Promise<boolean> {
     const { agent, threadRef, ephemeral, sessionId } = chatState;
@@ -1065,17 +1066,41 @@ export function createChatSurface(
   const stopAvatarWatch = onSpeakerAvatars(() => {
     drawActiveChat();
   });
-  const onPageHide = () => void cleanupEphemeral(true);
-  const onPageShow = (event: PageTransitionEvent) => {
-    const { agent } = chatState;
-    if (!event.persisted || !chatState.ephemeral || !agent || !discardedHiddenAgents.has(agent)) return;
+  async function restoreHiddenChat(agent: Agent): Promise<void> {
+    if (agent !== chatState.agent || retryingHiddenDiscards.has(agent)) return;
     if (confirmedHiddenDiscards.has(agent)) {
       newTemporaryChat();
       return;
     }
-    void cleanupEphemeral().then((confirmed) => {
-      if (confirmed && agent === chatState.agent) newTemporaryChat();
-    });
+    retryingHiddenDiscards.add(agent);
+    ctx.composer.state.error = "";
+    drawActiveChat(agent);
+    const confirmed = await cleanupEphemeral();
+    retryingHiddenDiscards.delete(agent);
+    if (agent !== chatState.agent) return;
+    if (confirmed) newTemporaryChat();
+    else drawActiveChat(agent);
+  }
+
+  function activeComposer(agent: Agent): TemplateResult | typeof nothing {
+    if (!chatState.ephemeral || !discardedHiddenAgents.has(agent)) return ctx.composer.composerForm(agent);
+    return html`<div class="composer-wrap">
+      ${
+        retryingHiddenDiscards.has(agent)
+          ? html`<div class="composer-note" role="status">Discarding Hidden Chat…</div>`
+          : html`<div class="composer-error" role="status">
+              ${ctx.composer.state.error || "Hidden Chat deletion has not been confirmed."}
+              <button type="button" @click=${() => void restoreHiddenChat(agent)}>Retry discard</button>
+            </div>`
+      }
+    </div>`;
+  }
+
+  const onPageHide = () => void cleanupEphemeral(true);
+  const onPageShow = (event: PageTransitionEvent) => {
+    const { agent } = chatState;
+    if (event.persisted && chatState.ephemeral && agent && discardedHiddenAgents.has(agent))
+      void restoreHiddenChat(agent);
   };
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("pageshow", onPageShow);
@@ -2106,7 +2131,7 @@ export function createChatSurface(
         showPrompts: !messages.length,
         toolbar: html`${goalStrip(agent)} ${ctx.composer.queuedStrip(agent)} ${subagentStrip()}
         ${swarmUi.strip(chatState.sessionId)} ${backgroundActivityStrip()}`,
-        composer: ctx.composer.composerForm(agent),
+        composer: activeComposer(agent),
         onPrompt: (prompt) => ctx.composer.fillSuggestedPrompt(prompt, agent),
         onDragEnter: (event) => ctx.composer.onDragEnter(event),
         onDragOver: (event) => ctx.composer.onDragOver(event),
@@ -2165,7 +2190,7 @@ export function createChatSurface(
             <div class="chat-bottom-dock">
               ${goalStrip(agent)} ${ctx.composer.queuedStrip(agent)} ${subagentStrip()}
               ${swarmUi.strip(chatState.sessionId)} ${backgroundActivityStrip()}
-              ${showWelcome && welcome.hideComposer ? nothing : ctx.composer.composerForm(agent)}
+              ${showWelcome && welcome.hideComposer ? nothing : activeComposer(agent)}
               ${ctx.pane ? nothing : suggestions} ${scrollBottomButton()}
             </div>
           </div>

@@ -169,6 +169,8 @@ async function invoke(
         let stderr = "";
         let spawnError: NodeJS.ErrnoException | undefined;
         let cliSpawnError: string | undefined;
+        let promptWriteError: string | undefined;
+        let promptWritten = prompt === undefined;
         let cliSignal: string | undefined;
         let setupError: string | undefined;
         child.on("message", (message) => {
@@ -248,6 +250,10 @@ async function invoke(
                 : new ClaudeCodeError("Claude Code on this server did not complete the request."),
             );
           }
+          if (promptWriteError || !promptWritten) {
+            console.warn("[claude-code] could not write the complete prompt", { code: promptWriteError ?? "UNKNOWN" });
+            return reject(new ClaudeCodeError("Claude Code on this server could not receive the request."));
+          }
           if (oversize && (auth || !output))
             return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
           resolve(output);
@@ -260,7 +266,12 @@ async function invoke(
             stop(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
           }
         });
-        stdin!.on("error", () => undefined);
+        stdin!.once("finish", () => {
+          promptWritten = true;
+        });
+        stdin!.on("error", (error: NodeJS.ErrnoException) => {
+          if (!stopped && prompt !== undefined) promptWriteError = validatedErrorCode(error.code) ?? "UNKNOWN";
+        });
         return started.promise;
       };
       if (!dispatch) pendingDispatch = launch();

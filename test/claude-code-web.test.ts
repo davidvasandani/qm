@@ -1862,6 +1862,33 @@ test("Claude Code accepts large prompts within the context budget", async () => 
   assert.equal(await claudeCodePrompt([], text, 120_000), expected);
 });
 
+test("Claude Code rejects a success result if the CLI closed stdin before receiving the prompt", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "qm-claude-write-test-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, "claude");
+  await writeFile(
+    bin,
+    `#!${process.execPath}
+import { closeSync } from "node:fs";
+closeSync(0);
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "incomplete" }));
+`,
+    { mode: 0o700 },
+  );
+  await assert.rejects(
+    runClaudeCode(
+      { bin, home, owner: "alice", tenant: TEST_TENANT, path: process.env.PATH ?? "" },
+      "x".repeat(1_000_000),
+      {
+        signal: AbortSignal.timeout(5_000),
+        authChecked: true,
+        dispatch: (start) => start(),
+      },
+    ),
+    /could not receive the request/,
+  );
+});
+
 test("screening can continue through all chunks after a strict verdict", async () => {
   const checked: string[] = [];
   const verdict = await screenChunks(

@@ -925,6 +925,7 @@ test("browser Back retries a failed Hidden Chat discard before replacing the cha
           return Promise.reject(new TypeError("keepalive failed"));
         }
         normal++;
+        if (normal === 1) return Response.json({ error: "discard failed" }, { status: 503 });
         return retry.promise;
       }
       return undefined;
@@ -941,11 +942,19 @@ test("browser Back retries a failed Hidden Chat discard before replacing the cha
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
     assert.equal(normal, 1);
     assert.equal(conversation.state.threadRef, hidden.threadRef);
+    const retryButton = () => conversation.state.host?.querySelector<HTMLButtonElement>(".composer-error button");
+    await settle(() => Boolean(retryButton()));
+    assert.match(conversation.state.host?.textContent ?? "", /discard failed/);
+    assert.equal(conversation.state.host?.querySelector("textarea"), null);
+    assert.equal(retryButton()?.textContent, "Retry discard");
+    retryButton()!.click();
+    assert.equal(normal, 2);
+    assert.equal(conversation.state.threadRef, hidden.threadRef);
     retry.resolve(Response.json({ deleted: true }));
     await settle(() => conversation.state.threadRef !== hidden.threadRef);
     assert.notEqual(conversation.state.threadRef, hidden.threadRef);
     assert.equal(conversation.state.ephemeral, true);
-    assert.equal(normal, 1);
+    assert.equal(normal, 2);
   } finally {
     retry.resolve(Response.json({ deleted: true }));
     await h.close();
