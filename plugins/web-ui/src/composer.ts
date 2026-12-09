@@ -367,7 +367,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function persistDraft(fullLength = false, recoveryIds?: string[]): void {
     if (!ctx.chat.state.threadRef) return;
-    if (ctx.chat.state.ephemeral) return;
+    if (ctx.chat.state.ephemeral || ctx.chat.state.checkingDraft) return;
     saveDraft(
       ctx.chat.state.threadRef,
       composerState.draft,
@@ -817,6 +817,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function composerForm(agent: Agent, header: TemplateResult | typeof nothing = nothing): TemplateResult {
     if (options.slack) return slackForm(agent, options.slack);
+    if (ctx.chat.state.checkingDraft)
+      return html`<div class="composer-wrap">
+        ${header}
+        <p role="status">Checking whether the previous message was sent…</p>
+        <button type="button" @click=${ctx.chat.resumeIfIdle}>Check again</button>
+      </div>`;
     const activeRuntimeConfig = getRuntimeConfig(scopeKey());
     const selectedModel = currentModelOption();
     if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "checking" && !fireArmed())
@@ -1669,6 +1675,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function readyToSend(): boolean {
+    if (ctx.chat.state.checkingDraft) return false;
     if (options.slack) return !composerState.processingFiles && !submitting;
     const selected = currentModelOption();
     if (!selected) return false;
@@ -2684,6 +2691,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     state: composerState,
     keyboardApproval,
     submit: async (instruction = "") => {
+      if (ctx.chat.state.checkingDraft) return;
       if (submitting || (currentModelOption() !== claudeCodeOption && !getRuntimeConfig(scopeKey()))) return;
       const agent = ctx.chat.state.agent;
       if (!agent) return;

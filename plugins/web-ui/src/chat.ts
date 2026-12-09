@@ -349,6 +349,7 @@ export function createChatSurface(
     threadRef: null as string | null,
     claudeCodeRoute: "standard" as "checking" | "claude-code" | "unavailable" | "standard",
     ephemeral: false,
+    checkingDraft: undefined as string | undefined,
     fireAndForget: false,
     sessionId: null as string | null,
     scopeId: null as string | null,
@@ -761,7 +762,8 @@ export function createChatSurface(
     chatState.rememberedSessionId = ephemeral ? null : sessionId;
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
-    const awaitingAdmission = !ephemeral && !!draftSubmission(threadRef);
+    chatState.checkingDraft = ephemeral ? undefined : draftSubmission(threadRef);
+    const awaitingAdmission = Boolean(chatState.checkingDraft);
     ctx.composer.state.draft = ephemeral || awaitingAdmission ? "" : storedDraft(threadRef);
     if (!ephemeral && !awaitingAdmission) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));
     if (restoredGeneratedDraft && !awaitingAdmission && !ctx.composer.state.draft)
@@ -1339,7 +1341,7 @@ export function createChatSurface(
   function trackedQueueIds(threadRef: string): string[] {
     const stored = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
     const submission = !chatState.ephemeral ? draftSubmission(threadRef) : undefined;
-    if (submission) stored.push(submission);
+    if (submission) stored.unshift(submission);
     if (!stored.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return [];
     return [...new Set([...stored, ...ctx.composer.queuedRunsFor(threadRef).map((run) => run.runId)])];
   }
@@ -1352,6 +1354,13 @@ export function createChatSurface(
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
     const tracked = new Set(trackedQueueIds(threadRef));
     const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
+    const checkingDraft = chatState.checkingDraft;
+    if (checkingDraft && active.recovery) {
+      chatState.checkingDraft = undefined;
+      if (!active.recovery.missing.includes(checkingDraft) && !active.recovery.settled.includes(checkingDraft))
+        ctx.composer.settleQueuedSend(checkingDraft);
+      drawActiveChat(agent);
+    }
     const unsaved = new Set<string>();
     for (const draft of recovered) {
       if (

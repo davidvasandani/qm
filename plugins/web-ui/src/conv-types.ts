@@ -53,6 +53,7 @@ interface ChatState {
   threadRef: string | null;
   claudeCodeRoute: "checking" | "claude-code" | "unavailable" | "standard";
   ephemeral: boolean;
+  checkingDraft?: string;
   fireAndForget: boolean;
   sessionId: string | null;
   scopeId: string | null;

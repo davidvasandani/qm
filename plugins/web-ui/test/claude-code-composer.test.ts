@@ -658,6 +658,9 @@ test("reopening checks submission before restoring the draft and retries with it
     await settle(() => h.requests.some((path) => path.includes(nonce)));
     assert.ok(h.requests.some((path) => path.includes(nonce)));
     assert.equal(conversation.composer.state.draft, "");
+    assert.equal(conversation.state.host?.querySelector(".composer-wrap textarea"), null);
+    await conversation.composer.submit("Do not overwrite the pending message");
+    assert.equal(submitted, undefined);
     lookup.resolve(Response.json({ runId: null, run: null, recovery: { drafts: [], settled: [], missing: [token] } }));
     await settle(() => conversation.composer.state.draft === "Retained message");
     assert.equal(conversation.composer.state.draft, "Retained message");
