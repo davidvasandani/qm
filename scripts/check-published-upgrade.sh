@@ -12,8 +12,11 @@ if [ -z "$base" ]; then
   base=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -1)
 fi
 if [ -z "$base" ]; then
-  base=v0.1.20
-  git fetch --quiet --depth 1 https://github.com/yc-software/qm "refs/tags/$base:refs/tags/$base"
+  upstream=https://github.com/yc-software/qm
+  base=$(git ls-remote --tags --refs "$upstream" 'refs/tags/v[0-9]*.[0-9]*.[0-9]*' | cut -f2 | sort -V | tail -1)
+  [ -n "$base" ] || { echo "no published release tag found" >&2; exit 1; }
+  git fetch --quiet --depth 1 "$upstream" "$base:$base"
+  base=${base#refs/tags/}
 fi
 
 worktree=$(mktemp -d)
