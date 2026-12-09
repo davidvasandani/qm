@@ -943,7 +943,7 @@ export function createTurnMethods(
       return (await deps.runs.withdraw(runId)) ? { withdrawn: true } : { withdrawn: false, reason: "started" };
     },
 
-    async signalRun(runId, { remark, ...signal }, viewer, clientSurface) {
+    async signalRun(runId, { remark, ...signal }, viewer, clientSurface, tenant) {
       if (!deps.signals) return { accepted: false, reason: "signals_unavailable" };
       const run = await deps.runs.get(runId);
       if (!run) return { accepted: false, reason: "not_found" };
@@ -1070,11 +1070,12 @@ export function createTurnMethods(
             ...(clientSurface ? { clientSurface } : {}),
             text: signal.text ?? "",
             ...(ownerClaudeCode ? { model: AUTOMATIC_CLAUDE_CODE_MODEL } : {}),
+            ...(run.request.ephemeral || stored?.ephemeral ? { ephemeral: true } : {}),
             ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),
             midTurn: route.reason === "bot-turn" && !remark ? "steer" : "queue",
             async: true,
           },
-          { ownerClaudeCode },
+          { ownerClaudeCode, tenant },
         );
         if (!own.runId) return { accepted: false, reason: own.reason ?? own.status };
         return own.steered ? { accepted: true } : { accepted: true, queuedRunId: own.runId };

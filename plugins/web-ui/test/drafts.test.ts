@@ -14,6 +14,7 @@ import {
   saveDraft,
   storedDraft,
   storedDraftAttachments,
+  storedRecoveredDraftIds,
 } from "../src/drafts.ts";
 
 const store = new Map<string, string>();
@@ -172,4 +173,14 @@ test("a full storage quota never erases an earlier persisted generated draft", (
   saveDraft("recover", "x".repeat(1500), false, true);
   assert.equal(draftFullyPersisted("recover", "x".repeat(1500)), false);
   assert.equal(store.get("web-ui:drafts"), original);
+});
+
+test("a recovered run identifier remains with the draft across reload and editing", () => {
+  saveDraft("recover", "same text", false, true, [], ["run-one"]);
+  assert.equal(draftFullyPersisted("recover", "same text", [], ["run-one"]), true);
+  assert.equal(draftFullyPersisted("recover", "same text", [], ["run-two"]), false);
+  store.set("web-ui:drafts", store.get("web-ui:drafts") + " ");
+  assert.deepEqual(storedRecoveredDraftIds("recover"), ["run-one"]);
+  saveDraft("recover", "edited");
+  assert.equal(draftFullyPersisted("recover", "edited", [], ["run-one"]), true);
 });

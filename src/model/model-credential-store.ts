@@ -71,36 +71,40 @@ export function createModelCredentialStore(input: {
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
 
-  async function classify(saved: StoredModelCredential | null): Promise<boolean> {
-    if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return false;
+  async function classify(saved: StoredModelCredential | null) {
+    if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return null;
     try {
-      const legacyClaudeSubscription = isClaudeSubscriptionToken(await secrets.get(saved.secretEnc));
-      await input.backing.update("anthropic", (current) =>
-        current.secretEnc === saved.secretEnc && current.legacyClaudeSubscription === undefined
-          ? { ...current, legacyClaudeSubscription }
-          : current,
+      const key = await secrets.get(saved.secretEnc);
+      const legacyClaudeSubscription = isClaudeSubscriptionToken(key);
+      const current = await input.backing.update("anthropic", (record) =>
+        record.secretEnc === saved.secretEnc && record.legacyClaudeSubscription === undefined
+          ? { ...record, legacyClaudeSubscription }
+          : record,
       );
-      return true;
+      return { key, current };
     } catch (error) {
       console.warn("[model] Could not classify the stored Anthropic credential", {
         reason: credentialReadFailure(error),
       });
-      return false;
+      return null;
     }
-  }
-
-  async function classifiedRecord(provider: ModelProvider): Promise<StoredModelCredential | null> {
-    const saved = await record(provider);
-    if (provider === "anthropic" && !legacyClaudeOAuthEnabled() && (await classify(saved))) return record(provider);
-    return saved;
   }
 
   return {
     async backfillLegacyAnthropicCredential() {
-      return classify(await record("anthropic"));
+      const saved = await record("anthropic");
+      const classified = await classify(saved);
+      return !!classified?.current && classified.current.secretEnc === saved?.secretEnc;
     },
     async resolve(provider) {
-      return resolve(provider, await classifiedRecord(provider));
+      const saved = await record(provider);
+      const classified = provider === "anthropic" && !legacyClaudeOAuthEnabled() ? await classify(saved) : null;
+      if (!classified) return resolve(provider, saved);
+      const { key, current } = classified;
+      if (current?.secretEnc !== saved?.secretEnc) return resolve(provider, current);
+      return current?.disabled || current?.legacyClaudeSubscription !== false
+        ? null
+        : (usableAnthropicKey(key ?? undefined, false) ?? null);
     },
 
     async set(provider, apiKey, updatedBy) {

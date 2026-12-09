@@ -156,7 +156,13 @@ interface ComposerState {
 export type SteeringRun = QueuedRun & { attachments?: Attachment[] };
 
 export interface ComposerSurface {
-  restoreQueuedSend(texts: string[], attachments: CoreAttachment[], reason: string, routeChanged: boolean): boolean;
+  restoreQueuedSend(
+    runId: string,
+    text: string,
+    attachments: CoreAttachment[],
+    reason: string,
+    routeChanged: boolean,
+  ): boolean;
   loadRecoveredAttachments(attachments: CoreAttachment[]): void;
   composerApprovalPanel(
     approvals: PendingApproval[],

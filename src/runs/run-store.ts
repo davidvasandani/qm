@@ -14,6 +14,7 @@ export interface QueuedRunRecovery {
   settled: string[];
   drafts: Array<{
     id: string;
+    runId?: string;
     text: string;
     attachments?: TurnRequest["attachments"];
     reason?: string;

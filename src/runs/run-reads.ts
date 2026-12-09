@@ -135,6 +135,7 @@ export function createRunReads(
         if (!text && !refs.length) continue;
         drafts.set(String(id), {
           id: token,
+          ...(token !== String(id) ? { runId: String(id) } : {}),
           text,
           ...(refs.length ? { attachments: refs } : {}),
           ...(typeof reason === "string" ? { reason } : {}),

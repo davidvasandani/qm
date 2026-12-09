@@ -7,7 +7,13 @@ const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
 
-type Draft = { text: string; regular?: true; generated?: true; attachments?: CoreAttachment[] };
+type Draft = {
+  text: string;
+  regular?: true;
+  generated?: true;
+  attachments?: CoreAttachment[];
+  recoveredIds?: string[];
+};
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -93,6 +99,7 @@ function loadDrafts(): Map<string, Draft> {
           ...(entry[2] === true ? { regular: true } : {}),
           ...(entry[3] === true ? { generated: true } : {}),
           ...(Array.isArray(entry[4]) ? { attachments: entry[4] as CoreAttachment[] } : {}),
+          ...(Array.isArray(entry[5]) ? { recoveredIds: entry[5].filter((id) => typeof id === "string") } : {}),
         });
       }
       trimDrafts(cache);
@@ -116,6 +123,7 @@ function persistNow(): void {
         draft.regular,
         draft.generated,
         draft.attachments,
+        draft.recoveredIds,
       ]),
     );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
@@ -182,6 +190,10 @@ export function storedDraftAttachments(key: string): CoreAttachment[] {
   return loadDrafts().get(key)?.attachments ?? [];
 }
 
+export function storedRecoveredDraftIds(key: string): string[] {
+  return loadDrafts().get(key)?.recoveredIds ?? [];
+}
+
 export function isRegularDraft(key: string): boolean {
   return loadDrafts().get(key)?.regular === true;
 }
@@ -205,24 +217,34 @@ export function saveDraft(
   generated = false,
   fullLength = false,
   attachments?: CoreAttachment[],
+  recoveredIds = storedRecoveredDraftIds(key),
 ): void {
   writeDraft(key, {
     text: generated || fullLength || storedDraft(key).length > DRAFT_MAX_CHARS ? text : text.slice(0, DRAFT_MAX_CHARS),
     ...(generated || isRegularDraft(key) ? { regular: true } : {}),
     ...(generated && text.trim() ? { generated: true } : {}),
     ...(attachments?.length ? { attachments } : {}),
+    ...(recoveredIds.length && (text.trim() || attachments?.length) ? { recoveredIds } : {}),
   });
 }
 
-export function draftFullyPersisted(key: string, text: string, attachments?: CoreAttachment[]): boolean {
+export function draftFullyPersisted(
+  key: string,
+  text: string,
+  attachments?: CoreAttachment[],
+  recoveredIds?: string[],
+): boolean {
   flushDrafts();
   try {
     const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<
-      [string, string, unknown, unknown, CoreAttachment[]?]
+      [string, string, unknown, unknown, CoreAttachment[]?, string[]?]
     >;
     return entries.some(
       (entry) =>
-        entry[0] === key && entry[1] === text && JSON.stringify(entry[4] ?? []) === JSON.stringify(attachments ?? []),
+        entry[0] === key &&
+        entry[1] === text &&
+        JSON.stringify(entry[4] ?? []) === JSON.stringify(attachments ?? []) &&
+        (!recoveredIds || JSON.stringify(entry[5] ?? []) === JSON.stringify(recoveredIds)),
     );
   } catch {
     return false;

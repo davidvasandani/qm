@@ -250,6 +250,7 @@ export async function postRunSignal(ctx: ApiCtx, clientSurface?: TurnRequest["cl
     },
     actor?.p,
     clientSurface,
+    actor ? tenantOf(ctx) : undefined,
   );
   if (outcome.accepted) return sendJson(res, 200, outcome);
   if (outcome.reason === "not_found") return sendJson(res, 404, { error: "not_found" });

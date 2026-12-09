@@ -1,3 +1,4 @@
+import { usesBrowserSession } from "./route.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../../model/claude-code-scope.ts";
 import { atLeast } from "../../personas/persona-schema.ts";
@@ -294,7 +295,7 @@ async function getSession(ctx: ApiCtx): Promise<void> {
     viewer,
     {
       surface: session.surface,
-      clientSurface: clientSurfaceOf(ctx.req.headers),
+      clientSurface: usesBrowserSession(ctx.req, { browser: "embed" }) ? clientSurfaceOf(ctx.req.headers) : undefined,
       origin: { kind: "human" },
       conversation: { kind: session.type, threadRef: session.threadRef },
     },

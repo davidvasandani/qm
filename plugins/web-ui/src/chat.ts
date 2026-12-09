@@ -1345,7 +1345,8 @@ export function createChatSurface(
     for (const draft of recovered) {
       if (
         !ctx.composer.restoreQueuedSend(
-          draft.text ? [draft.text] : [],
+          draft.runId ?? draft.id,
+          draft.text,
           draft.attachments ?? [],
           draft.reason ?? "A queued message was not sent.",
           draft.routeChanged,

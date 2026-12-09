@@ -680,7 +680,14 @@ export interface ActiveRun {
   recovery?: {
     missing: string[];
     settled: string[];
-    drafts: Array<{ id: string; text: string; attachments?: CoreAttachment[]; reason?: string; routeChanged: boolean }>;
+    drafts: Array<{
+      id: string;
+      runId?: string;
+      text: string;
+      attachments?: CoreAttachment[];
+      reason?: string;
+      routeChanged: boolean;
+    }>;
   };
 }
 
@@ -791,8 +798,11 @@ async function latestUserTurn(agent: Agent): Promise<{
   issues: string[];
   droppedIds: string[];
   retryable: Attachment[];
+  admitted?: () => void;
 }> {
-  const messages = agent.state.messages as Array<AgentMessage & { attachments?: PiAttachment[] } & SendKeyed>;
+  const messages = agent.state.messages as Array<
+    AgentMessage & { attachments?: PiAttachment[]; admitted?: () => void } & SendKeyed
+  >;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m?.role !== "user" && m?.role !== "user-with-attachments") continue;
@@ -821,6 +831,7 @@ async function latestUserTurn(agent: Agent): Promise<{
       issues: skipped.map((s) => s.note),
       droppedIds: skipped.filter((s) => s.permanent).flatMap((s) => (s.id ? [s.id] : [])),
       retryable,
+      admitted: m.admitted,
     };
   }
   return { text: "", attachments: [], issues: [], droppedIds: [], retryable: [] };
@@ -1474,11 +1485,11 @@ function sendKeyOf(message: unknown): string | undefined {
   return typeof key === "string" && key ? key : undefined;
 }
 
-export function userSendMessage(text: string, attachments?: unknown[]): AgentMessage {
+export function userSendMessage(text: string, attachments?: unknown[], admitted?: () => void): AgentMessage {
   const base = attachments?.length
     ? { role: "user-with-attachments", content: text, attachments, timestamp: Date.now() }
     : { role: "user", content: text, timestamp: Date.now() };
-  return { ...base, idempotencyKey: mintSendKey() } satisfies SendKeyed as unknown as AgentMessage;
+  return { ...base, idempotencyKey: mintSendKey(), ...(admitted ? { admitted } : {}) } as unknown as AgentMessage;
 }
 
 async function drive(
@@ -1505,7 +1516,7 @@ async function drive(
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
     const options = getTurnOptions?.() ?? {};
-    const { text, attachments, idempotencyKey, issues, droppedIds, retryable } = await latestUserTurn(agent);
+    const { text, attachments, idempotencyKey, issues, droppedIds, retryable, admitted } = await latestUserTurn(agent);
     uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
       work.status = "failed";
@@ -1535,6 +1546,7 @@ async function drive(
     });
 
     if (submit.runId) {
+      admitted?.();
       if (recoveryNonce) updateQueuedRecovery(threadRef, [submit.runId], [recoveryNonce]);
       const followed = partial as AssistantWork;
       followed.runId = submit.runId;
