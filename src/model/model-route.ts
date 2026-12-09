@@ -71,6 +71,7 @@ export interface ModelRouteOptions {
   resolveProviderKeys?: (
     provider: string,
     anthropic?: Promise<AnthropicRouteCredential | undefined>,
+    prepared?: Promise<void>,
   ) => Promise<ProviderKeys>;
   resolveAnthropicForRoute?: () => Promise<AnthropicRouteCredential>;
   ownProviders?: (includePending?: boolean) => Promise<ReadonlySet<string>>;
@@ -119,8 +120,9 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
   const companyKeys = async (
     provider: string,
     anthropic?: Promise<AnthropicRouteCredential | undefined>,
+    prepared?: Promise<void>,
   ): Promise<ProviderKeys> => {
-    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider, anthropic)) };
+    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider, anthropic, prepared)) };
     if (!usableAnthropicKey(keys.anthropic)) delete keys.anthropic;
     return keys;
   };
@@ -149,7 +151,7 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
       : await Promise.all([
-          Promise.resolve(prepared).then(() => companyKeys(provider, anthropic)),
+          companyKeys(provider, anthropic, prepared),
           anthropic
             ? anthropic.then((credential) => {
                 if (!credential) return companyGateway(model);

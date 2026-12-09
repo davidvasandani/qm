@@ -1530,10 +1530,11 @@ export function buildApp(
   const resolveCompanyProviderKeys = async (
     provider: string,
     anthropic?: Promise<AnthropicRouteCredential | undefined>,
+    prepared?: Promise<void>,
   ): Promise<ProviderKeys> => {
     const [claude, metered, chatgpt] = await Promise.all([
       resolveCompanyClaudeKeys(),
-      resolveModelProviderKeys(provider, anthropic),
+      Promise.resolve(prepared).then(() => resolveModelProviderKeys(provider, anthropic)),
       resolveCompanySubscriptionKeys(),
     ]);
     return { ...claude, ...metered, ...chatgpt };

@@ -112,8 +112,9 @@ test(
           await otherKeysStarted.promise;
           return { key, preferDirect };
         },
-        async resolveProviderKeys(_provider, anthropic) {
+        async resolveProviderKeys(_provider, anthropic, preparedKeys) {
           otherKeysStarted.resolve();
+          await preparedKeys;
           const credential = await anthropic;
           return credential?.key ? { anthropic: credential.key } : {};
         },
