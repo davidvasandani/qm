@@ -147,16 +147,20 @@ test("owner-only Claude Code reaches the portal with no regular model provider",
   assert.equal((await navigate("U-owner", claudeTenant, "desktop")).status, 200);
 });
 
-test("a failed chat-entry check reports unavailability instead of redirecting to setup", async () => {
+test("a failed chat-entry check preserves provider onboarding", async () => {
   chatEntryUnavailable = true;
   try {
-    const response = await fetch(`${base}/`, {
-      headers: { accept: "text/html", cookie: sessionCookie("U-owner", claudeTenant) },
-      redirect: "manual",
-    });
-    assert.equal(response.status, 503);
-    assert.equal(response.headers.get("location"), null);
-    assert.match(await response.text(), /Could not verify chat access/);
+    for (const [sub, tenant] of [
+      ["U-owner", claudeTenant],
+      ["U-admin", undefined],
+    ] as const) {
+      const response = await fetch(`${base}/`, {
+        headers: { accept: "text/html", cookie: sessionCookie(sub, tenant) },
+        redirect: "manual",
+      });
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get("location"), "/settings/onboarding");
+    }
   } finally {
     chatEntryUnavailable = false;
   }

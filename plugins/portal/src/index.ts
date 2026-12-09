@@ -1149,21 +1149,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const settingsPath = pathname === "/settings" || pathname.startsWith("/settings/");
   if (method === "GET" && wantsHtml(req) && !settingsPath) {
     await surfaceConfigs.refresh(session.t, session.sub);
-    if (surfaceConfigs.modelProviderConfigured(session.t) === false) {
-      const chatEntry = await canOpenClaudeCodeChat(req);
-      if (chatEntry === null)
-        return sendHtml(
-          res,
-          503,
-          connectPage({ title: "Service unavailable", body: "Could not verify chat access. Try again in a moment." }),
-        );
-      if (!chatEntry) {
-        if (await isAdmin(session.sub, session.t)) {
-          res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
-          return void res.end();
-        }
-        return sendHtml(res, 503, notConfiguredHtml());
+    if (surfaceConfigs.modelProviderConfigured(session.t) === false && !(await canOpenClaudeCodeChat(req))) {
+      if (await isAdmin(session.sub, session.t)) {
+        res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
+        return void res.end();
       }
+      return sendHtml(res, 503, notConfiguredHtml());
     }
   }
 
@@ -1171,20 +1162,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   return core ? core.shell(withoutInternalHeaders(req), res) : json(res, 404, { error: "not_found" });
 }
 
-async function canOpenClaudeCodeChat(req: IncomingMessage): Promise<boolean | null> {
+async function canOpenClaudeCodeChat(req: IncomingMessage): Promise<boolean> {
   if (!req.headers.cookie) return false;
   try {
     const response = await fetch(`${CORE}/me?chatEntry=1`, {
       headers: { cookie: req.headers.cookie },
       signal: AbortSignal.timeout(CORE_IDENTITY_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    const result = (await response.json()) as { canOpenChat?: unknown; user?: unknown };
-    if (typeof result.canOpenChat === "boolean") return result.canOpenChat;
-    return typeof result.user === "string" ? false : null;
+    if (!response.ok) return false;
+    const result = (await response.json()) as { canOpenChat?: unknown };
+    return result?.canOpenChat === true;
   } catch (error) {
     console.warn(`[portal] Claude Code chat entry check failed: ${errMessage(error)}`);
-    return null;
+    return false;
   }
 }
 
