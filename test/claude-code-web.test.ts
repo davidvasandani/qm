@@ -202,7 +202,7 @@ try {
   ) => {
     if (path === "/api/turn" && body.ephemeral && body.threadRef && !reservations.has(body.threadRef))
       await reserveHidden(user, body.threadRef);
-    return rawPost(user, body, path, client);
+    return rawPost(user, body.ephemeral ? { ...body, ephemeralReservation: true } : body, path, client);
   };
   assert.equal((await post("bob", { model: "claude-code" })).status, 403);
   assert.equal((await post("alice", { model: "claude-code", scopeId: "channel:shared" })).status, 403);
@@ -1588,6 +1588,8 @@ try {
   assert.equal(await built.runs.activeForThread(delayedHidden), null);
   const unrelated = await post("alice", { threadRef: claimThread(), ephemeral: true }).then(waitFor);
   assert.equal(unrelated.result?.status, "ok");
+  const legacyHidden = await rawPost("alice", { threadRef: claimThread(), ephemeral: true }).then(waitFor);
+  assert.equal(legacyHidden.result?.status, "ok");
 });
 
 test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {

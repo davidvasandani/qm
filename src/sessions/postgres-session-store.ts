@@ -502,6 +502,22 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return removed.length;
     },
 
+    async reapExpiredEphemeralAdmissions(limit) {
+      const cutoff = now();
+      const removed = await claimThenLoad(
+        () => claimRows(db, "claim_expired_ephemeral_admissions", [cutoff, limit]),
+        async (ids, tenant) =>
+          (
+            await db.forTenant(tenant).q(
+              `DELETE FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND thread_ref = ANY($2::text[])
+               AND expires_at <= $3 RETURNING thread_ref AS id`,
+              [tenant.id, ids, cutoff],
+            )
+          ).map((row) => ({ id: String(row.id) })),
+      );
+      return removed.length;
+    },
+
     async claimExpiredEphemeral(cutoff, limit = 100, afterId = "") {
       if (!afterId) {
         const pruneBefore = Math.min(cutoff, now() - 86_400_000);

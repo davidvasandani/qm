@@ -159,6 +159,17 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       true,
     );
 
+    await pool.query(
+      `INSERT INTO ephemeral_chat_admissions(tenant_id, thread_ref, principal_id, expires_at)
+       VALUES ($1, 'web:abandoned:expired', 'abandoned', 0)`,
+      [ambientTenant().id],
+    );
+    await app.purgeExpiredEphemeralSessions(0);
+    assert.equal(
+      (await pool.query("SELECT 1 FROM ephemeral_chat_admissions WHERE principal_id = 'abandoned'")).rowCount,
+      0,
+    );
+
     const terminalAtQuotaRef = "web:unstarted-quota:finished-without-session";
     const terminalAtQuota = await runs.enqueue({
       sessionId: terminalAtQuotaRef,

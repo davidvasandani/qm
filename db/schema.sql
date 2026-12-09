@@ -491,6 +491,19 @@ CREATE FUNCTION public.claim_ephemeral_discard_prune_candidates(cutoff bigint, l
         ORDER BY d.discarded_at, d.thread_ref LIMIT $2
     $_$;
 
+CREATE FUNCTION public.claim_expired_ephemeral_admissions(cutoff bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+  SELECT a.tenant_id, a.thread_ref FROM ephemeral_chat_admissions a
+  WHERE a.expires_at <= $1 AND a.tenant_id IN (SELECT qm_serving_tenants())
+    AND (SELECT has_table_privilege(
+      COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
+      'public.ephemeral_chat_admissions', 'SELECT'
+    ))
+  ORDER BY a.expires_at, a.tenant_id, a.thread_ref LIMIT $2
+$_$;
+
 CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -4502,6 +4515,8 @@ CREATE INDEX egress_events_by_ts ON public.egress_events USING btree (ts DESC);
 
 CREATE INDEX environment_attachments_by_env ON public.environment_attachments USING btree (environment_id);
 
+CREATE INDEX ephemeral_chat_admissions_by_expiry ON public.ephemeral_chat_admissions USING btree (expires_at, tenant_id, thread_ref);
+
 CREATE INDEX ephemeral_chat_admissions_by_principal ON public.ephemeral_chat_admissions USING btree (tenant_id, principal_id, expires_at);
 
 CREATE INDEX ephemeral_chat_discards_by_age ON public.ephemeral_chat_discards USING btree (discarded_at);
@@ -6061,3 +6076,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0061-a
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0062-track-unstarted-ephemeral-discards', '2e381d7dfd6250c0aa3c73b9fe2036ca8100dba155ac1b81d1200df55d16c83d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0063-index-unstarted-ephemeral-discards', '4ba7dbb78648eaf42abe7e24d36805864c8c2994c11cb6ab0ad8e7f3882e965b');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0064-reserve-ephemeral-admissions', '5e66b26def36de5ec3737678c01616e27b49919ce32e70c27ca33d0fe53760e0');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0065-index-ephemeral-admission-expiry', '1e1834c5fba1667fe1efd2758fbd2bb4466f2ffb3eefe9300556baddd8b690fb');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0066-reap-ephemeral-admissions', 'de153ad14df07b4185165738de44688df8aeed5e0424ce5d09b6da1df721ba61');

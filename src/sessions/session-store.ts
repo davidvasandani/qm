@@ -555,6 +555,7 @@ export interface SessionStore {
   markEphemeralExpired(tenant: Tenant, sessionId: string): Promise<void>;
   deleteSessionIfEmpty(sessionId: string): Promise<boolean>;
   reapDiscardedEphemeralRuns(limit: number): Promise<number>;
+  reapExpiredEphemeralAdmissions(limit: number): Promise<number>;
   claimExpiredEphemeral(
     cutoff: number,
     limit?: number,

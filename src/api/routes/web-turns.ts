@@ -170,7 +170,7 @@ export async function webTurnBase(
   };
 }
 
-function submitTurn(ctx: ApiCtx, turn: TurnRequest, ownerClaudeCode = false): Promise<void> {
+function submitTurn(ctx: ApiCtx, turn: TurnRequest, ownerClaudeCode = false, reserveEphemeral = false): Promise<void> {
   const startedAt = performance.now();
   ctx.res.once("finish", () => {
     console.info("[web] turn response", {
@@ -178,7 +178,11 @@ function submitTurn(ctx: ApiCtx, turn: TurnRequest, ownerClaudeCode = false): Pr
       elapsedMs: Math.round(performance.now() - startedAt),
     });
   });
-  return postTurn({ ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) }, ownerClaudeCode);
+  return postTurn(
+    { ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) },
+    ownerClaudeCode,
+    reserveEphemeral,
+  );
 }
 
 function attachmentsOf(raw: unknown): NonNullable<TurnRequest["attachments"]> {
@@ -329,7 +333,8 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     });
   if (ownerClaudeCode && attachments.length)
     return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
-  if (!ownerClaudeCode) return submitTurn(ctx, turn);
+  const reserveEphemeral = ephemeral && p.ephemeralReservation === true && !approval;
+  if (!ownerClaudeCode) return submitTurn(ctx, turn, false, reserveEphemeral);
   return submitTurn(
     ctx,
     {
@@ -341,6 +346,7 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       midTurn: "queue",
     },
     true,
+    reserveEphemeral,
   );
 }
 

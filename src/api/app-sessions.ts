@@ -1686,6 +1686,9 @@ export function createSessionMethods(
       const deadline = opts?.deadline ?? Infinity;
       const batchSize = 100;
       while (Date.now() < deadline && !opts?.stop?.()) {
+        if ((await deps.sessions.reapExpiredEphemeralAdmissions(batchSize)) < batchSize) break;
+      }
+      while (Date.now() < deadline && !opts?.stop?.()) {
         if ((await deps.sessions.reapDiscardedEphemeralRuns(batchSize)) < batchSize) break;
       }
       let afterId = "";

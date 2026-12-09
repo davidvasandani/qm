@@ -149,7 +149,7 @@ function sanitizedTurnRequest(body: TurnRequest): { request: TurnRequest } | { e
   };
 }
 
-export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<void> {
+export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false, reserveEphemeral = false): Promise<void> {
   const { res, app, url, body } = ctx;
   if (!isTurnRequest(body)) {
     return sendJson(res, 400, { error: "bad_request", message: "expected a TurnRequest" });
@@ -175,7 +175,7 @@ export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<vo
     {
       ...(ownerClaudeCode ? { ownerClaudeCode } : {}),
       ...(body.surface === "web" || body.ephemeral || body.approval ? { tenant: tenantOf(ctx) } : {}),
-      ...(body.surface === "web" && body.ephemeral && !body.approval ? { reserveEphemeral: true } : {}),
+      ...(reserveEphemeral ? { reserveEphemeral: true } : {}),
     },
   );
   if (result.status === "queued") return sendJson(res, 202, result);
