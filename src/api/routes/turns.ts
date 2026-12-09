@@ -276,16 +276,17 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   const { res, app, url, actor } = ctx;
   const threadRef = url.searchParams.get("threadRef") ?? "";
   if (!threadRef) return sendJson(res, 400, { error: "bad_request", message: "threadRef required" });
-  const active = await app.activeRunForThread(threadRef, actor?.p);
   const ids = [...new Set(url.searchParams.getAll("recover").filter((id) => /^[a-f0-9-]{36}$/i.test(id)))].slice(
     0,
     120,
   );
-  const run = active && (await app.getRun(active.runId, actor?.p));
   const recovery =
     ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
       ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids)
       : undefined;
+  if (url.searchParams.get("recoverOnly") === "1") return sendJson(res, 200, { recovery });
+  const active = await app.activeRunForThread(threadRef, actor?.p);
+  const run = active && (await app.getRun(active.runId, actor?.p));
   const live = active && run && !isTerminal(run.status) ? { runId: active.runId, run } : { runId: null, run: null };
   return sendJson(res, 200, {
     ...live,

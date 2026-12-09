@@ -1201,11 +1201,29 @@ export function makeCoreStreamFn(
 }
 
 export async function activeRunForThread(threadRef: string, recover: readonly string[] = []): Promise<ActiveRun> {
-  const q = new URLSearchParams({ threadRef });
-  for (const id of recover) q.append("recover", id);
-  const r = await api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`);
+  const batchSize = 120;
+  const batches: Array<readonly string[]> = [recover.slice(0, batchSize)];
+  for (let start = batchSize; start < recover.length; start += batchSize) {
+    batches.push(recover.slice(start, start + batchSize));
+  }
+  const [r, ...later] = await Promise.all(
+    batches.map((batch, index) => {
+      const q = new URLSearchParams({ threadRef });
+      if (index > 0) q.set("recoverOnly", "1");
+      for (const id of batch) q.append("recover", id);
+      return api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`).catch((error: unknown) => {
+        if (index === 0) throw error;
+        swallow("web-ui: recover queued run batch", error);
+        return {} as Partial<ActiveRun>;
+      });
+    }),
+  );
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
-  return { ...live, queued: r.queued ?? [], recovery: r.recovery };
+  const recovery = r.recovery && {
+    settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),
+    drafts: [r, ...later].flatMap((part) => part.recovery?.drafts ?? []),
+  };
+  return { ...live, queued: r.queued ?? [], recovery };
 }
 
 export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([

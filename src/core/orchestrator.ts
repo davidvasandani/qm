@@ -670,7 +670,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const sharedRefusal = admitSharedChat(conversation, storedSession);
       if (sharedRefusal) return sharedRefusal;
-      if (!(await managedRosterIsCurrent())) return rosterChanged();
+      if (!(await managedRosterIsCurrent())) {
+        const refusal = rosterChanged();
+        return input.claudeCodeFallbackModel !== undefined
+          ? { ...refusal, refusalKind: "claude_code_route_changed" }
+          : refusal;
+      }
       const surface = input.surface ? deps.surfaces.get(input.surface) : undefined;
       const capabilities = turnCapabilities(surface, input);
       const liveReplies = capabilities?.liveReplies === true;

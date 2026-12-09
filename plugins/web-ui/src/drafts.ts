@@ -2,7 +2,6 @@ import type { CoreAttachment } from "./core-bridge.ts";
 
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
-const QUEUED_RECOVERY_CAP = 120;
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
@@ -55,7 +54,7 @@ export function updateQueuedRecovery(threadRef: string, add: readonly string[], 
   const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
   for (const id of add) next.push([threadRef, id]);
   try {
-    localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next.slice(-QUEUED_RECOVERY_CAP)));
+    localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next));
   } catch {
     void 0;
   }
