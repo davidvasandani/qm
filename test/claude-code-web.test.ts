@@ -2115,10 +2115,7 @@ try {
   );
   const contextLimited = await post("alice", { threadRef: subscription.request.conversation.threadRef }).then(waitFor);
   assert.equal(contextLimited.result?.status, "ok");
-  assert.match(
-    contextLimited.result?.reply ?? "",
-    /omitted some earlier messages to fit (?:Claude Code’s context|the Claude Code stdin) limit/,
-  );
+  assert.match(contextLimited.result?.reply ?? "", /omitted some earlier messages to fit Claude Code’s context limit/);
   const compactHistory = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.ok(compactHistory.result?.sessionId);
   await built.sessions.append(

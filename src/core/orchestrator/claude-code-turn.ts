@@ -267,7 +267,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     let historyScreenLimited = false;
     let historyContextLimited = false;
     let historyStdinLimited = false;
-    const maxStdinBytes = claudeCode.directStdin ? Infinity : undefined;
+    const maxStdinBytes = claudeCode.brokerStdin ? undefined : Infinity;
     let historyFlagged = false;
     let historyDeferred = false;
     const screenChars = MAX_SCREEN_CHARS;

@@ -1,5 +1,5 @@
 import { isTenantId } from "./tenants/context.ts";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
 import { isClaudeSubscriptionToken, usableAnthropicKey } from "./model/claude-subscription.ts";
 import { isDnsLabel } from "../plugins/chassis/src/dns-label.ts";
@@ -462,7 +462,9 @@ export function claudeCodeConfig(env = process.env) {
     owner: owner.trim(),
     path: env.PATH,
     tenant,
-    ...(env.CLAUDE_CODE_DIRECT_STDIN === "true" ? { directStdin: true } : {}),
+    ...(env.CLAUDE_CODE_BROKER_STDIN === "true" || /^(?:[0-9a-z]{32}-)?qm-claude-client$/.test(basename(bin))
+      ? { brokerStdin: true }
+      : {}),
   };
 }
 
