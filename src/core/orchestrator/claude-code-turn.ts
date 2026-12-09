@@ -97,7 +97,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     storedSession ??
     (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode, tenant));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
-    withPrivateClaudeCodeSession(deps, tenant.id, session.id, scopeId, actorId, signal, fn);
+    withPrivateClaudeCodeSession(deps, tenant, session.id, scopeId, actorId, signal, fn);
   const writer: SessionWriter = {
     sessionId: session.id,
     ...(input.runId ? { turnId: input.runId } : {}),
@@ -343,7 +343,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       if (userSaved)
         await withPrivateClaudeCodeSession(
           deps,
-          tenant.id,
+          tenant,
           session.id,
           scopeId,
           actorId,

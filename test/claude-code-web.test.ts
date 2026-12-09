@@ -12,7 +12,8 @@ import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-i
 import type { QueuedRunRecovery } from "../src/runs/run-store.ts";
 import { createPostgresRunStore } from "../src/runs/postgres-run-store.ts";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
-import { personalScope } from "../src/types.ts";
+import { personalScope, scopeId } from "../src/types.ts";
+import { orgId } from "../src/config.ts";
 import { test } from "node:test";
 import {
   claudeCodeHistoryPayload,
@@ -532,6 +533,23 @@ try {
   const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
+  claimRuns = false;
+  const queuedForExistingHidden = claimThread();
+  const hiddenSession = await built.sessions.getOrCreateByThread(
+    queuedForExistingHidden,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+    { ephemeral: true },
+    testTenant,
+  );
+  const queuedOnHidden = await post("alice", { threadRef: queuedForExistingHidden, ephemeral: true });
+  await built.sessions.recordEphemeralDiscard(testTenant, queuedForExistingHidden);
+  claimRuns = true;
+  const discardedQueued = await waitFor(queuedOnHidden);
+  assert.match(discardedQueued.result?.reason ?? "", /Hidden Chat was discarded/);
+  assert.deepEqual(await built.sessions.getItems(hiddenSession.id, { messagesOnly: true }), []);
   claimRuns = false;
   const discardedBeforeSend = `web:alice:${randomUUID()}`;
   const earlyDiscard = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedBeforeSend)}`, {
@@ -1330,10 +1348,26 @@ try {
       await unlink(join(home, "expect-guidance"));
     }
   }
+  const blockedSetup = Promise.withResolvers<"auto">();
+  const posture = t.mock.method(built.config, "getSecurityPostureDurable", () => blockedSetup.promise);
+  try {
+    const request = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(request.result?.status, "refused");
+    assert.match(request.result.reason ?? "", /turn's time limit/);
+    assert.equal(request.result.refusalKind, "claude_code_unsent");
+    assert.ok(posture.mock.callCount());
+  } finally {
+    blockedSetup.resolve("auto");
+    posture.mock.restore();
+  }
   assert.ok(built.budget);
   await built.budget.record(testTenant, "alice", 2_000);
   const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
   assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const meteredScreenOverBudget = await post("alice", { threadRef: claimThread() }).then(waitFor);
+  assert.match(meteredScreenOverBudget.result?.reason ?? "", /budget exceeded/);
+  assert.equal(meteredScreenOverBudget.result?.refusalKind, "claude_code_unsent");
+  await built.config.setSecurityPosture(scopeId("org", orgId()), "dangerous");
   const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.equal(subscription.result?.status, "ok");
 });

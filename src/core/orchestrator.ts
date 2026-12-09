@@ -264,6 +264,7 @@ import {
   admitSharedChat,
   sharedChatInput,
   admitSubagentSession,
+  checkMeteredBudget,
   checkSpendLimit,
   createManagedRoster,
   ProjectRosterChanged,
@@ -347,6 +348,15 @@ const TURN_STALL_MS = 50 * 60_000;
 const DEFAULT_APPROVAL_SUMMARY_TIMEOUT_MS = 6_000;
 
 const DIRECTORY_INDEX_CACHE_MAX_ENTRIES = 100;
+
+class ClaudeCodeSetupCancelled extends Error {
+  readonly result: TurnResult;
+
+  constructor(result: TurnResult) {
+    super(result.reason ?? "Claude Code stopped during setup.");
+    this.result = result;
+  }
+}
 
 export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const config = deps.config;
@@ -586,6 +596,11 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const webSession = isWebThread(input.conversation.threadRef)
         ? await deps.sessions.getByThread(input.conversation.threadRef)
         : undefined;
+      if (
+        (input.ephemeral || webSession?.ephemeral) &&
+        (await deps.sessions.wasEphemeralDiscarded(tenant, input.conversation.threadRef))
+      )
+        throw new EphemeralChatDiscarded();
       input = await sharedChatInput(tenant, deps, input, webSession);
       const { actor, conversation } = input;
       const automatedTurn = input.origin.kind === "automation";
@@ -697,17 +712,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const liveReplies = capabilities?.liveReplies === true;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
-      const [approvalRecord, additionalApprovals] = await Promise.all([
-        input.approval ? pending.get(input.approval.requestId) : undefined,
-        !wantsClaudeCode && input.approval?.also?.length ? pending.getMany(input.approval.also) : [],
-      ]);
-      if (
-        !wantsClaudeCode &&
-        [approvalRecord, ...additionalApprovals].some(
-          (record) => record?.kind === "input" && isClaudeCodeModel(record.request?.model),
-        )
-      )
-        return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
       if (
         !wantsClaudeCode &&
         !input.approval &&
@@ -729,7 +733,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         try {
           const recovered = await withPrivateClaudeCodeSession(
             deps,
-            tenant.id,
+            tenant,
             storedSession.id,
             scopeId,
             actor.id,
@@ -797,15 +801,73 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           refusalKind: "claude_code_route_changed",
           reason: "This chat’s model changed. Review the current model before sending again.",
         };
+      const claudeStop = claudeCode && input.runId ? new AbortController() : undefined;
+      const stopPolling =
+        claudeStop && input.runId
+          ? startSignalPoll(
+              deps.signals,
+              input.runId,
+              {
+                onSteer: async () => false,
+                onAbort: async () => claudeStop.abort(),
+              },
+              { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
+            )
+          : undefined;
+      await using _claudeSignalsCleanup = stopPolling ? { [Symbol.asyncDispose]: stopPolling } : undefined;
+      const claudeCancel = claudeStop
+        ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
+        : input.cancel;
+      const wallClockMs =
+        input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+      const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
+      const deadline = claudeCode
+        ? AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))))
+        : undefined;
+      const claudeSignal = claudeCode
+        ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
+        : undefined;
+      const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
+        if (input.shutdown?.aborted) return { status: "queued", sessionId };
+        if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
+        return {
+          status: "refused",
+          sessionId,
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
+          reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
+        };
+      };
+      function withClaudeSetupDeadline<T>(read: () => Promise<T>): Promise<T> {
+        if (!claudeSignal) return read();
+        return withAbort(read, claudeSignal).catch((error: unknown) => {
+          if (!claudeSignal.aborted) throw error;
+          throw new ClaudeCodeSetupCancelled(cancelledClaudeTurn(storedSession?.id));
+        });
+      }
+      const [approvalRecord, additionalApprovals] = await withClaudeSetupDeadline(() =>
+        Promise.all([
+          input.approval ? pending.get(input.approval.requestId) : undefined,
+          !wantsClaudeCode && input.approval?.also?.length ? pending.getMany(input.approval.also) : [],
+        ]),
+      );
+      if (
+        !wantsClaudeCode &&
+        [approvalRecord, ...additionalApprovals].some(
+          (record) => record?.kind === "input" && isClaudeCodeModel(record.request?.model),
+        )
+      )
+        return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
       if (!claudeCode && !claudeCodeDeclined) await deps.refreshModels?.();
-      const admissionRefusal = await admitAudienceAndBudget(
-        tenant,
-        deps,
-        conversation,
-        actor,
-        surface,
-        external,
-        !claudeCode && !claudeCodeDeclined,
+      const admissionRefusal = await withClaudeSetupDeadline(() =>
+        admitAudienceAndBudget(
+          tenant,
+          deps,
+          conversation,
+          actor,
+          surface,
+          external,
+          !claudeCode && !claudeCodeDeclined,
+        ),
       );
       if (admissionRefusal) return admissionRefusal;
       const usesRegularFallback =
@@ -835,7 +897,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               personaId: input.personaId,
             }));
       const modelAccount = ownWorkTurn
-        ? (delegatedAccount ?? input.modelAccount ?? (await deps.config.getModelAccountDurable(actor.id)) ?? "company")
+        ? (delegatedAccount ??
+          input.modelAccount ??
+          (await withClaudeSetupDeadline(() => deps.config.getModelAccountDurable(actor.id))) ??
+          "company")
         : "company";
       if (usesRegularFallback) {
         const refusal = await deps.validateClaudeCodeFallback?.(
@@ -860,7 +925,19 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           ...(usesRegularFallback ? { model: input.model ?? null } : {}),
         });
       const ownScopeBotWork = isOwnScopeBotWork({ actorId: actor.id, scopeId, botActor: input.botActor });
-      const resolution = await deps.resolution.resolve(tenant, conversation, actor, external, ownScopeBotWork);
+      const resolution = await withClaudeSetupDeadline(() =>
+        deps.resolution.resolve(tenant, conversation, actor, external, ownScopeBotWork),
+      );
+      if (
+        claudeCode &&
+        resolution.securityPolicy.screening === "enforce" &&
+        !deps.securityScreener &&
+        deps.agent.screenSecurity
+      ) {
+        const overBudget = await withClaudeSetupDeadline(() => checkMeteredBudget(tenant, deps.budget, actor.id));
+        if (overBudget)
+          return mayRestoreClaudeDraft ? { ...overBudget, refusalKind: "claude_code_unsent" } : overBudget;
+      }
       const automationDestination = input.origin.kind === "automation" ? input.origin.destination : undefined;
       const audienceScopeId =
         !automationDestination ||
@@ -968,22 +1045,27 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const readKeychain =
         !strictReadOnly &&
         (!claudeCode || securityPolicy.screening !== "off" || !!input.approval || !!input.declinePendingApprovals);
-      const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] = await Promise.all([
-        hasRoster
-          ? conversationRoster(actor, conversation, () => directoryIndexFor(tenant, deps.directory)).catch(
-              swallowAs("orchestrator: conversation roster", undefined),
-            )
-          : undefined,
-        hasRoster && storedSession ? deps.sessions.latestRosterItem(storedSession.id) : undefined,
-        !claudeCode && storedSession && securityPolicy.screening !== "off"
-          ? deps.sessions.screeningState(tenant, storedSession.id, conversation.kind !== "dm")
-          : { speakers: [], screened: undefined },
-        readKeychain ? conversationKeychain(deps, actor, conversation, scopeId, external) : undefined,
-        personaRead,
-        !readKeychain || external
-          ? []
-          : personaRead.then((bound) => credentialGrants(bound && typeof bound === "object" ? bound.scope : undefined)),
-      ]);
+      const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] =
+        await withClaudeSetupDeadline(() =>
+          Promise.all([
+            hasRoster
+              ? conversationRoster(actor, conversation, () => directoryIndexFor(tenant, deps.directory)).catch(
+                  swallowAs("orchestrator: conversation roster", undefined),
+                )
+              : undefined,
+            hasRoster && storedSession ? deps.sessions.latestRosterItem(storedSession.id) : undefined,
+            !claudeCode && storedSession && securityPolicy.screening !== "off"
+              ? deps.sessions.screeningState(tenant, storedSession.id, conversation.kind !== "dm")
+              : { speakers: [], screened: undefined },
+            readKeychain ? conversationKeychain(deps, actor, conversation, scopeId, external) : undefined,
+            personaRead,
+            !readKeychain || external
+              ? []
+              : personaRead.then((bound) =>
+                  credentialGrants(bound && typeof bound === "object" ? bound.scope : undefined),
+                ),
+          ]),
+        );
       const rosterHistory = rosterItem ? [rosterItem] : [];
       const previousNames = previousRoster(rosterHistory);
       const knownNames = new Map<string, string>();
@@ -1074,42 +1156,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         } catch (err) {
           reportFailure("orchestrator: persist security screen request snapshot", err);
         }
-      };
-      const claudeStop = claudeCode && input.runId ? new AbortController() : undefined;
-      const stopPolling =
-        claudeStop && input.runId
-          ? startSignalPoll(
-              deps.signals,
-              input.runId,
-              {
-                onSteer: async () => false,
-                onAbort: async () => claudeStop.abort(),
-              },
-              { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
-            )
-          : undefined;
-      await using _claudeSignalsCleanup = stopPolling ? { [Symbol.asyncDispose]: stopPolling } : undefined;
-      const claudeCancel = claudeStop
-        ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
-        : input.cancel;
-      const wallClockMs =
-        input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-      const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
-      const deadline = claudeCode
-        ? AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))))
-        : undefined;
-      const claudeSignal = claudeCode
-        ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
-        : undefined;
-      const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
-        if (input.shutdown?.aborted) return { status: "queued", sessionId };
-        if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
-        return {
-          status: "refused",
-          sessionId,
-          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
-          reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
-        };
       };
       const classifyAs =
         (
@@ -1260,7 +1306,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             if (claudeCode && claudeSignal) {
               approval = await withPrivateClaudeCodeSession(
                 deps,
-                tenant.id,
+                tenant,
                 session.id,
                 scopeId,
                 actor.id,
@@ -3682,6 +3728,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         try {
           return await orchestrator.handleTurn(input);
         } catch (error) {
+          if (error instanceof ClaudeCodeSetupCancelled) return error.result;
           if (error instanceof EphemeralChatDiscarded) return { status: "refused", reason: error.message };
           throw error;
         }

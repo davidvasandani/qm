@@ -373,7 +373,7 @@ export function createPostgresRunStore(
             const recovered = privacy
               ? await withPrivateClaudeCodeSession(
                   privacy,
-                  tenant.id,
+                  tenant,
                   sessionId,
                   personalScope(actor),
                   actor,

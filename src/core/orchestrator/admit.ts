@@ -133,16 +133,20 @@ export async function admitAudienceAndBudget(
     }
   }
 
-  if (metered && deps.budget) {
-    const b = await deps.budget.check(tenant, actor.id);
-    if (!b.allowed) {
-      return {
-        status: "refused",
-        reason: `budget exceeded ($${b.spentUsd.toFixed(2)} of $${b.limitUsd}); try again later`,
-      };
-    }
-  }
-  return undefined;
+  return metered ? checkMeteredBudget(tenant, deps.budget, actor.id) : undefined;
+}
+
+export async function checkMeteredBudget(
+  tenant: Tenant,
+  budget: OrchestratorDeps["budget"],
+  actorId: string,
+): Promise<TurnResult | undefined> {
+  const result = await budget?.check(tenant, actorId);
+  if (!result || result.allowed) return;
+  return {
+    status: "refused",
+    reason: `budget exceeded ($${result.spentUsd.toFixed(2)} of $${result.limitUsd}); try again later`,
+  };
 }
 
 export async function checkSpendLimit(

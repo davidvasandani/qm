@@ -1,5 +1,6 @@
 import type { AdvisoryLock } from "../persistence/advisory-lock.ts";
-import { sessionPrivacyLockKey, type SessionStore } from "../sessions/session-store.ts";
+import { ephemeralDiscardLockKey, sessionPrivacyLockKey, type SessionStore } from "../sessions/session-store.ts";
+import type { Tenant } from "../tenants/context.ts";
 import { claudeCodeForTenant } from "../config.ts";
 import { appEditSlug } from "../../plugins/chassis/src/app-edit.ts";
 import { meetingIdOf } from "../api/meeting-header.ts";
@@ -113,8 +114,11 @@ export function claudeCodeRoute(
 export const claudeCodeApprovalDigest = (text: string): string => hashId([text], 64);
 
 export function withPrivateClaudeCodeSession<T>(
-  deps: { advisoryLock: AdvisoryLock; sessions: Pick<SessionStore, "get" | "participantsOf"> },
-  tenantId: string,
+  deps: {
+    advisoryLock: AdvisoryLock;
+    sessions: Pick<SessionStore, "get" | "participantsOf" | "wasEphemeralDiscarded">;
+  },
+  tenant: Tenant,
   sessionId: string,
   scopeId: ScopeId,
   actorId: string,
@@ -122,7 +126,7 @@ export function withPrivateClaudeCodeSession<T>(
   fn: () => Promise<T>,
 ): Promise<T | null> {
   return deps.advisoryLock.withLock(
-    sessionPrivacyLockKey(tenantId, sessionId),
+    sessionPrivacyLockKey(tenant.id, sessionId),
     async () => {
       const current = await deps.sessions.get(sessionId);
       const privateChat =
@@ -130,7 +134,13 @@ export function withPrivateClaudeCodeSession<T>(
         isPersonalClaudeCodeSession(current, scopeId) &&
         (await deps.sessions.participantsOf(sessionId)).every((participant) => samePerson(participant, actorId));
       signal?.throwIfAborted();
-      return privateChat ? fn() : null;
+      if (!privateChat) return null;
+      if (!current.ephemeral) return fn();
+      return deps.advisoryLock.withLock(
+        ephemeralDiscardLockKey(tenant.id, current.threadRef),
+        async () => ((await deps.sessions.wasEphemeralDiscarded(tenant, current.threadRef)) ? null : fn()),
+        signal,
+      );
     },
     signal,
   );
