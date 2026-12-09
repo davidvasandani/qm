@@ -1319,6 +1319,33 @@ export function createChatSurface(
     };
   }
 
+  async function reconcileQueuedRuns(
+    agent: Agent,
+    threadRef: string,
+    active: Awaited<ReturnType<typeof activeRunForThread>>,
+  ): Promise<void> {
+    if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+    const queued = ctx.composer.queuedRunsFor(threadRef);
+    const liveIds = new Set([active.runId, ...active.queued.map((run) => run.runId)]);
+    ctx.composer.setQueuedRuns(threadRef, active.queued);
+    if (!appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return;
+    const disappeared = queued.filter((run) => !liveIds.has(run.runId));
+    const refused = await Promise.all(
+      disappeared.map(async (run) => {
+        try {
+          const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(run.runId)}`);
+          return terminal.result?.refusalKind === "claude_code_route_changed" ? run.text : undefined;
+        } catch (error) {
+          reportHandledError("web:reconcile_queued_run", error);
+          return undefined;
+        }
+      }),
+    );
+    if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+    const texts = refused.filter((text): text is string => !!text);
+    if (texts.length) ctx.composer.restoreQueuedRouteConflict(texts);
+  }
+
   async function followNextQueuedRun(
     agent: Agent,
     threadRef: string,
@@ -1334,7 +1361,8 @@ export function createChatSurface(
     }
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     const next = ctx.composer.queuedRunsFor(threadRef).find((r) => r.runId === active.runId);
-    ctx.composer.setQueuedRuns(threadRef, active.queued);
+    await reconcileQueuedRuns(agent, threadRef, active);
+    if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     if (!active.runId || !active.run || runIsTerminal(active.run)) return drawActiveChat(agent);
     const recorded = (agent.state.messages.at(-1) as { role?: string } | undefined)?.role === "user";
     if (active.run.input) agent.state.messages = continuableMessages(agent.state.messages, active.run.input).messages;
@@ -1342,6 +1370,9 @@ export function createChatSurface(
     agent.streamFn = makeRunResumeStreamFn(active.runId, active.run, onWork, runSlot);
     try {
       await (!active.run.input && next && !recorded ? agent.prompt(next.text) : agent.continue());
+      const last = agent.state.messages.at(-1) as { sendBlocked?: string } | undefined;
+      if (agent === chatState.agent && next && last?.sendBlocked === "claude_code_route_changed")
+        ctx.composer.restoreQueuedRouteConflict([next.text]);
     } catch (err) {
       if (agent === chatState.agent) ctx.composer.state.error = errMessage(err, "Could not follow the queued message.");
     } finally {
@@ -1361,9 +1392,8 @@ export function createChatSurface(
     workingRun?: string,
   ): Promise<boolean> {
     const lookup = activeRunForThread(threadRef).then(
-      (activeRun) => {
-        if (agent === chatState.agent && threadRef === chatState.threadRef)
-          ctx.composer.setQueuedRuns(threadRef, activeRun.queued);
+      async (activeRun) => {
+        await reconcileQueuedRuns(agent, threadRef, activeRun);
         return activeRun.runId && activeRun.run && !runIsTerminal(activeRun.run)
           ? { runId: activeRun.runId, run: activeRun.run }
           : null;

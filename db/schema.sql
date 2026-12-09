@@ -5910,3 +5910,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-p
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', '6944592bf8615058c8f457bd123cdb49314fde4af66119f6a04e1e939e79b682');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'a35f48727a45b15587298bd46f74f5f55ee677c767918f62029ac37d5a33e2b1');
