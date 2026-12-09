@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { startWithFakeCore, type CoreHit } from "./fake-core.ts";
 
 let providerConfigured = false;
+let chatEntryUnavailable = false;
 const claudeTenant = "a2c8e6ec-dfa0-48cd-9813-8b1bee6465bc";
 
 const upstream = createServer((req: IncomingMessage, res) => {
@@ -15,11 +16,14 @@ const upstream = createServer((req: IncomingMessage, res) => {
         webuiModels: [],
         baseModel: "m",
         modelProviderConfigured: providerConfigured,
-        claudeCodeProfileConfigured: true,
       }),
     );
   }
   if (req.url === "/me?chatEntry=1") {
+    if (chatEntryUnavailable) {
+      res.writeHead(503);
+      return void res.end();
+    }
     const cookie = req.headers.cookie
       ?.split(";")
       .map((item) => item.trim())
@@ -30,7 +34,7 @@ const upstream = createServer((req: IncomingMessage, res) => {
       Date.now(),
     );
     res.writeHead(200, { "content-type": "application/json" });
-    return void res.end(JSON.stringify({ claudeCodeChat: session?.t === claudeTenant && session.sub === "U-owner" }));
+    return void res.end(JSON.stringify({ canOpenChat: session?.t === claudeTenant && session.sub === "U-owner" }));
   }
   if (req.url?.startsWith("/v1/admin/whoami")) {
     res.writeHead(200, { "content-type": "application/json" });
@@ -138,7 +142,22 @@ test("owner-only Claude Code reaches the portal with no regular model provider",
   assert.equal(((await owner.json()) as CoreHit).lane, "shell");
   assert.equal((await navigate("U-member", claudeTenant)).status, 503);
   assert.equal((await navigate("U-owner")).status, 302);
-  assert.equal((await navigate("U-owner", claudeTenant, "desktop")).status, 302);
+  assert.equal((await navigate("U-owner", claudeTenant, "desktop")).status, 200);
+});
+
+test("a failed chat-entry check reports unavailability instead of redirecting to setup", async () => {
+  chatEntryUnavailable = true;
+  try {
+    const response = await fetch(`${base}/`, {
+      headers: { accept: "text/html", cookie: sessionCookie("U-owner", claudeTenant) },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("location"), null);
+    assert.match(await response.text(), /Could not verify chat access/);
+  } finally {
+    chatEntryUnavailable = false;
+  }
 });
 
 test("once a provider is configured, admin HTML navigation reaches the web UI again", async () => {

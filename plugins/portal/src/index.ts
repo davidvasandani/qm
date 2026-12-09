@@ -1,4 +1,3 @@
-import { clientSurfaceOf } from "../../chassis/src/client-surface.ts";
 import {
   DESKTOP_LAUNCH_SCRIPT,
   DESKTOP_LAUNCH_SCRIPT_HASH,
@@ -154,12 +153,10 @@ const surfaceConfigs = createSurfaceConfigs(NEUTRAL_ACCENT, async (tenant, sub) 
   const body = (await r.json()) as {
     branding?: { accent?: unknown; selfLabel?: unknown };
     modelProviderConfigured?: unknown;
-    claudeCodeProfileConfigured?: unknown;
   };
   return {
     ...(typeof body.branding?.accent === "string" ? { accent: body.branding.accent } : {}),
     ...(typeof body.branding?.selfLabel === "string" ? { selfLabel: body.branding.selfLabel } : {}),
-    ...(body.claudeCodeProfileConfigured === true ? { claudeCodeProfileConfigured: true as const } : {}),
     ...(typeof body.modelProviderConfigured === "boolean"
       ? { modelProviderConfigured: body.modelProviderConfigured }
       : {}),
@@ -355,13 +352,13 @@ async function isOrgAdmin(sub: string, tenant?: string): Promise<boolean> {
   return (await adminRoleOf(sub, tenant)) === "org_admin";
 }
 
-const CANONICAL_TIMEOUT_MS = 4_000;
+const CORE_IDENTITY_TIMEOUT_MS = 4_000;
 
 const canonicalPrincipal = createCanonicalResolver(async (sub, tenant) => {
   const path = withSourceAuthNonce(`/v1/principals/${encodeURIComponent(sub)}/canonical`, CORE_SIGNING_SECRET);
   const r = await fetch(`${CORE}${path}`, {
     headers: { ...signedHeaders(CORE_SIGNING_SECRET, "GET", path), ...portalIdentityHeaders(sub, tenant) },
-    signal: AbortSignal.timeout(CANONICAL_TIMEOUT_MS),
+    signal: AbortSignal.timeout(CORE_IDENTITY_TIMEOUT_MS),
   });
   if ([401, 403, 404].includes(r.status)) throw new IdentityRejected(`HTTP ${r.status}`);
   if (!r.ok) {
@@ -380,7 +377,7 @@ const signedInNames = createSignedInNames({
   core: CORE,
   signingSecret: CORE_SIGNING_SECRET,
   identityHeaders: portalIdentityHeaders,
-  timeoutMs: CANONICAL_TIMEOUT_MS,
+  timeoutMs: CORE_IDENTITY_TIMEOUT_MS,
 });
 
 function identityUnavailable(req: IncomingMessage, res: ServerResponse): void {
@@ -1152,15 +1149,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const settingsPath = pathname === "/settings" || pathname.startsWith("/settings/");
   if (method === "GET" && wantsHtml(req) && !settingsPath) {
     await surfaceConfigs.refresh(session.t, session.sub);
-    if (
-      surfaceConfigs.modelProviderConfigured(session.t) === false &&
-      !(surfaceConfigs.claudeCodeProfileConfigured(session.t) && (await hasClaudeCodeChatEntry(req)))
-    ) {
-      if (await isAdmin(session.sub, session.t)) {
-        res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
-        return void res.end();
+    if (surfaceConfigs.modelProviderConfigured(session.t) === false) {
+      const chatEntry = await canOpenClaudeCodeChat(req);
+      if (chatEntry === null)
+        return sendHtml(
+          res,
+          503,
+          connectPage({ title: "Service unavailable", body: "Could not verify chat access. Try again in a moment." }),
+        );
+      if (!chatEntry) {
+        if (await isAdmin(session.sub, session.t)) {
+          res.writeHead(302, { location: "/settings/onboarding", "cache-control": "no-store" });
+          return void res.end();
+        }
+        return sendHtml(res, 503, notConfiguredHtml());
       }
-      return sendHtml(res, 503, notConfiguredHtml());
     }
   }
 
@@ -1168,17 +1171,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   return core ? core.shell(withoutInternalHeaders(req), res) : json(res, 404, { error: "not_found" });
 }
 
-async function hasClaudeCodeChatEntry(req: IncomingMessage): Promise<boolean> {
-  if (!req.headers.cookie || clientSurfaceOf(req.headers) !== "browser") return false;
+async function canOpenClaudeCodeChat(req: IncomingMessage): Promise<boolean | null> {
+  if (!req.headers.cookie) return false;
   try {
     const response = await fetch(`${CORE}/me?chatEntry=1`, {
       headers: { cookie: req.headers.cookie },
-      signal: AbortSignal.timeout(2_000),
+      signal: AbortSignal.timeout(CORE_IDENTITY_TIMEOUT_MS),
     });
-    return response.ok && ((await response.json()) as { claudeCodeChat?: unknown }).claudeCodeChat === true;
+    if (!response.ok) return null;
+    const result = (await response.json()) as { canOpenChat?: unknown };
+    return typeof result.canOpenChat === "boolean" ? result.canOpenChat : null;
   } catch (error) {
     console.warn(`[portal] Claude Code chat entry check failed: ${errMessage(error)}`);
-    return false;
+    return null;
   }
 }
 

@@ -58,7 +58,11 @@ async function me(ctx: ApiCtx): Promise<void> {
   const user = actor.p;
   const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
   const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
-  if (ctx.url.searchParams.get("chatEntry") === "1") return sendJson(res, 200, { claudeCodeChat: claudeCode });
+  const hasPinnedClaudeCodeChat = () => deps.sessions.hasPinnedClaudeCodeChat(tenantOf(ctx), personalScope(user));
+  if (ctx.url.searchParams.get("chatEntry") === "1") {
+    const canOpenChat = !actor.imp && (claudeCodeOwner || (await hasPinnedClaudeCodeChat()));
+    return sendJson(res, 200, { canOpenChat });
+  }
   const [permissions, slack, slackInstalled, auth, branding, starters, teammate, hasSentWebMessage] = await Promise.all(
     [
       permissionsOf(ctx, user),
@@ -77,11 +81,7 @@ async function me(ctx: ApiCtx): Promise<void> {
     (connection) => !auth.account || auth.account === "personal" || auth.account === connection.provider,
   );
   const hasPinnedChat =
-    !actor.imp &&
-    !claudeCode &&
-    auth.individualModelAuth &&
-    !modelAuthConnected &&
-    (await deps.sessions.hasPinnedClaudeCodeChat(tenantOf(ctx), personalScope(user)));
+    !actor.imp && !claudeCode && auth.individualModelAuth && !modelAuthConnected && (await hasPinnedClaudeCodeChat());
 
   const slackConnected = Boolean(slackInstalled);
   const generated = Boolean(deps.suggestedActivities);

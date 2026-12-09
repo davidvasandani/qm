@@ -265,9 +265,9 @@ try {
     assert.equal(response.status, 200);
     return response.json();
   };
-  assert.deepEqual(await chatEntry("alice"), { claudeCodeChat: true });
-  assert.deepEqual(await chatEntry("bob"), { claudeCodeChat: false });
-  assert.deepEqual(await chatEntry("alice", "desktop"), { claudeCodeChat: false });
+  assert.deepEqual(await chatEntry("alice"), { canOpenChat: true });
+  assert.deepEqual(await chatEntry("bob"), { canOpenChat: false });
+  assert.deepEqual(await chatEntry("alice", "desktop"), { canOpenChat: true });
   const native = await fetch(`${url}/me`, {
     headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
   });
@@ -1472,6 +1472,8 @@ try {
     assert.equal(pinnedTranscript.status, 200);
     const pinnedSession = (await pinnedTranscript.json()) as { session: { claudeCodeRoute?: string } };
     assert.equal(pinnedSession.session.claudeCodeRoute, "unavailable");
+    assert.deepEqual(await chatEntry("alice", "desktop"), { canOpenChat: true });
+    assert.deepEqual(await chatEntry("bob"), { canOpenChat: false });
     const preservedThread = pairedThread;
     assert.equal(await routeFor("alice", preservedThread), "claude-code");
     const unavailableChat = await post("alice", { threadRef: preservedThread });
