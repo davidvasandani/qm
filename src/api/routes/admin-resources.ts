@@ -480,7 +480,7 @@ export const ADMIN_RESOURCES: readonly AdminResource[] = [
         return { error: "base-model requires { modelId: string } (empty string clears the override)" };
       const modelId = typeof raw === "string" ? raw.trim() : "";
       if (modelId && !resolveModel(modelId)) return { error: `unknown model id: ${modelId}` };
-      const managedKeys = await ctx.deps.modelCredentials.availability();
+      const managedKeys = await ctx.deps.modelCredentials.availability(resolveModel(modelId)?.provider === "anthropic");
       const runtime = await ctx.deps.config.getRuntimeSelectionDurable(scope);
       if (!modelId) await ctx.deps.config.setRuntimeSelection(scope, null);
       else {
@@ -539,7 +539,7 @@ export const ADMIN_RESOURCES: readonly AdminResource[] = [
         return { error: "runtime requires fastMode (boolean)" };
       if (purpose && fastMode === true && !fastModeModelIds().includes(modelId))
         return { error: `fast mode is not supported by ${modelId}` };
-      const managedKeys = await ctx.deps.modelCredentials.availability();
+      const managedKeys = await ctx.deps.modelCredentials.availability(resolveModel(modelId)?.provider === "anthropic");
       if (!modelServiceable(modelId, managedKeys))
         return {
           error: `model ${modelId} isn't serviceable on this deployment: its provider key is not configured`,
