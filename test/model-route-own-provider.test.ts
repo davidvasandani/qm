@@ -91,7 +91,6 @@ test(
       ["sk-ant-api-metered", true, "org_key"],
     ] as const) {
       let reads = 0;
-      let prepared = false;
       const otherKeysStarted = Promise.withResolvers<void>();
       const aliases: Record<string, string> = key ? { [claude]: claude } : {};
       const models = createModelRoutes({
@@ -105,10 +104,9 @@ test(
           await Promise.resolve();
           if (key) delete aliases[claude];
           else aliases[claude] = claude;
-          prepared = true;
         },
         async resolveAnthropicForRoute() {
-          assert.equal(prepared, true);
+          assert.equal(aliases[claude], key ? undefined : claude);
           reads++;
           await otherKeysStarted.promise;
           return { key, preferDirect };
