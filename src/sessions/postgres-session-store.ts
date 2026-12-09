@@ -586,7 +586,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.length > 0;
     },
 
-    async recordEphemeralDiscard(tenant, threadRef, actorIds) {
+    async recordEphemeralDiscardAndAbort(tenant, threadRef, actorIds) {
       await db.forTenant(tenant).q(
         `WITH discard AS (
            INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)

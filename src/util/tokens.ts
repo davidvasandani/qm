@@ -5,12 +5,24 @@ let tokenizer: ReturnType<typeof getTokenizer> | undefined;
 const CHUNK_CHARS = 4_000;
 const SAMPLE_CAP_CHARS = 64_000;
 
-export function countTokens(text: string): number {
+export function countFullTokens(text: string): number {
   tokenizer ??= getTokenizer();
-  const sample = text.length > SAMPLE_CAP_CHARS ? text.slice(0, SAMPLE_CAP_CHARS) : text;
   let n = 0;
-  for (let i = 0; i < sample.length; i += CHUNK_CHARS) {
-    n += tokenizer.encode(sample.slice(i, i + CHUNK_CHARS).normalize("NFKC"), "all").length;
+  let previousChunk = "";
+  let previousCount = 0;
+  for (let i = 0; i < text.length; i += CHUNK_CHARS) {
+    const chunk = text.slice(i, i + CHUNK_CHARS);
+    if (chunk !== previousChunk) {
+      previousChunk = chunk;
+      previousCount = tokenizer.encode(chunk.normalize("NFKC"), "all").length;
+    }
+    n += previousCount;
   }
-  return sample.length === text.length ? n : Math.ceil((n * text.length) / sample.length);
+  return n;
+}
+
+export function countTokens(text: string): number {
+  if (text.length <= SAMPLE_CAP_CHARS) return countFullTokens(text);
+  const sample = text.slice(0, SAMPLE_CAP_CHARS);
+  return Math.ceil((countFullTokens(sample) * text.length) / sample.length);
 }

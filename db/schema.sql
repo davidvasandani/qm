@@ -510,15 +510,28 @@ CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integ
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $_$
-        SELECT sessions.tenant_id, sessions.id FROM sessions
-        WHERE ephemeral = true AND sessions.id > $3
-          AND CASE WHEN EXISTS (
-            SELECT 1 FROM ephemeral_chat_discards d
-            WHERE d.tenant_id = sessions.tenant_id AND d.thread_ref = sessions.thread_ref
-          ) THEN sessions.tenant_id IN (SELECT qm_serving_tenants())
-          ELSE COALESCE(last_activity, created_at) < $1 END
-        ORDER BY sessions.id LIMIT $2
-    $_$;
+  WITH serving AS MATERIALIZED (SELECT qm_serving_tenants() AS tenant_id),
+  aged AS (
+    SELECT s.tenant_id, s.id
+    FROM sessions s
+    WHERE s.ephemeral = true AND s.id > $3 AND COALESCE(s.last_activity, s.created_at) < $1
+      AND NOT EXISTS (
+        SELECT 1 FROM ephemeral_chat_discards d WHERE d.tenant_id = s.tenant_id AND d.thread_ref = s.thread_ref
+      )
+    ORDER BY s.id LIMIT $2
+  ), discarded AS (
+    SELECT s.tenant_id, s.id
+    FROM serving t
+    JOIN ephemeral_chat_discards d ON d.tenant_id = t.tenant_id
+    JOIN sessions s ON s.tenant_id = d.tenant_id AND s.thread_ref = d.thread_ref
+    WHERE s.ephemeral = true AND s.id > $3
+    ORDER BY s.id LIMIT $2
+  )
+  SELECT * FROM aged
+  UNION ALL
+  SELECT * FROM discarded
+  ORDER BY id LIMIT $2
+$_$;
 
 CREATE FUNCTION public.claim_expired_file_uploads(bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -4809,6 +4822,8 @@ CREATE INDEX sessions_by_scope_activity ON public.sessions USING btree (scope_id
 
 CREATE INDEX sessions_conversations_by_scope_activity ON public.sessions USING btree (scope_id, COALESCE(last_activity, created_at) DESC, id DESC) WHERE (origin = 'conversation'::text);
 
+CREATE INDEX sessions_ephemeral_expiry ON public.sessions USING btree (COALESCE(last_activity, created_at), id) WHERE (ephemeral = true);
+
 CREATE INDEX sessions_other_background_by_scope_activity ON public.sessions USING btree (scope_id, COALESCE(last_activity, created_at) DESC, id DESC) WHERE (origin <> ALL (ARRAY['conversation'::text, 'cron'::text]));
 
 CREATE INDEX sessions_own_chats_by_user_activity ON public.sessions USING btree (tenant_id, COALESCE(last_user_activity, created_at) DESC, id DESC) WHERE ((parent_session_id IS NULL) AND (NOT ephemeral));
@@ -6229,3 +6244,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0086-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0087-remove-historical-web-chat-backfill-procedure', '20ca5b31a91e677ff64c7a5f2eb9cf8aca52e3c595e1ef1dea372c329605f618');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0088-index-stored-browser-send-key', '45c48b77c9ccb4966d6aa52bc2654b938ae8ee5bfcb784d92dd9962637b1430d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0089-retire-inferred-browser-send-key-index', 'd8fc51b6a4aad41fb17426243cc40962a3895f8c6cc4e2da681e3fd27288a6c8');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0090-index-ephemeral-session-expiry', '83b807e5b523e98a7b0cbe804f45dc120d90a746d9d33761045630e3ca15a614');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0091-select-hidden-chat-expiry-and-discards-separately', '784a814223108d9253d6f30c6e66c7f0bb2275fe241e8a15b780b1703ce4b159');

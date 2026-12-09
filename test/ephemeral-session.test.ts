@@ -275,10 +275,10 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
         text: "discarded first message",
       },
     });
-    await sessions.recordEphemeralDiscard(ambientTenant(), orphanRef);
+    await sessions.recordEphemeralDiscardAndAbort(ambientTenant(), orphanRef);
     const live = (await runs.claim("w-orphan", 60_000, 5)).find(({ id }) => id === orphan.run.id);
     assert.ok(live);
-    await sessions.recordEphemeralDiscard(ambientTenant(), orphanRef);
+    await sessions.recordEphemeralDiscardAndAbort(ambientTenant(), orphanRef);
     const abortSignals = await pool.query("SELECT kind FROM run_signals WHERE run_id = $1", [live.id]);
     assert.deepEqual(abortSignals.rows, [{ kind: "abort" }]);
     assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
@@ -315,13 +315,13 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
         conversation: { ...enqueued.run.request.conversation, threadRef: pendingDiscardRef },
       },
     });
-    await sessions.recordEphemeralDiscard(ambientTenant(), pendingDiscardRef);
+    await sessions.recordEphemeralDiscardAndAbort(ambientTenant(), pendingDiscardRef);
     assert.equal((await runs.get(pendingDiscard.run.id))?.status, "pending");
     assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
     assert.equal(await runs.get(pendingDiscard.run.id), null);
 
     const backlogRef = `web:${user}:discarded-run-backlog`;
-    await sessions.recordEphemeralDiscard(ambientTenant(), backlogRef);
+    await sessions.recordEphemeralDiscardAndAbort(ambientTenant(), backlogRef);
     await pool.query(
       `INSERT INTO runs(id, tenant_id, session_id, status, request, created_at, seq)
        SELECT 'discarded-backlog-' || n, $1::uuid, $2, 'done', $3, $4, n FROM generate_series(1, 101) n`,
@@ -357,7 +357,7 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
       { ephemeral: true },
       ambientTenant(),
     );
-    await sessions.recordEphemeralDiscard(ambientTenant(), discardedRef);
+    await sessions.recordEphemeralDiscardAndAbort(ambientTenant(), discardedRef);
     await sessions.append({ sessionId: discarded.id }, { kind: "AgentMessage", text: "late output" });
     assert.equal(await app.purgeExpiredEphemeralSessions(0), 1);
     assert.equal(await sessions.get(discarded.id), null);

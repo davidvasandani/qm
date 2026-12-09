@@ -34,7 +34,7 @@ import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
 import { errMessage, reportFailure, swallowAs } from "../../util/errors.ts";
-import { countTokens } from "../../util/tokens.ts";
+import { countFullTokens } from "../../util/tokens.ts";
 import { pgTextSafe } from "../../util/text.ts";
 import { MAX_DOCUMENT_TEXT_CHARS } from "../documents.ts";
 import { MAX_CONTEXT_TOKENS } from "./compaction.ts";
@@ -249,7 +249,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     await withAbort(() => deps.sessions.addParticipant(session.id, actorId), signal);
     await withAbort(() => bindScreenSession(session.id), signal);
     const standingGuidance = await withAbort(guidance, signal);
-    const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
+    const promptBudget = MAX_CONTEXT_TOKENS - countFullTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
     let historyScreenLimited = false;
     let historyContextLimited = false;

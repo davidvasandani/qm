@@ -141,7 +141,7 @@ test("the Hidden Chat reaper leaves a discarded run in a non-serving tenant alon
     const ref = `discarded:${tenantId}`;
     await withTenant(tenantId, async (tenant) => {
       await runtime.runs.enqueue({ sessionId: ref, request: { ...turn(ref), ephemeral: true } });
-      await sessions.recordEphemeralDiscard(tenant, ref);
+      await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     });
   }
   assert.equal(await sessions.reapDiscardedEphemeralRuns(10), 1);
@@ -164,7 +164,7 @@ test("discarded Hidden Chat transcripts wait for their tenant to serve", { skip 
       { ephemeral: true },
       tenant,
     );
-    await sessions.recordEphemeralDiscard(tenant, ref);
+    await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     await sessions.markEphemeralExpired(tenant, session.id);
     return session;
   });
@@ -179,7 +179,7 @@ test("discarded Hidden Chat transcripts wait for their tenant to serve", { skip 
       { ephemeral: true },
       tenant,
     );
-    await sessions.recordEphemeralDiscard(tenant, ref);
+    await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
     return session;
   });
   const claimed = await sessions.claimExpiredEphemeral(Date.now());

@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { withAbort } from "../util/async.ts";
 import { hashId } from "../util/crypto.ts";
-import { countTokens } from "../util/tokens.ts";
+import { countFullTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
 type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
@@ -454,7 +454,7 @@ export async function claudeCodePrompt(
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
-  let tokens = countTokens(required);
+  let tokens = countFullTokens(required);
   if (tokens > maxTokens) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
@@ -467,7 +467,7 @@ export async function claudeCodePrompt(
         break;
       }
     }
-    tokens += countTokens(`${message},`);
+    tokens += countFullTokens(`${message},`);
     if (tokens > maxTokens) {
       onHistoryLimit?.("context");
       break;
@@ -475,7 +475,7 @@ export async function claudeCodePrompt(
     candidates.push(message);
   }
   const chronological = candidates.reverse();
-  const fits = (start: number) => countTokens(envelope(chronological.slice(start))) <= maxTokens;
+  const fits = (start: number) => countFullTokens(envelope(chronological.slice(start))) <= maxTokens;
   const start = fits(0) ? 0 : fittingHistoryStart(chronological.length, fits);
   if (start) onHistoryLimit?.("context");
   const prior = chronological.slice(start);
@@ -503,7 +503,7 @@ export function claudeCodeRevisionPrompt(
   const instructions = guidance ? [JSON.stringify(guidance)] : [];
   const history = messages.map((message) => JSON.stringify(message));
   const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) => countTokens(prompt) <= maxTokens;
+  const fits = (prompt: string) => countFullTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;

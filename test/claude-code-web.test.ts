@@ -632,7 +632,7 @@ try {
     testTenant,
   );
   const queuedOnHidden = await rawPost("alice", { threadRef: queuedForExistingHidden, ephemeral: true });
-  await built.sessions.recordEphemeralDiscard(testTenant, queuedForExistingHidden);
+  await built.sessions.recordEphemeralDiscardAndAbort(testTenant, queuedForExistingHidden);
   claimRuns = true;
   const discardedQueued = await waitFor(queuedOnHidden);
   assert.match(discardedQueued.result?.reason ?? "", /Hidden Chat was discarded/);
@@ -1112,6 +1112,35 @@ try {
     assert.equal(stopped.result?.stopped, true);
     const stoppedItems = await built.sessions.getItems(stopped.result!.sessionId!, { turnId: runId });
     assert.ok(stoppedItems.some((item) => item.kind === "Stop"));
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  const discardedActiveThread = claimThread();
+  await writeFile(pauseFile, "");
+  try {
+    const runningHidden = await post("alice", { threadRef: discardedActiveThread, ephemeral: true });
+    assert.equal(runningHidden.status, 202);
+    const { runId } = (await runningHidden.json()) as { runId: string };
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(20);
+    }
+    await access(join(home, "chat-active"));
+    const response = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedActiveThread)}`, {
+      method: "DELETE",
+      headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+    });
+    assert.deepEqual(await response.json(), { deleted: true });
+    assert.equal(await built.runs.get(runId), null);
+    assert.equal(await built.sessions.getByThread(discardedActiveThread), null);
   } finally {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
@@ -1932,6 +1961,17 @@ test("Claude Code accepts large prompts within the context budget", async () => 
   assert.ok(Buffer.byteLength(expected) > 512 * 1024);
   assert.ok(countTokens(expected) < 120_000);
   assert.equal(await claudeCodePrompt([], text, 120_000), expected);
+});
+
+test("Claude Code counts dense text after a low-token prompt prefix", async () => {
+  const text = " ".repeat(64_000) + "界".repeat(160_000);
+  const required = JSON.stringify([{ role: "user", text }]);
+  assert.ok(countTokens(required) < 120_000);
+  assert.equal(await claudeCodePrompt([], text, 120_000), null);
+  assert.equal(
+    claudeCodeRevisionPrompt(required, "A draft", { action: "retry", reason: "Test", message: "Revise." }, 120_000),
+    null,
+  );
 });
 
 test("Claude Code rejects a success result if the CLI closed stdin before receiving the prompt", async (t) => {
