@@ -713,7 +713,7 @@ test("legacy credential classification backfills the marker after one secret rea
   assert.equal(reads, 1);
 });
 
-test("a metered Anthropic route becomes available after the credential upgrade", async (t) => {
+test("a pre-backfill metered Anthropic credential is classified on demand", async (t) => {
   const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
   process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
   t.after(() => {
@@ -739,13 +739,13 @@ test("a metered Anthropic route becomes available after the credential upgrade",
       async delete() {},
     }),
   });
-  assert.equal(await credentials.resolve("anthropic"), null);
+  assert.equal(await credentials.resolve("openai"), "openai-test");
   assert.equal(reads, 0);
   assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
-  assert.equal(reads, 0);
-  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
-  assert.equal(await credentials.backfillLegacyAnthropicCredential(), true);
-  assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
+  const [key, availability] = await Promise.all([credentials.resolve("anthropic"), credentials.availability()]);
+  assert.equal(key, "sk-ant-api-test");
+  assert.deepEqual(availability, { anthropic: true, openai: true, openrouter: false });
+  assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, false);
   const { built, close } = start();
   t.after(close);
   const picker = await runtimeConfigBody(

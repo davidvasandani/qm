@@ -705,9 +705,9 @@ export function buildApp(
       };
     },
   };
-  const ownModelProviders = async (): Promise<ReadonlySet<string>> =>
+  const ownModelProviders = async (provider: string): Promise<ReadonlySet<string>> =>
     new Set(
-      (await directModelCredentials.statuses())
+      (await directModelCredentials.statuses(provider === "anthropic"))
         .filter((status) => status.source === "admin" && status.configured)
         .map((status) => status.provider),
     );

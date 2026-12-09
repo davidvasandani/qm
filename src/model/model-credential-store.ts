@@ -36,7 +36,7 @@ export interface ModelCredentialStore {
   backfillLegacyAnthropicCredential(): Promise<boolean>;
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
-  statuses(): Promise<ModelCredentialStatus[]>;
+  statuses(classifyAnthropic?: boolean): Promise<ModelCredentialStatus[]>;
   availability(): Promise<ModelProviderAvailability>;
 }
 
@@ -77,7 +77,15 @@ export function createModelCredentialStore(input: {
     if (saved?.disabled) return null;
     const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
     const secretEnc = saved?.secretEnc;
-    if (filterLegacy && secretEnc && saved?.legacyClaudeSubscription !== false) return null;
+    if (filterLegacy && secretEnc && saved.legacyClaudeSubscription === undefined) {
+      const classified = await classify(saved);
+      return classified?.current.secretEnc === secretEnc &&
+        !classified.current.disabled &&
+        classified.current.legacyClaudeSubscription === false
+        ? (usableAnthropicKey(classified.key, false) ?? null)
+        : null;
+    }
+    if (filterLegacy && secretEnc && saved.legacyClaudeSubscription !== false) return null;
     const key = secretEnc ? await secrets.get(secretEnc) : input.fallback?.[provider]?.trim();
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
@@ -99,7 +107,7 @@ export function createModelCredentialStore(input: {
           ? { ...record, legacyClaudeSubscription }
           : record,
       );
-      return current;
+      return current ? { current, key } : null;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       console.warn("[model] Could not save the Anthropic credential classification", {
@@ -129,7 +137,7 @@ export function createModelCredentialStore(input: {
     async backfillLegacyAnthropicCredential() {
       const saved = await record("anthropic");
       const classified = await classify(saved);
-      return !!classified && classified.secretEnc === saved?.secretEnc;
+      return !!classified && classified.current.secretEnc === saved?.secretEnc;
     },
     async resolve(provider) {
       return resolve(provider, await record(provider));
@@ -164,11 +172,12 @@ export function createModelCredentialStore(input: {
       if (saved?.secretEnc) await secrets.delete(saved.secretEnc);
     },
 
-    async statuses() {
+    async statuses(classifyAnthropic = false) {
       return Promise.all(
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
-          const saved = await record(provider);
+          let saved = await record(provider);
           const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
+          if (filterLegacy && classifyAnthropic) saved = (await classify(saved))?.current ?? saved;
           let configured: boolean | undefined;
           if (filterLegacy) {
             configured = saved
@@ -197,7 +206,7 @@ export function createModelCredentialStore(input: {
     },
 
     async availability() {
-      const configured = new Map((await this.statuses()).map((status) => [status.provider, status.configured]));
+      const configured = new Map((await this.statuses(true)).map((status) => [status.provider, status.configured]));
       return {
         anthropic: configured.get("anthropic") === true,
         openai: configured.get("openai") === true,

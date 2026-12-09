@@ -63,7 +63,7 @@ export interface ModelRouteOptions {
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
   resolveProviderKeys?: (provider: string) => Promise<ProviderKeys>;
-  ownProviders?: () => Promise<ReadonlySet<string>>;
+  ownProviders?: (provider: string) => Promise<ReadonlySet<string>>;
 }
 
 export function configRouteOptions(config: Config): ModelRouteOptions {
@@ -113,7 +113,9 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     personalKeys ? personalModelId(id, personalKeys) : companyServedId(id);
   const companyGateway = async (model: { id: string; provider: unknown }) => {
     if (!opts.modelGateway?.models[model.id] || isGatewayModelId(model.id)) return opts.modelGateway;
-    return (await opts.ownProviders?.())?.has(String(model.provider)) ? undefined : opts.modelGateway;
+    return (await opts.ownProviders?.(String(model.provider)))?.has(String(model.provider))
+      ? undefined
+      : opts.modelGateway;
   };
   const route = async (requestedId: string, personalKeys?: ProviderKeys): Promise<ModelRoute> => {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
