@@ -1,3 +1,4 @@
+import type { QueuedRunRecovery } from "../runs/run-store.ts";
 import type { ReviewStore } from "../auto-pilot/review.ts";
 import type { PersonaHandover } from "../personas/persona-handover.ts";
 import type { Tenant } from "../tenants/context.ts";
@@ -404,6 +405,7 @@ export interface App {
     threadRef: string,
     viewer?: string,
   ): Promise<{ runId: string; queued?: Array<{ runId: string; text: string; hasAttachments?: boolean }> } | null>;
+  queuedRunRecovery(tenant: Tenant, threadRef: string, viewer: string, ids: string[]): Promise<QueuedRunRecovery>;
   editQueuedRun(
     runId: string,
     text: string,

@@ -668,6 +668,10 @@ export interface ActiveRun {
   runId: string | null;
   run: RunPoll | null;
   queued: QueuedRun[];
+  recovery?: {
+    settled: string[];
+    drafts: Array<{ id: string; text: string; reason?: string; routeChanged: boolean }>;
+  };
 }
 
 export interface QueuedRun {
@@ -1187,13 +1191,12 @@ export function makeCoreStreamFn(
   return fn as unknown as StreamFn;
 }
 
-export async function activeRunForThread(threadRef: string): Promise<ActiveRun> {
+export async function activeRunForThread(threadRef: string, recover: readonly string[] = []): Promise<ActiveRun> {
   const q = new URLSearchParams({ threadRef });
-  const r = await api<{ runId?: string | null; run?: RunPoll | null; queued?: QueuedRun[] }>(
-    `/api/runs/active?${q.toString()}`,
-  );
+  for (const id of recover) q.append("recover", id);
+  const r = await api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`);
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
-  return { ...live, queued: r.queued ?? [] };
+  return { ...live, queued: r.queued ?? [], recovery: r.recovery };
 }
 
 const CLAUDE_CODE_ROUTE_REFUSALS = new Set([

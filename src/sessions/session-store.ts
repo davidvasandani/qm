@@ -1,4 +1,4 @@
-import type { RehomedRequest } from "../runs/run-store.ts";
+import type { RehomedRequest, Run } from "../runs/run-store.ts";
 import { createHash } from "node:crypto";
 import type { TenantLookup } from "../tenants/lookup.ts";
 import type { Tenant } from "../tenants/context.ts";
@@ -616,7 +616,7 @@ export interface SessionStore {
     scopeId: ScopeId,
     spawnMeta: ReadonlyMap<string, SpawnMeta>,
     requests?: ReadonlyMap<string, RehomedRequest>,
-  ): Promise<void>;
+  ): Promise<Run[]>;
 
   unshareChat(tenant: Tenant, sessionIds: readonly string[], memberId: string): Promise<void>;
 

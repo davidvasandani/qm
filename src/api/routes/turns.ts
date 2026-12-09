@@ -7,7 +7,7 @@ import { isTerminal } from "../../runs/run-store.ts";
 import { sendJson } from "../http.ts";
 import { isObj } from "./shared.ts";
 import { isClientSurface, SURFACE_BRIEFING_STATE_MAX } from "../../../plugins/chassis/src/client-surface.ts";
-import { type ApiCtx, type Route } from "./route.ts";
+import { tenantOf, usesBrowserSession, type ApiCtx, type Route } from "./route.ts";
 
 function renderSurfaceBriefing(surface: SurfaceBriefing): string {
   return [
@@ -277,9 +277,21 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   const threadRef = url.searchParams.get("threadRef") ?? "";
   if (!threadRef) return sendJson(res, 400, { error: "bad_request", message: "threadRef required" });
   const active = await app.activeRunForThread(threadRef, actor?.p);
+  const ids = [...new Set(url.searchParams.getAll("recover").filter((id) => /^[a-f0-9-]{36}$/i.test(id)))].slice(
+    0,
+    120,
+  );
   const run = active && (await app.getRun(active.runId, actor?.p));
+  const recovery =
+    ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
+      ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids)
+      : undefined;
   const live = active && run && !isTerminal(run.status) ? { runId: active.runId, run } : { runId: null, run: null };
-  return sendJson(res, 200, { ...live, ...(active?.queued ? { queued: active.queued } : {}) });
+  return sendJson(res, 200, {
+    ...live,
+    ...(active?.queued ? { queued: active.queued } : {}),
+    ...(recovery ? { recovery } : {}),
+  });
 }
 
 async function patchQueuedRun(ctx: ApiCtx): Promise<void> {

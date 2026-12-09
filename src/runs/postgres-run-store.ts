@@ -262,6 +262,8 @@ export function createPostgresRunStore(
       );
     },
 
+    publishTerminal: settle,
+
     onTerminal(listener): void {
       terminalListeners.push(listener);
     },

@@ -79,6 +79,7 @@ import {
   markRegularDraft,
   newChatDraftKey,
   saveDraft,
+  draftFullyPersisted,
   updateQueuedRecovery,
 } from "./drafts";
 import { canFire, FIRE_AND_FORGET, nextPaint, sentFrom } from "./fire-and-forget";
@@ -328,10 +329,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   let generatedDraft = false;
 
-  function persistDraft(): void {
+  function persistDraft(fullLength = false): void {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
-    saveDraft(ctx.chat.state.threadRef, composerState.draft, generatedDraft);
+    saveDraft(ctx.chat.state.threadRef, composerState.draft, generatedDraft, fullLength);
     if (!generatedDraft && isUnsentNewChat()) {
       const carried = newChatDraftKey(appState.me?.user);
       saveDraft(carried, composerState.draft);
@@ -2508,11 +2509,16 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       ctx.chat.drawActiveChat();
     },
     restoreQueuedSend: (texts, reason, routeChanged) => {
-      composerState.draft = [...new Set([...texts, composerState.draft].filter(Boolean))].join("\n");
+      const draft = composerState.draft;
+      const included = `\n${draft}\n`;
+      const missing = texts.filter((text) => !included.includes(`\n${text}\n`));
+      composerState.draft = [...new Set(missing), draft].filter(Boolean).join("\n");
       composerState.error = reason;
-      persistDraft();
+      persistDraft(true);
       if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
       ctx.chat.drawActiveChat();
+      const thread = ctx.chat.state.threadRef;
+      return !thread || ctx.chat.state.ephemeral || draftFullyPersisted(thread, composerState.draft);
     },
     restageAttachments,
     composerForm,

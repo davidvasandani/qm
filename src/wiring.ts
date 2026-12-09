@@ -1925,6 +1925,7 @@ export function buildApp(
   });
   const sharedChats = createSharedChats({
     sessions,
+    runs,
     files,
     acl,
     get approvals() {

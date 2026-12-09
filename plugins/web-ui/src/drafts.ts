@@ -174,12 +174,22 @@ export function forgetRegularDraftRoute(key: string): void {
   if (previous?.regular) writeDraft(key, { text: previous.text, generated: previous.generated });
 }
 
-export function saveDraft(key: string, text: string, generated = false): void {
+export function saveDraft(key: string, text: string, generated = false, fullLength = false): void {
   writeDraft(key, {
-    text: generated ? text : text.slice(0, DRAFT_MAX_CHARS),
+    text: generated || fullLength || storedDraft(key).length > DRAFT_MAX_CHARS ? text : text.slice(0, DRAFT_MAX_CHARS),
     ...(generated || isRegularDraft(key) ? { regular: true } : {}),
     ...(generated && text.trim() ? { generated: true } : {}),
   });
+}
+
+export function draftFullyPersisted(key: string, text: string): boolean {
+  flushDrafts();
+  try {
+    const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<[string, string]>;
+    return entries.some((entry) => entry[0] === key && entry[1] === text);
+  } catch {
+    return false;
+  }
 }
 
 function writeDraft(key: string, draft: Draft): void {

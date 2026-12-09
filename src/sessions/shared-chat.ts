@@ -1,3 +1,4 @@
+import type { RunStore } from "../runs/run-store.ts";
 import { isSharedChatScope } from "../../plugins/chassis/src/shared-chat-scope.ts";
 import type { AclStore } from "../acl/acl-store.ts";
 import type { FileArtifactStore } from "../files/file-artifact-store.ts";
@@ -100,6 +101,7 @@ function sharedSpawnMeta(meta: SpawnMeta, ref: string, audience: Principal[], ve
 }
 
 export interface SharedChatDeps {
+  runs: Pick<RunStore, "publishTerminal">;
   sessions: Pick<
     SessionStore,
     | "get"
@@ -206,7 +208,7 @@ export function createSharedChats(deps: SharedChatDeps) {
               ]),
             )
           : undefined;
-        await deps.sessions.shareChat(
+        const refused = await deps.sessions.shareChat(
           tenant,
           moving ? root.id : null,
           tree.map((session) => session.id),
@@ -215,6 +217,7 @@ export function createSharedChats(deps: SharedChatDeps) {
           metas,
           requests,
         );
+        for (const run of refused) deps.runs.publishTerminal(run);
         if (!moving) return;
         const members = next.members.map((externalId) => ({ externalId }));
         const pending = await deps.approvals.selectEntries({

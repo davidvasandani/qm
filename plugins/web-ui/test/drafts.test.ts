@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   clearAllDrafts,
   clearDraft,
+  draftFullyPersisted,
   flushDrafts,
   isGeneratedDraft,
   isRegularDraft,
@@ -141,4 +142,13 @@ test("queued recovery persists identifiers scoped to a thread and clears them at
   assert.deepEqual(queuedRecoveryIds("bob:chat"), ["three"]);
   clearAllDrafts();
   assert.deepEqual(queuedRecoveryIds("alice:chat"), []);
+});
+
+test("recovered long text can be saved without changing the draft route", () => {
+  const text = "long recovery ".repeat(4000);
+  saveDraft("recover", text, false, true);
+  assert.equal(draftFullyPersisted("recover", text), true);
+  assert.equal(isRegularDraft("recover"), false);
+  saveDraft("recover", text + "edited");
+  assert.equal(draftFullyPersisted("recover", text + "edited"), true);
 });

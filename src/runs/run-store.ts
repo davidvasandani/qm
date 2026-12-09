@@ -9,6 +9,11 @@ import { sleep } from "../util/async.ts";
 
 type RunStatus = "pending" | "running" | "done" | "failed";
 
+export interface QueuedRunRecovery {
+  settled: string[];
+  drafts: Array<{ id: string; text: string; reason?: string; routeChanged: boolean }>;
+}
+
 export type RunPriority = 0 | 1 | 2;
 export const MAX_PREEMPTIONS = 3;
 
@@ -165,6 +170,14 @@ export interface RunStore {
   terminalFinished(after: TerminalCursor, beforeMs: number, limit: number): Promise<Run[]>;
   markReturned(runId: string): Promise<void>;
   deferReturn(runId: string, delayMs: number): Promise<void>;
+
+  publishTerminal(run: Run): void;
+  queuedRunRecovery(
+    tenant: Tenant,
+    threadRef: string,
+    actorIds: readonly string[],
+    ids: string[],
+  ): Promise<QueuedRunRecovery>;
 
   onTerminal(listener: (run: Run) => void): void;
 

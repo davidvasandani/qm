@@ -85,7 +85,6 @@ import {
   withBase,
   type SessionPin,
   activeRunForThread,
-  ApiError,
   stopThreadRun,
   api,
   approvalDecidableDuringRun,
@@ -240,7 +239,6 @@ import {
   markRegularDraft,
   queuedRecoveryIds,
   updateQueuedRecovery,
-  flushDrafts,
   newChatDraftKey,
   saveDraft,
   storedDraft,
@@ -1323,69 +1321,38 @@ export function createChatSurface(
     };
   }
 
-  async function reconcileQueuedRuns(
+  function trackedQueueIds(threadRef: string): string[] {
+    const stored = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
+    if (!stored.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return [];
+    return [...new Set([...stored, ...ctx.composer.queuedRunsFor(threadRef).map((run) => run.runId)])];
+  }
+
+  function reconcileQueuedRuns(
     agent: Agent,
     threadRef: string,
     active: Awaited<ReturnType<typeof activeRunForThread>>,
-  ): Promise<void> {
+  ): void {
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    const durableIds = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
-    if (!durableIds.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") {
-      ctx.composer.setQueuedRuns(threadRef, active.queued);
-      return;
-    }
-    const queued = ctx.composer.queuedRunsFor(threadRef);
-    const liveIds = new Set([active.runId, ...active.queued.map((run) => run.runId)]);
-    if (!chatState.ephemeral)
-      updateQueuedRecovery(
-        threadRef,
-        active.queued.filter((run) => !durableIds.includes(run.runId)).map((run) => run.runId),
-      );
-    const disappeared = [...new Set([...durableIds, ...queued.map((run) => run.runId)])].filter(
-      (id) => !liveIds.has(id),
-    );
-    const resolved = await Promise.all(
-      disappeared.map(async (id) => {
-        try {
-          const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(id)}`);
-          return { id, result: terminal.result, text: terminal.input?.text, settled: runIsTerminal(terminal) };
-        } catch (error) {
-          if (!(error instanceof ApiError && error.status === 404))
-            reportHandledError("web:reconcile_queued_run", error);
-          return { id, result: null, settled: error instanceof ApiError && error.status === 404 };
-        }
-      }),
-    );
-    if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    const restored = resolved.flatMap(({ id, result, text }) => {
-      const recoveredText = text ?? queued.find((run) => run.runId === id)?.text;
-      return recoveredText &&
-        (result?.refusalKind === "claude_code_route_changed" || result?.refusalKind === "claude_code_expired")
-        ? [
-            {
-              text: recoveredText,
-              reason: result.reason,
-              routeChanged: result.refusalKind === "claude_code_route_changed",
-            },
-          ]
-        : [];
-    });
-    if (restored.length)
+    const tracked = new Set(trackedQueueIds(threadRef));
+    const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
+    const saved =
+      !recovered.length ||
       ctx.composer.restoreQueuedSend(
-        restored.map((run) => run.text),
-        [...new Set(restored.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
-        restored.some((run) => run.routeChanged),
+        recovered.map((run) => run.text),
+        [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
+        recovered.some((run) => run.routeChanged),
       );
-    if (!chatState.ephemeral) {
-      if (restored.length) flushDrafts();
+    const unsaved = new Set(saved ? [] : recovered.map(({ id }) => id));
+    if (
+      !chatState.ephemeral &&
+      (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")
+    )
       updateQueuedRecovery(
         threadRef,
-        [],
-        resolved.filter(({ settled }) => settled).map(({ id }) => id),
+        active.queued.map((run) => run.runId),
+        active.recovery?.settled.filter((id) => !unsaved.has(id)),
       );
-    }
-    const pending = new Set(resolved.filter(({ settled }) => !settled).map(({ id }) => id));
-    ctx.composer.setQueuedRuns(threadRef, [...active.queued, ...queued.filter((run) => pending.has(run.runId))]);
+    ctx.composer.setQueuedRuns(threadRef, active.queued);
   }
 
   async function followNextQueuedRun(
@@ -1396,14 +1363,14 @@ export function createChatSurface(
   ): Promise<void> {
     let active: Awaited<ReturnType<typeof activeRunForThread>>;
     try {
-      active = await activeRunForThread(threadRef);
+      active = await activeRunForThread(threadRef, trackedQueueIds(threadRef));
     } catch (error) {
       reportHandledError("web:reattach_active_run", error);
       return;
     }
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     const next = ctx.composer.queuedRunsFor(threadRef).find((r) => r.runId === active.runId);
-    await reconcileQueuedRuns(agent, threadRef, active);
+    reconcileQueuedRuns(agent, threadRef, active);
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     if (!active.runId || !active.run || runIsTerminal(active.run)) return drawActiveChat(agent);
     const recorded = (agent.state.messages.at(-1) as { role?: string } | undefined)?.role === "user";
@@ -1412,17 +1379,6 @@ export function createChatSurface(
     agent.streamFn = makeRunResumeStreamFn(active.runId, active.run, onWork, runSlot);
     try {
       await (!active.run.input && next && !recorded ? agent.prompt(next.text) : agent.continue());
-      const last = agent.state.messages.at(-1) as { sendBlocked?: string; errorMessage?: string } | undefined;
-      if (
-        agent === chatState.agent &&
-        next &&
-        (last?.sendBlocked === "claude_code_route_changed" || last?.sendBlocked === "claude_code_expired")
-      )
-        ctx.composer.restoreQueuedSend(
-          [next.text],
-          last.errorMessage ?? "The queued message was not sent.",
-          last.sendBlocked === "claude_code_route_changed",
-        );
     } catch (err) {
       if (agent === chatState.agent) ctx.composer.state.error = errMessage(err, "Could not follow the queued message.");
     } finally {
@@ -1441,9 +1397,9 @@ export function createChatSurface(
     runningSince?: number,
     workingRun?: string,
   ): Promise<boolean> {
-    const lookup = activeRunForThread(threadRef).then(
-      async (activeRun) => {
-        await reconcileQueuedRuns(agent, threadRef, activeRun);
+    const lookup = activeRunForThread(threadRef, trackedQueueIds(threadRef)).then(
+      (activeRun) => {
+        reconcileQueuedRuns(agent, threadRef, activeRun);
         return activeRun.runId && activeRun.run && !runIsTerminal(activeRun.run)
           ? { runId: activeRun.runId, run: activeRun.run }
           : null;

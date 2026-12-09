@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { signRequest } from "../src/auth/source-auth.ts";
 import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
+import type { QueuedRunRecovery } from "../src/runs/run-store.ts";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
 import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
@@ -556,6 +557,20 @@ try {
   assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
   assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
   assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
+  const recoveredOnReload = (user: string) =>
+    fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${strictRefusal.id}`, {
+      headers: { cookie: browserSessionCookie(user) },
+    }).then(async (response) => (await response.json()) as { recovery: QueuedRunRecovery });
+  assert.deepEqual((await recoveredOnReload("alice")).recovery.drafts, [
+    {
+      id: strictRefusal.id,
+      text: "private queued follow-up",
+      reason: "This chat is shared. Start a personal chat to send using Claude Code.",
+      routeChanged: true,
+    },
+  ]);
+  assert.deepEqual((await recoveredOnReload("bob")).recovery.drafts, []);
+
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
   assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
   assert.deepEqual(await built.app.regenerateTitle(sharedId!, "alice"), { title: "Shared conversation summary" });

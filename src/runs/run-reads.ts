@@ -13,6 +13,7 @@ export function createRunReads(
   | "inFlightForThread"
   | "inFlight"
   | "activeSessionIds"
+  | "queuedRunRecovery"
   | "list"
 > {
   const { query: q } = pg;
@@ -25,6 +26,7 @@ export function createRunReads(
     | "inFlightForThread"
     | "inFlight"
     | "activeSessionIds"
+    | "queuedRunRecovery"
     | "list"
   > = {
     async getByDedupKey(dedupKey) {
@@ -93,6 +95,40 @@ export function createRunReads(
     async activeSessionIds(): Promise<string[]> {
       const { rows } = await q("SELECT DISTINCT session_id FROM runs WHERE status IN ('pending','running')");
       return rows.map((r) => r.session_id as string);
+    },
+
+    async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
+      const rows = await pg.forTenant(tenant).q(
+        `SELECT id, status,
+           CASE WHEN result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired')
+             THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text') END AS text,
+           result::jsonb->>'reason' AS reason,
+           result::jsonb->>'refusalKind' AS "refusalKind"
+         FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
+           AND request::jsonb#>>'{actor,id}' = ANY($4::text[])`,
+        [tenant.id, threadRef, ids, actorIds],
+      );
+      const live = new Set(
+        rows.filter(({ status }) => status === "pending" || status === "running").map(({ id }) => id),
+      );
+      const drafts = new Map(
+        rows.flatMap(({ id, text, reason, refusalKind }) =>
+          typeof text === "string" && text
+            ? [
+                [
+                  String(id),
+                  {
+                    id: String(id),
+                    text,
+                    ...(typeof reason === "string" ? { reason } : {}),
+                    routeChanged: refusalKind === "claude_code_route_changed",
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      );
+      return { settled: ids.filter((id) => !live.has(id)), drafts: ids.flatMap((id) => drafts.get(id) ?? []) };
     },
 
     async list({

@@ -1,3 +1,4 @@
+import { rowToRun } from "../runs/run-rows.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import { sessionPrivacyLockKey } from "./session-store.ts";
@@ -326,13 +327,14 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     },
 
     async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta, requests) {
-      await db.forTenant(tenant).transaction(async (client) => {
+      return db.forTenant(tenant).transaction(async (client) => {
+        let refused: ReturnType<typeof rowToRun>[] = [];
         if (rosterFrom) {
           await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
             sessionPrivacyLockKey(tenant.id, rosterFrom),
           ]);
           if (requests?.size) {
-            await client.query(
+            const { rows } = await client.query(
               `WITH refused AS (
                  UPDATE runs SET status = 'done', finished_at = $3,
                    result = jsonb_build_object(
@@ -341,12 +343,13 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                    )::text
                  WHERE tenant_id = $1 AND session_id = ANY($2::text[]) AND status = 'pending'
                    AND request::jsonb->>'model' = 'claude-code' AND request::jsonb->'approval' IS NULL
-                 RETURNING session_id
+                 RETURNING *
                )
-               SELECT pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
+               SELECT refused.*, pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
                FROM refused`,
               [tenant.id, [...requests.keys()], Date.now()],
             );
+            refused = rows.map(rowToRun);
             await client.query(
               `UPDATE runs r SET request = (
            CASE WHEN r.status = 'pending'
@@ -405,6 +408,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             [...memberIds],
           ],
         );
+        return refused;
       });
     },
 

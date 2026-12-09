@@ -83,6 +83,7 @@ export function createTurnMethods(
   | "syncRunStream"
   | "activeRunForThread"
   | "withdrawRun"
+  | "queuedRunRecovery"
   | "editQueuedRun"
   | "signalRun"
   | "replayOrphanedRunSignals"
@@ -895,6 +896,10 @@ export function createTurnMethods(
           ...(run.request.attachments?.length ? { hasAttachments: true } : {}),
         }));
       return { runId: live.id, ...(queued.length ? { queued } : {}) };
+    },
+
+    queuedRunRecovery(tenant, threadRef, viewer, ids) {
+      return deps.runs.queuedRunRecovery(tenant, threadRef, personIds(viewer), ids);
     },
 
     async editQueuedRun(runId, text, expectedText, viewer) {
