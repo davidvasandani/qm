@@ -164,9 +164,15 @@ export async function checkSpendLimit(
           { category: "turn", code: "spend_limit_check", message: errMessage(e), scopeLabel: scopeId },
           e,
         );
-        return null;
+        return undefined;
       })
     : null;
+  if (fresh && spendLimit === undefined) {
+    return {
+      spendLimit: null,
+      refusal: { status: "refused", reason: "QM could not verify the scope spend cap.", refusalKind: "model_budget" },
+    };
+  }
   if (spendLimit?.over) {
     audit({ action: "spend_limit.refused", resource: scopeId, detail: spendLimit.over });
     return {
@@ -174,5 +180,5 @@ export async function checkSpendLimit(
       refusal: { status: "refused", reason: spendLimitRefusal(spendLimit), refusalKind: "model_budget" },
     };
   }
-  return { spendLimit };
+  return { spendLimit: spendLimit ?? null };
 }

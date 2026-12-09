@@ -1005,9 +1005,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const securityPolicy = resolution.securityPolicy;
       const enforceScreen = securityPolicy.screening === "enforce";
-      const allowMeteredSpend =
+      const meteredSpendBlock =
         claudeCode && spendLimits
-          ? async () => !(await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit, true)).refusal
+          ? async () => {
+              const checked = await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit, true);
+              return checked.spendLimit?.over ? "The scope has reached its spend cap." : checked.refusal?.reason;
+            }
           : undefined;
       const recordMeteredScopeSpend = claudeCode
         ? (tokens: number) => deps.sessions.recordMeteredCheckSpend?.(tenant, scopeId, tokens, estimateCostUsd(tokens))
@@ -1015,7 +1018,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
         ...(claudeCode ? { chargeMeteredScreening: true } : {}),
-        ...(allowMeteredSpend ? { allowMeteredSpend } : {}),
+        ...(meteredSpendBlock ? { meteredSpendBlock } : {}),
         ...(recordMeteredScopeSpend ? { recordMeteredScopeSpend } : {}),
         thread: conversation.threadRef,
         ...(input.runId ? { runId: input.runId } : {}),
@@ -1372,7 +1375,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           securityPolicy,
           recoveredApproval: recoveredClaudeApproval,
           guidance: turnGuidance(resolution.guidance, undefined),
-          allowMeteredSpend,
+          meteredSpendBlock,
           recordMeteredScopeSpend,
           bindScreenSession: async (id) => {
             screenSession.id = id;

@@ -77,7 +77,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 
 export interface SecurityScreenContext {
   chargeMeteredScreening?: boolean;
-  allowMeteredSpend?: () => Promise<boolean>;
+  meteredSpendBlock?: () => Promise<string | undefined>;
   recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   mode: "observe" | "enforce";
   signal?: AbortSignal;
@@ -170,7 +170,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           signal,
         });
       }
-      if (context.allowMeteredSpend && !(await context.allowMeteredSpend())) return { verdict: unscreenedVerdict() };
+      if (await context.meteredSpendBlock?.()) return { verdict: unscreenedVerdict() };
       const meteredBudget = context.chargeMeteredScreening ? deps.budget : undefined;
       if (meteredBudget && !(await meteredBudget.check(tenant, actorId)).allowed)
         return { verdict: unscreenedVerdict() };

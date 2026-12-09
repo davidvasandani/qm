@@ -57,7 +57,7 @@ interface ClaudeCodeTurn {
   securityPolicy: ResolvedSecurityPolicy;
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;
-  allowMeteredSpend?: () => Promise<boolean>;
+  meteredSpendBlock?: () => Promise<string | undefined>;
   recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
@@ -142,7 +142,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     securityPolicy,
     recoveredApproval,
     guidance,
-    allowMeteredSpend,
+    meteredSpendBlock,
     recordMeteredScopeSpend,
     bindScreenSession,
     applyApprovals,
@@ -283,7 +283,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     );
     const replyCheckBudgetBlock = async (): Promise<string | undefined> => {
       if (!replyCheck?.usesMetered) return;
-      if ((await allowMeteredSpend?.()) === false) return "The scope has reached its spend cap.";
+      const capBlock = await meteredSpendBlock?.();
+      if (capBlock) return capBlock;
       if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
     };
     const replyCheckBudgetRefusal = (why: string): TurnResult => ({

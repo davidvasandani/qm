@@ -1551,6 +1551,25 @@ try {
   } finally {
     await built.config.setSpendLimit(personalScope("alice"), null);
   }
+  const failedCapRead = t.mock.method(built.config, "getSpendLimitDurable", async () => {
+    throw new Error("scope spend settings unavailable");
+  });
+  try {
+    const screenCallsBefore = screeningCalls;
+    const unscreened = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(unscreened.result?.refusalKind, "claude_code_unsent");
+    assert.equal(screeningCalls, screenCallsBefore);
+    if (built.decisions) {
+      const checksBefore = checks;
+      const refusedCheck = await post("alice", { approved: true }, `/api/approvals/${approvalAtScopeCap}`).then(
+        waitFor,
+      );
+      assert.match(refusedCheck.result?.reason ?? "", /could not verify the scope spend cap/i);
+      assert.equal(checks, checksBefore);
+    }
+  } finally {
+    failedCapRead.mock.restore();
+  }
   const blockedSetup = Promise.withResolvers<"auto">();
   const posture = t.mock.method(built.config, "getSecurityPostureDurable", () => blockedSetup.promise);
   try {

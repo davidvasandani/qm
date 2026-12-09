@@ -432,6 +432,10 @@ test("pg spend rollup handles unusual usage rows and later writes", { skip }, as
       before.reduce((sum, row) => sum + row.costUsd, 0),
       1,
     );
+    assert.deepEqual(await store.scopeSpend!(testTenant, session.scopeId, { ...range, today: at }), {
+      today: 1,
+      month: 1,
+    });
     await store.recordLlmRequest(session.id, {
       turnSeq: null,
       step: 0,

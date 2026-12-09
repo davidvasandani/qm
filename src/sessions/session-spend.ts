@@ -7,6 +7,7 @@ import type { SessionOrigin, SessionStore, SpendRow } from "./session-store.ts";
 import { ancestry, SPEND_INDEXABLE } from "./session-schema.ts";
 
 const DAY_MS = 86_400_000;
+const usageCost = (json: string) => `(${json} ->> 'costUsd')::double precision`;
 
 const spendSql = `WITH RECURSIVE ${ancestry(`s.parent_session_id IS NOT NULL AND s.origin = 'conversation'
             AND EXISTS (SELECT 1 FROM session_llm_requests r
@@ -25,7 +26,7 @@ const spendSql = `WITH RECURSIVE ${ancestry(`s.parent_session_id IS NOT NULL AND
               COALESCE(SUM(cache_read), 0) AS cache_read,
               COALESCE(SUM(cache_write), 0) AS cache_write
          FROM (SELECT created_at, session_id, model,
-                      (spend_usage_json(usage_json) ->> 'costUsd')::double precision AS cost_usd,
+                      ${usageCost("spend_usage_json(usage_json)")} AS cost_usd,
                       (spend_usage_json(usage_json) ->> 'input')::bigint AS input,
                       (spend_usage_json(usage_json) ->> 'output')::bigint AS output,
                       (spend_usage_json(usage_json) ->> 'cacheRead')::bigint AS cache_read,
@@ -35,7 +36,7 @@ const spendSql = `WITH RECURSIVE ${ancestry(`s.parent_session_id IS NOT NULL AND
                   AND ${SPEND_INDEXABLE}
                UNION ALL
                SELECT created_at, session_id, model,
-                      (usage_json::jsonb ->> 'costUsd')::double precision AS cost_usd,
+                      ${usageCost("usage_json::jsonb")} AS cost_usd,
                       (usage_json::jsonb ->> 'input')::bigint AS input,
                       (usage_json::jsonb ->> 'output')::bigint AS output,
                       (usage_json::jsonb ->> 'cacheRead')::bigint AS cache_read,
@@ -162,7 +163,7 @@ export function createSessionSpend(deps: {
       const [row] = await db.forTenant(tenant).q(
         `WITH charges AS (
           SELECT r.created_at >= $4 AS today,
-            (spend_usage_json(r.usage_json)->>'costUsd')::double precision AS cost_usd
+            ${usageCost("COALESCE(spend_usage_json(r.usage_json), r.usage_json::jsonb)")} AS cost_usd
           FROM sessions s JOIN session_llm_requests r ON r.tenant_id = s.tenant_id AND r.session_id = s.id
           WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.created_at >= $3 AND r.created_at < $5
             AND r.usage_json IS NOT NULL
