@@ -1692,10 +1692,6 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   let failedQueueSend: { threadRef: string; text: string; filesKey: string; idempotencyKey: string } | null = null;
 
-  function queuedFilesKey(staged: readonly Attachment[]): string {
-    return staged.map((a) => a.id).join(",");
-  }
-
   function queueSendKey(threadRef: string, text: string, filesKey: string): string {
     return failedQueueSend?.threadRef === threadRef &&
       failedQueueSend.text === text &&
@@ -1744,7 +1740,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       text,
       turnOptions,
       uploaded,
-      queuedFilesKey(sendable),
+      JSON.stringify(uploaded.map(({ blobId, name, mimetype, sizeBytes }) => [blobId, name, mimetype, sizeBytes])),
       steer,
       sendable,
     );
