@@ -67,6 +67,7 @@ export interface ModelRouteOptions {
   openaiApiKey?: string;
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
+  prepareProviderKeys?: () => Promise<void>;
   resolveProviderKeys?: (provider: string, anthropic?: Promise<AnthropicRouteCredential>) => Promise<ProviderKeys>;
   resolveAnthropicForRoute?: () => Promise<AnthropicRouteCredential>;
   ownProviders?: (includePending?: boolean) => Promise<ReadonlySet<string>>;
@@ -136,14 +137,19 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
     const provider = String(model.provider);
+    const prepared = personalKeys ? undefined : opts.prepareProviderKeys?.();
     const anthropic =
-      !personalKeys && provider === "anthropic" && opts.modelGateway?.models[model.id] && !isGatewayModelId(model.id)
-        ? opts.resolveAnthropicForRoute?.()
+      !personalKeys &&
+      opts.resolveAnthropicForRoute &&
+      provider === "anthropic" &&
+      opts.modelGateway?.models[model.id] &&
+      !isGatewayModelId(model.id)
+        ? Promise.resolve(prepared).then(() => opts.resolveAnthropicForRoute!())
         : undefined;
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
       : await Promise.all([
-          companyKeys(provider, anthropic),
+          Promise.resolve(prepared).then(() => companyKeys(provider, anthropic)),
           anthropic?.then(({ preferDirect }) => (preferDirect ? undefined : opts.modelGateway)) ??
             companyGateway(model),
         ]);

@@ -1465,7 +1465,6 @@ export function buildApp(
     return createMemoryEmbedder(model, key, await modelRoutes.companyGateway(model), overrides.modelCredentialFetch);
   };
   const resolveModelProviderKeys = async (provider: string, resolvedAnthropic?: Promise<AnthropicRouteCredential>) => {
-    await refreshModels();
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
       resolvedAnthropic?.then(({ key }) => key) ??
         (provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null),
@@ -1550,6 +1549,7 @@ export function buildApp(
   const modelRoutes = createModelRoutes({
     resolveBaseModelId: () => orgBaseModelId() ?? deploymentDefaultModel(),
     ...(configDefault ? { defaultModelId: configDefault } : {}),
+    prepareProviderKeys: refreshModels,
     resolveProviderKeys: resolveCompanyProviderKeys,
     ...(!legacyClaudeOAuthEnabled()
       ? { resolveAnthropicForRoute: directModelCredentials.resolveAnthropicForRoute }

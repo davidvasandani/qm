@@ -88,6 +88,7 @@ test("an Anthropic alias uses the credential resolution result without scanning 
     ["sk-ant-api-metered", true, "org_key"],
   ] as const) {
     let reads = 0;
+    let prepared = false;
     const models = createModelRoutes({
       modelGateway: {
         url: "http://gateway.invalid",
@@ -95,7 +96,12 @@ test("an Anthropic alias uses the credential resolution result without scanning 
         apiKeyHeader: "x-api-key",
         models: { [claude]: claude },
       },
+      async prepareProviderKeys() {
+        await Promise.resolve();
+        prepared = true;
+      },
       async resolveAnthropicForRoute() {
+        assert.equal(prepared, true);
         reads++;
         return { key, preferDirect };
       },
