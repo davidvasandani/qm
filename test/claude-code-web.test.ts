@@ -1504,6 +1504,27 @@ try {
       await unlink(join(home, "expect-guidance"));
     }
   }
+  const heldBeforeScopeCap = await post("alice", { threadRef: claimThread(), text: "!security-risk" }).then(waitFor);
+  const approvalAtScopeCap = heldBeforeScopeCap.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(approvalAtScopeCap);
+  await built.config.setSpendLimit(personalScope("alice"), { dailyUsd: 0 });
+  try {
+    const callsBeforeScopeCap = screeningCalls;
+    const refusedScreen = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(refusedScreen.result?.refusalKind, "claude_code_unsent");
+    assert.equal(screeningCalls, callsBeforeScopeCap);
+    if (built.decisions) {
+      const decisionsBeforeScopeCap = checks;
+      const refusedCheck = await post("alice", { approved: true }, `/api/approvals/${approvalAtScopeCap}`).then(
+        waitFor,
+      );
+      assert.match(refusedCheck.result?.reason ?? "", /reply check.*scope has reached its spend cap/i);
+      assert.equal(checks, decisionsBeforeScopeCap);
+      assert.ok(await built.app.getApproval(approvalAtScopeCap, "alice"));
+    }
+  } finally {
+    await built.config.setSpendLimit(personalScope("alice"), null);
+  }
   const blockedSetup = Promise.withResolvers<"auto">();
   const posture = t.mock.method(built.config, "getSecurityPostureDurable", () => blockedSetup.promise);
   try {

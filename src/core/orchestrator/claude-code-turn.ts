@@ -57,6 +57,7 @@ interface ClaudeCodeTurn {
   securityPolicy: ResolvedSecurityPolicy;
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;
+  allowMeteredSpend?: () => Promise<boolean>;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
     session: Session,
@@ -140,6 +141,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     securityPolicy,
     recoveredApproval,
     guidance,
+    allowMeteredSpend,
     bindScreenSession,
     applyApprovals,
     classifyHistory,
@@ -275,17 +277,24 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         }),
       signal,
     );
-    const replyCheckWithinBudget = async () =>
-      !replyCheck?.usesMetered || (await deps.budget?.check(tenant, actorId))?.allowed !== false;
-    const replyCheckBudgetRefusal: TurnResult = {
+    const replyCheckBudgetBlock = async (): Promise<string | undefined> => {
+      if (!replyCheck?.usesMetered) return;
+      if ((await allowMeteredSpend?.()) === false) return "The scope has reached its spend cap.";
+      if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
+    };
+    const replyCheckBudgetRefusal = (why: string): TurnResult => ({
       status: "refused",
       sessionId: session.id,
-      reason: "QM's reply check requires metered model access. The user budget is exhausted.",
-    };
-    if (replyCheck?.requiresMetered && !(await withAbort(replyCheckWithinBudget, signal)))
-      return !priorUser && !input.approval
-        ? { ...replyCheckBudgetRefusal, refusalKind: "claude_code_unsent" }
-        : replyCheckBudgetRefusal;
+      reason: `QM's reply check requires metered model access. ${why}`,
+    });
+    if (replyCheck?.requiresMetered) {
+      const block = await withAbort(replyCheckBudgetBlock, signal);
+      if (block)
+        return {
+          ...replyCheckBudgetRefusal(block),
+          ...(!priorUser && !input.approval ? { refusalKind: "claude_code_unsent" as const } : {}),
+        };
+    }
     await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     approvedInput = {
       message: {
@@ -349,9 +358,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (replyCheck?.enforce) {
       const checked = { retry: 0, prod: 0 };
       for (;;) {
-        const allowMetered = await withAbort(replyCheckWithinBudget, signal);
-        if (replyCheck.requiresMetered && !allowMetered) return replyCheckBudgetRefusal;
-        const verdict = await withAbort(() => replyCheck.check(reply, allowMetered), signal);
+        const block = await withAbort(replyCheckBudgetBlock, signal);
+        if (replyCheck.requiresMetered && block) return replyCheckBudgetRefusal(block);
+        const verdict = await withAbort(() => replyCheck.check(reply, !block), signal);
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
@@ -373,9 +382,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void withAbort(async () => {
-        const allowMetered = await replyCheckWithinBudget();
+        const block = await replyCheckBudgetBlock();
         signal.throwIfAborted();
-        await replyCheck.check(reply, allowMetered);
+        await replyCheck.check(reply, !block);
       }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
     const historyNotice = [
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",

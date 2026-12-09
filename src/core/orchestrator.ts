@@ -1000,9 +1000,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const securityPolicy = resolution.securityPolicy;
       const enforceScreen = securityPolicy.screening === "enforce";
+      const allowMeteredSpend =
+        claudeCode && spendLimits
+          ? async () => !(await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit)).refusal
+          : undefined;
       const screenTrace = {
         mode: enforceScreen ? "enforce" : "observe",
         ...(claudeCode ? { chargeMeteredScreening: true } : {}),
+        ...(allowMeteredSpend ? { allowMeteredSpend } : {}),
         thread: conversation.threadRef,
         ...(input.runId ? { runId: input.runId } : {}),
       } as const;
@@ -1357,6 +1362,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           securityPolicy,
           recoveredApproval: recoveredClaudeApproval,
           guidance: turnGuidance(resolution.guidance, undefined),
+          allowMeteredSpend,
           bindScreenSession: async (id) => {
             screenSession.id = id;
             await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));

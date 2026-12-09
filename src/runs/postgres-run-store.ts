@@ -176,8 +176,8 @@ export function createPostgresRunStore(
       const id = randomUUID();
       const delegating = request.delegatingRunId ? await getRun(request.delegatingRunId) : null;
       const priority = runPriority(request, delegating?.priority ?? null);
-      const insert = `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority)
-        VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7)
+      const insert = `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority, claude_code_decline)
+        VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7,$8)
         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`;
       const statement = request.ephemeral
         ? `WITH inserted AS (${insert} RETURNING *), consumed AS (
@@ -194,6 +194,7 @@ export function createPostgresRunStore(
           maxAttempts,
           Date.now(),
           priority,
+          request.approval?.approved === false && isClaudeCodeModel(request.model),
         ]);
         if (rows[0]) return { run: rowToRun(rows[0]), deduped: false };
         const existing = await runs.getByDedupKey(dedupKey!);
@@ -320,7 +321,9 @@ export function createPostgresRunStore(
       await pg.forTenant(tenant).q(
         `UPDATE runs SET request = CASE WHEN $4::jsonb->'model' = 'null'::jsonb
            THEN (request::jsonb || $4::jsonb) - 'model'
-           ELSE request::jsonb || $4::jsonb END::text
+           ELSE request::jsonb || $4::jsonb END::text,
+         claude_code_decline = CASE WHEN $4::jsonb ? 'model'
+           THEN qm_run_declines_claude_code((request::jsonb || $4::jsonb)::text) ELSE claude_code_decline END
          WHERE tenant_id = $1 AND id = $2 AND lease_token = $3 AND status = 'running'`,
         [tenant.id, runId, leaseToken, pgTextSafe(JSON.stringify(request))],
       );

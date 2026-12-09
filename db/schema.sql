@@ -1905,7 +1905,8 @@ CREATE TABLE public.runs (
     preemptions integer DEFAULT 0 NOT NULL,
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
     handbacks integer DEFAULT 0 NOT NULL,
-    bot_limited boolean DEFAULT false NOT NULL
+    bot_limited boolean DEFAULT false NOT NULL,
+    claude_code_decline boolean DEFAULT false NOT NULL
 );
 
 CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean) RETURNS SETOF integer
@@ -1913,10 +1914,10 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
     AS $_$
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
       AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending' AND CASE
-        WHEN public.qm_run_declines_claude_code(($1).request) THEN
-          public.qm_run_declines_claude_code(sibling.request)
+        WHEN ($1).claude_code_decline THEN
+          sibling.claude_code_decline
           AND (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
-        WHEN public.qm_run_declines_claude_code(sibling.request) THEN sibling.retry_after <= $2
+        WHEN sibling.claude_code_decline THEN sibling.retry_after <= $2
         ELSE (sibling.retry_after > $2 OR (CASE
           WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
             THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
@@ -6089,3 +6090,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0069-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0070-ignore-expired-claude-code-probe-candidates', '97ec79564c933ed604fef98c11c225ed7fceeb7d36b129e1f58e88b80b758ccc');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0071-limit-hidden-transcript-discard-sweep-to-serving-tenants', '64fd944dd5b9f4b9fb5d16ea8ad115695265f2b3462b079a81002093ea462a25');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0072-retire-preview-claude-code-claims', '882c5a69f69b988cf0bdac3ed99d4b6dad030b7097bfb114df39a502b4a7afce');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-store-claude-code-decline-classification', '214f80d0ad8a9c7365e9f60f985bbd7f8d97560382e27e37e7caaa4648a9d648');
