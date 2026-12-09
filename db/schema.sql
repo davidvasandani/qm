@@ -153,7 +153,13 @@ CREATE FUNCTION public.claim_auto_pilot_reviews_tenants() RETURNS TABLE(tenant_i
 CREATE FUNCTION public.claim_available_runs(now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT * FROM claim_available_runs($1, NULL) $_$;
+    AS $_$
+      SELECT r.tenant_id, r.id FROM runs r
+      WHERE r.status='pending' AND r.retry_after <= $1 AND r.tenant_id IN (SELECT qm_serving_tenants())
+        AND NOT qm_run_uses_claude_code(r.request) AND NOT qm_run_targets_pinned_claude_code(r)
+        AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(r, $1, false))
+      LIMIT 1
+    $_$;
 
 CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -984,7 +990,9 @@ CREATE FUNCTION public.claim_render_scratch_bodies_tenants() RETURNS TABLE(tenan
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT * FROM claim_runs($1, $2, $3, $4, NULL) $_$;
+    AS $_$
+      SELECT * FROM qm_claim_regular_runs($1, $2, $3, $4, ARRAY(SELECT qm_serving_tenants()), NULL, NULL, NULL, false)
+    $_$;
 
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE plpgsql SECURITY DEFINER
@@ -1366,7 +1374,14 @@ CREATE FUNCTION public.claim_todo_profiles_tenants() RETURNS TABLE(tenant_id uui
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT * FROM claim_waiting_runs($1, $2, NULL) $_$;
+    AS $_$
+      SELECT r.tenant_id, r.id FROM runs r
+      WHERE r.status='pending' AND r.retry_after <= $2 AND r.claim_priority=0 AND r.created_at <= $1
+        AND r.tenant_id IN (SELECT qm_serving_tenants())
+        AND NOT qm_run_uses_claude_code(r.request) AND NOT qm_run_targets_pinned_claude_code(r)
+        AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(r, $2, false))
+      LIMIT 1
+    $_$;
 
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1610,11 +1625,17 @@ END $$;
 CREATE FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer DEFAULT NULL::integer, before_created bigint DEFAULT NULL::bigint, before_seq bigint DEFAULT NULL::bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql
     SET search_path TO 'public', 'pg_temp'
+    AS $_$ SELECT * FROM qm_claim_regular_runs($1, $2, $3, $4, $5, $6, $7, $8, true) $_$;
+
+CREATE FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint, allow_pinned boolean) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
     AS $_$
       WITH picked AS (
         SELECT candidate.tenant_id, candidate.id FROM runs candidate
         WHERE candidate.status='pending' AND candidate.retry_after <= $3
           AND NOT qm_run_uses_claude_code(candidate.request)
+          AND ($9 OR NOT qm_run_targets_pinned_claude_code(candidate))
           AND candidate.tenant_id = ANY($5)
           AND ($6 IS NULL OR (candidate.claim_priority, candidate.created_at, candidate.seq) < ($6, $7, $8))
           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
@@ -1933,6 +1954,17 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
         WHERE items.tenant_id = ($1).tenant_id
           AND items.turn_id = CASE WHEN ($1).id ~ '^[0-9a-fA-F-]{36}$' THEN ($1).id::uuid END
           AND items.kind IN ('UserMessage', 'SteeringMessage')
+      )
+    $_$;
+
+CREATE FUNCTION public.qm_run_targets_pinned_claude_code(candidate public.runs) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT EXISTS (
+        SELECT 1 FROM sessions s
+        WHERE s.tenant_id=($1).tenant_id AND s.thread_ref=($1).session_id
+          AND s.claude_code_chat IS TRUE AND s.surface='web' AND s.type='dm'
       )
     $_$;
 
@@ -5945,6 +5977,8 @@ ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint, allow_pinned boolean) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_tenant(issuer text, org text, brand text) FROM PUBLIC;
@@ -6001,3 +6035,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-r
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-bound-ephemeral-discard-pruning', '179e16ce0d78124341a9c2d4de970775fc31133925cd7cb2fdeb34ae77dcc001');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-reap-discarded-ephemeral-runs', 'd0381f14c994604f4440eb124642046ff30754f33c39f130e2e32888c647cd5c');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-expire-discarded-ephemeral-transcripts', 'd3dbb2d0b81053e0282665a1f22c6219cc86c44dcf71e2ff4cbdb735a2aca895');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-protect-pinned-chats-from-legacy-claims', '6a8dfa139fedf95461fd0890046e627b917cac59c9fc6f990d4417663bf1522a');

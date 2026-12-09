@@ -83,6 +83,35 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
     );
   });
 
+  it("legacy workers skip regular turns targeting pinned Claude Code chats", async () => {
+    const thread = "pinned-cli-chat";
+    const now = Date.now();
+    const queued = await withTenant(A, async (tenant) => {
+      await db.owner.forTenant(tenant).q(
+        `INSERT INTO sessions(id, tenant_id, type, scope_id, thread_ref, created_at, surface, claude_code_chat)
+         VALUES ($1, $2, 'dm', $3, $4, $5, 'web', true)`,
+        ["pinned-cli-session", tenant.id, personalScope(actor.id), thread, now],
+      );
+      return store.runs.enqueue({ sessionId: thread, request: turn("raised by an older API") });
+    });
+    try {
+      assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1)", [now + 1_000]), []);
+      assert.deepEqual(await db.owner.q("SELECT * FROM claim_waiting_runs($1,$2)", [now + 1_000, now + 1_000]), []);
+      assert.deepEqual(
+        await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "old-worker", now + 1_000]),
+        [],
+      );
+      const [claimed] = await store.runs.claim("new-worker", 60_000, 1);
+      assert.equal(claimed?.id, queued.run.id);
+      assert.ok(claimed?.leaseToken);
+      await withTenant(A, () =>
+        store.runs.complete(claimed.id, claimed.leaseToken!, { status: "refused", reason: "pinned route" }),
+      );
+    } finally {
+      await db.owner.q("DELETE FROM sessions WHERE tenant_id = $1 AND thread_ref = $2", [A, thread]);
+    }
+  });
+
   it("claims one Claude Code turn per tenant without blocking another tenant", async () => {
     for (const tenant of [A, B]) {
       for (const sessionId of ["cli-first", "cli-second"]) {
