@@ -153,8 +153,8 @@ export function createRunReads(
            result::jsonb->>'reason' AS reason,
            result::jsonb->>'refusalKind' AS "refusalKind"
          FROM runs WHERE tenant_id = $1 AND session_id = $2
-           AND (id = ANY($3::text[]) OR idempotency_key = ANY($5::text[])
-             OR regexp_replace(idempotency_key, ':project-[0-9]+$', '') = ANY($5::text[]))
+           AND (id = ANY($3::text[]) OR (idempotency_key IS NOT NULL
+             AND regexp_replace(idempotency_key, ':project-[0-9]+$', '') = ANY($5::text[])))
            AND request::jsonb#>>'{actor,id}' = ANY($4::text[])
            AND request::jsonb->>'ephemeral' IS DISTINCT FROM 'true'
            AND NOT EXISTS (

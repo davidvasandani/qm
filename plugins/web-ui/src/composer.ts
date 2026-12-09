@@ -331,6 +331,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     );
   }
 
+  function botDestination(agent: Agent) {
+    return !agent.state.isStreaming && !willFire() && canRouteToBot() ? botRoute.target() : null;
+  }
+
   function fireArmed(): boolean {
     return ctx.chat.state.fireAndForget && canFireAndForget();
   }
@@ -890,7 +894,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const docked = dockedApprovals(agent);
     const runtimePending = activeRuntimeConfig === null && selectedModel !== claudeCodeOption;
     const inputBlocked = runtimePending || ctx.chat.state.resolvingApprovals.size > 0;
-    const attachingDisabled = inputBlocked || (selectedModel === claudeCodeOption && !fireArmed());
+    botRoute.consider(composerState.draft, canRouteToBot());
+    const attachingDisabled =
+      inputBlocked || (selectedModel === claudeCodeOption && !fireArmed() && !botDestination(agent));
     let placeholder =
       options.placeholder ??
       (appEditSlug(ctx.chat.state.threadRef, appState.me?.user) ? "Describe a change…" : "Ask anything");
@@ -899,7 +905,6 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     else if (agent.state.isStreaming) placeholder = workingPlaceholder(agent);
     suggestedNext = inputBlocked || docked.length || selectedModel === claudeCodeOption ? null : nextPromptFor(agent);
     if (suggestedNext) placeholder = suggestedNext;
-    botRoute.consider(composerState.draft, canRouteToBot());
     let composerNotice: TemplateResult | typeof nothing = nothing;
     if (composerState.processingFiles) {
       composerNotice = html`<div class="composer-note">Preparing files...</div>`;
@@ -1128,7 +1133,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ><kbd aria-hidden="true">↵</kbd>
       </button>`;
     if (!agent.state.isStreaming) {
-      const bot = willFire() ? null : botRoute.target();
+      const bot = botDestination(agent);
       return html`${bot ? botRoute.button() : nothing}${sendButton(bot ? `Send to ${bot.name}` : "Send")}`;
     }
     if (ctx.chat.isStopping())
@@ -2058,7 +2063,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const adding = adds.length ? await mentionAdds.confirm(adds) : "skip";
     if (adding === "cancel") return;
     if (adding === "add") return addThenSend(agent, adds, flipSteer, fromKey);
-    if (currentModelOption() === claudeCodeOption && composerState.attachments.length && !fireArmed()) {
+    const bot = botDestination(agent);
+    if (currentModelOption() === claudeCodeOption && composerState.attachments.length && !fireArmed() && !bot) {
       composerState.error = "Claude Code personal chat supports text only.";
       ctx.chat.drawActiveChat(agent);
       return;
@@ -2074,7 +2080,6 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const declining = declinedByReply(docked);
     if (declining.length) declineOnSend(agent, declining);
     if (fireArmed()) return fireAway(agent, draft);
-    const bot = canRouteToBot() ? botRoute.target() : null;
     if (bot) return sendToBot(agent, bot, wired(draft));
     const sideChat = ctx.chat.state.forkSession?.sideChat;
     const text =
@@ -2455,7 +2460,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   async function addFiles(files: File[], agent: Agent, folders: DropEntryLike[] = []): Promise<void> {
     if ((!files.length && !folders.length) || ctx.chat.state.resolvingApprovals.size > 0) return;
-    if (currentModelOption() === claudeCodeOption && !fireArmed()) {
+    if (currentModelOption() === claudeCodeOption && !fireArmed() && !botDestination(agent)) {
       composerState.error = "Claude Code personal chat supports text only.";
       ctx.chat.drawActiveChat(agent);
       return;

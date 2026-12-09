@@ -1005,6 +1005,61 @@ test("reloading while a submitted message is still pending keeps its retained dr
   }
 });
 
+test("the Claude Code default allows files when the composer routes to a bot", async () => {
+  const session = { ...SESSION, personaId: "atlas" };
+  const attachment = { blobId: "bot-file", name: "plan.txt", sizeBytes: 4, mimetype: "text/plain" };
+  let submitted:
+    { attachments?: Array<{ blobId: string }>; threadRef?: string; expectedChatRoute?: string } | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) {
+        const isBot = new URL(path, "http://test").searchParams.get("threadRef") === session.threadRef;
+        return Response.json({ model: isBot ? "test-model" : "claude-code" });
+      }
+      if (path === "/api/personas")
+        return Response.json({
+          personas: [{ id: "atlas", name: "Atlas", description: "Reads plans", icon: { kind: "emoji", value: "🧭" } }],
+        });
+      if (path === "/api/personas/route") return Response.json({ personaId: "atlas" });
+      if (path === "/api/sessions" && init?.method === "POST") return Response.json({ session });
+      if (path === `/api/sessions/${session.id}/persona` && init?.method === "PUT")
+        return Response.json({ persona: { sessionModelId: "test-model" } });
+      if (path === "/api/turn") {
+        submitted = JSON.parse(String(init?.body));
+        return Response.json({ status: "silent" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    const attachButton = () => conversation.state.host?.querySelector<HTMLButtonElement>(".composer-attach");
+    assert.equal(attachButton()?.disabled, true);
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.value = "Atlas, read this plan.";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(() => attachButton()?.disabled === false);
+    assert.equal(attachButton()?.disabled, false);
+    conversation.composer.loadRecoveredAttachments([attachment]);
+    await conversation.composer.submit();
+    await settle(() => Boolean(submitted));
+    assert.equal(submitted?.threadRef, session.threadRef);
+    assert.equal(submitted?.expectedChatRoute, "regular");
+    assert.deepEqual(submitted?.attachments, [attachment]);
+  } finally {
+    await h.close();
+  }
+});
+
 test("an expired unmatched submission restores the draft and retires the recovery marker", async () => {
   const thread = "web:tester:994fde33-4199-4e89-a59c-a81ae5b503d8";
   const token = "send:6c7142e5-c8f4-4e01-972e-4161eb5fc4fc";

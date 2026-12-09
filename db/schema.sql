@@ -4761,6 +4761,8 @@ CREATE INDEX run_signals_by_tenant_run ON public.run_signals USING btree (tenant
 
 CREATE INDEX run_signals_by_web_send_key ON public.run_signals USING btree (tenant_id, ((payload #>> '{request,idempotencyKey}'::text[]))) WHERE ((kind = 'steer'::text) AND (dedupe_key IS NOT NULL));
 
+CREATE INDEX runs_original_send_key ON public.runs USING btree (tenant_id, regexp_replace(idempotency_key, ':project-[0-9]+$'::text, ''::text)) WHERE (idempotency_key IS NOT NULL);
+
 CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND public.qm_run_uses_claude_code(request));
 
 CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
@@ -6213,3 +6215,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-sync-scope-spend-on-rollup-writes', 'e4b67c0aa9a6e7ea5fe41fe8dafe16b505f9a31eae572cf4880a8db11eec9fb7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-deduplicate-moved-session-spend-days', '6ae3bb3d4f0c18a68a7645ef2dec26a2e9d4000899c33125c92b57746e763fb1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0081-roll-up-metered-check-spend-days', 'd095e9b283b5a3cc7f392e0ce0502c14942ff2c355fe2f27c458d6d205005b82');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0082-index-original-run-send-key', '10daa3fd94db8cdd2d25c4d8945c364f6970f3e79782386f6d67c6fb0c3872fc');
