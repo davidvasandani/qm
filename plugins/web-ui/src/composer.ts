@@ -1776,6 +1776,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const rememberQueued =
       !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || agent.state.model?.id === "claude-code");
     const idempotencyKey = queueSendKey(threadRef, text, filesKey);
+    const recoveryNonce = rememberQueued ? `send:${idempotencyKey}` : undefined;
+    if (recoveryNonce) updateQueuedRecovery(threadRef, [recoveryNonce]);
     try {
       const { steered, steerTs, ...queued } = await queueTurn(
         threadRef,
@@ -1791,15 +1793,18 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       if (steerTs)
         markSteering(threadRef, { ...queued, ts: steerTs, ...(staged.length ? { attachments: staged } : {}) });
       else if (!steered) {
-        if (rememberQueued) updateQueuedRecovery(threadRef, [queued.runId]);
+        if (recoveryNonce) updateQueuedRecovery(threadRef, [queued.runId], [recoveryNonce]);
         addQueuedRun(threadRef, queued);
       }
+      if (recoveryNonce && steered) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
       return null;
     } catch (err) {
       const body = err instanceof ApiError ? (err.body as { error?: string; refusalKind?: string } | null) : null;
       const routeChanged = CLAUDE_CODE_ROUTE_REFUSALS.has(body?.error ?? body?.refusalKind ?? "");
       const confirmed =
         routeChanged || body?.refusalKind === "claude_code_unsent" || body?.refusalKind === "claude_code_expired";
+      if (recoveryNonce && err instanceof ApiError && err.status < 500)
+        updateQueuedRecovery(threadRef, [], [recoveryNonce]);
       failedQueueSend = confirmed ? null : { threadRef, text, filesKey, idempotencyKey };
       if (routeChanged && agent === ctx.chat.state.agent && threadRef === ctx.chat.state.threadRef)
         void ctx.chat.refreshClaudeCodeRoute(true, true);

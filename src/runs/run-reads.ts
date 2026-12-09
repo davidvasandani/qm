@@ -99,41 +99,49 @@ export function createRunReads(
     },
 
     async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
+      const nonces = ids.filter((id) => id.startsWith("send:"));
+      const keys = new Map<string, string>(
+        actorIds.flatMap((actor) =>
+          nonces.map((nonce) => [`web:${encodeURIComponent(actor)}:${nonce.slice(5)}`, nonce] as const),
+        ),
+      );
       const rows = await pg.forTenant(tenant).q(
-        `SELECT id, status,
+        `SELECT id, status, request::jsonb->>'idempotencyKey' AS key,
            CASE WHEN NOT qm_run_saved_chat_input(runs) AND result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
              THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
            request::jsonb->'attachments' AS attachments,
            result::jsonb->>'reason' AS reason,
            result::jsonb->>'refusalKind' AS "refusalKind"
-         FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
+         FROM runs WHERE tenant_id = $1 AND session_id = $2
+           AND (id = ANY($3::text[]) OR request::jsonb->>'idempotencyKey' = ANY($5::text[]))
            AND request::jsonb#>>'{actor,id}' = ANY($4::text[])`,
-        [tenant.id, threadRef, ids, actorIds],
+        [tenant.id, threadRef, ids, actorIds, [...keys.keys()]],
       );
-      const live = new Set(
-        rows.filter(({ status }) => status === "pending" || status === "running").map(({ id }) => id),
+      const matched = new Map(
+        rows.flatMap((row) => {
+          const nonce = keys.get(String(row.key));
+          return nonce ? [[String(row.id), row] as const, [nonce, row] as const] : [[String(row.id), row] as const];
+        }),
       );
-      const drafts = new Map(
-        rows.flatMap(({ id, text, attachments, reason, refusalKind }) =>
-          typeof text === "string" && (text || (Array.isArray(attachments) && attachments.length))
-            ? [
-                [
-                  String(id),
-                  {
-                    id: String(id),
-                    text,
-                    ...(Array.isArray(attachments) && attachments.length
-                      ? { attachments: attachments as NonNullable<TurnRequest["attachments"]> }
-                      : {}),
-                    ...(typeof reason === "string" ? { reason } : {}),
-                    routeChanged: refusalKind === "claude_code_route_changed",
-                  },
-                ] as const,
-              ]
-            : [],
-        ),
-      );
-      return { settled: ids.filter((id) => !live.has(id)), drafts: ids.flatMap((id) => drafts.get(id) ?? []) };
+      const settled: string[] = [];
+      const drafts = new Map<string, Awaited<ReturnType<RunStore["queuedRunRecovery"]>>["drafts"][number]>();
+      for (const token of ids) {
+        const row = matched.get(token);
+        if (row?.status === "pending" || row?.status === "running") continue;
+        if (row || !token.startsWith("send:")) settled.push(token);
+        if (!row || typeof row.text !== "string") continue;
+        const { id, text, attachments, reason, refusalKind } = row;
+        const refs = Array.isArray(attachments) ? (attachments as NonNullable<TurnRequest["attachments"]>) : [];
+        if (!text && !refs.length) continue;
+        drafts.set(String(id), {
+          id: token,
+          text,
+          ...(refs.length ? { attachments: refs } : {}),
+          ...(typeof reason === "string" ? { reason } : {}),
+          routeChanged: refusalKind === "claude_code_route_changed",
+        });
+      }
+      return { settled, drafts: [...drafts.values()] };
     },
 
     async list({

@@ -501,6 +501,7 @@ try {
   const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
   let sharedId: string | undefined;
   let sharedFollowUpRunId: string | undefined;
+  const strictSendKey = randomUUID();
   let queuedStrictBeforeShare: Response | undefined;
   let queuedDefaultBeforeShare: Response | undefined;
   let queuedBeforeShare: Response | undefined;
@@ -523,6 +524,7 @@ try {
     queuedStrictBeforeShare = await post("alice", {
       threadRef: sharedThread,
       text: "private queued follow-up",
+      idempotencyKey: strictSendKey,
       expectedChatRoute: "claude-code",
     });
     assert.equal(queuedStrictBeforeShare.status, 202);
@@ -574,8 +576,8 @@ try {
   assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
   assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
   assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
-  const recoveredOnReload = (user: string) =>
-    fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${strictRefusal.id}`, {
+  const recoveredOnReload = (user: string, token = strictRefusal.id) =>
+    fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${encodeURIComponent(token)}`, {
       headers: { cookie: browserSessionCookie(user) },
     }).then(async (response) => (await response.json()) as { recovery: QueuedRunRecovery });
   assert.deepEqual((await recoveredOnReload("alice")).recovery.drafts, [
@@ -586,6 +588,9 @@ try {
       routeChanged: true,
     },
   ]);
+  const beforeResponse = await recoveredOnReload("alice", `send:${strictSendKey}`);
+  assert.deepEqual(beforeResponse.recovery.settled, [`send:${strictSendKey}`]);
+  assert.equal(beforeResponse.recovery.drafts[0]?.text, "private queued follow-up");
   assert.deepEqual((await recoveredOnReload("bob")).recovery.drafts, []);
 
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);

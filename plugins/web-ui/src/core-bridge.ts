@@ -1491,6 +1491,7 @@ async function drive(
 ): Promise<void> {
   const gen = beginSubmit(slot);
   let uploadedReferences: CoreAttachment[] = [];
+  let recoveryNonce: string | undefined;
   const partial = baseAssistant(model);
   const work: WorkBlock = { status: "thinking", activity: [] };
   (partial as AssistantWork).work = work;
@@ -1517,14 +1518,21 @@ async function drive(
     if (issues.length) onSendIssues?.(issues, retryable);
 
     const turn = turnRequestBody(threadRef, text, model?.id, () => options, { idempotencyKey, attachments });
+    if (
+      (turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) &&
+      !options.ephemeral &&
+      idempotencyKey
+    ) {
+      recoveryNonce = `send:${idempotencyKey}`;
+      updateQueuedRecovery(threadRef, [recoveryNonce]);
+    }
     const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
       ...turn,
       midTurn: "queue",
     });
 
     if (submit.runId) {
-      if ((turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) && !options.ephemeral)
-        updateQueuedRecovery(threadRef, [submit.runId]);
+      if (recoveryNonce) updateQueuedRecovery(threadRef, [submit.runId], [recoveryNonce]);
       const followed = partial as AssistantWork;
       followed.runId = submit.runId;
       if (uploadedReferences.length) followed.recoveredAttachments = uploadedReferences;
@@ -1538,6 +1546,7 @@ async function drive(
       return;
     }
 
+    if (recoveryNonce) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
     if (submit.status === "pending_approval") {
       work.status = "failed";
       work.finishedAt = Date.now();
@@ -1555,6 +1564,7 @@ async function drive(
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();
+    if (recoveryNonce && e instanceof ApiError && e.status < 500) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
     const refusal = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : undefined;
     if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal)) {
       const blocked = partial as AssistantWork;
