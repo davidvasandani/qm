@@ -28,7 +28,12 @@ import {
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
 import { claudeCodeDisplayReply, type Item } from "../../sessions/items.ts";
-import { ChatRouteConflict, type ApprovedChatInput, type SessionWriter } from "../../sessions/session-store.ts";
+import {
+  ChatRouteConflict,
+  type ApprovedChatInput,
+  type SessionFacts,
+  type SessionWriter,
+} from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
@@ -125,7 +130,7 @@ interface ClaudeCodeTurn {
   threadRef: string;
   storedSession: Session | null;
   priorUser?: Item;
-  sessionMode: Pick<Session, "ephemeral" | "fireAndForget">;
+  sessionMode: Pick<SessionFacts, "ephemeral" | "ephemeralOwner" | "fireAndForget">;
   securityPolicy: ResolvedSecurityPolicy;
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;

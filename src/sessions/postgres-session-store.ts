@@ -9,7 +9,7 @@ import {
   ephemeralDiscardLockKey,
   sessionPrivacyLockKey,
 } from "./session-store.ts";
-import { rosterIds } from "../directory/person.ts";
+import { ownsWebThread, rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
 import { createPgPool, withPgTransaction } from "../persistence/pg-pool.ts";
@@ -153,7 +153,22 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             [tenant.id, threadRef],
           );
           if (discarded.rowCount) throw new EphemeralChatDiscarded();
-          return getOrCreate(async (sql, params) => (await client.query(sql, params)).rows);
+          const session = await getOrCreate(async (sql, params) => (await client.query(sql, params)).rows);
+          const owner = facts.ephemeralOwner;
+          if (
+            owner &&
+            session.type === "dm" &&
+            session.surface === "web" &&
+            session.scopeId === personalScope(owner) &&
+            ownsWebThread(threadRef, owner)
+          ) {
+            await client.query(
+              `INSERT INTO participants (tenant_id, session_id, principal_id) VALUES ($1, $2, $3)
+               ON CONFLICT (tenant_id, session_id, principal_id) DO NOTHING`,
+              [tenant.id, session.id, owner],
+            );
+          }
+          return session;
         }),
       );
     },

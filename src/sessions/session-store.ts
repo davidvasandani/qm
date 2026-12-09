@@ -443,11 +443,12 @@ export interface SessionScreeningState {
   screened?: ScreenedLabels;
 }
 
-interface SessionFacts {
+export interface SessionFacts {
   claudeCodeChat?: false;
   surfaceBinding?: Session["surfaceBinding"];
   context?: SpawnMeta;
   ephemeral?: true;
+  ephemeralOwner?: string;
   fireAndForget?: true;
 }
 

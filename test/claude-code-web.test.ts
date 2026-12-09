@@ -633,6 +633,24 @@ try {
   assert.deepEqual(await discardHeld.json(), { deleted: true });
   assert.equal(await built.approvals.get(discardedHeldId), null);
 
+  const firstHiddenThread = claimThread();
+  const firstHiddenSession = await built.sessions.getOrCreateByThread(
+    firstHiddenThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+    { ephemeral: true, ephemeralOwner: "alice" },
+    testTenant,
+  );
+  assert.equal((await built.sessions.getForParticipant(firstHiddenSession.id, "alice"))?.id, firstHiddenSession.id);
+  const firstHiddenDiscard = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(firstHiddenThread)}`, {
+    method: "DELETE",
+    headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+  });
+  assert.deepEqual(await firstHiddenDiscard.json(), { deleted: true });
+  assert.equal(await built.sessions.getByThread(firstHiddenThread), null);
+
   const heldHiddenThread = claimThread();
   const heldHidden = await post("alice", {
     threadRef: heldHiddenThread,

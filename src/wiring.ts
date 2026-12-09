@@ -1444,12 +1444,9 @@ export function buildApp(
   );
   const legacyClaudeOAuth = legacyClaudeOAuthSetting();
   const stopSettingsLoad = onTenantLoad(
-    async () => {
-      await loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings"));
-      if (legacyClaudeOAuth === false) await upgradeLegacyCredential();
-    },
+    () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
     TENANT_SETTINGS_REFRESH_MS,
-    legacyClaudeOAuth === true ? { afterLoad: upgradeLegacyCredential } : undefined,
+    legacyClaudeOAuth !== undefined ? { afterLoad: upgradeLegacyCredential } : undefined,
   );
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();

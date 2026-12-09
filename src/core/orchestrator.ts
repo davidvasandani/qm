@@ -1205,7 +1205,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           : { speakers: [], credentials: [] },
       );
       const sessionMode = {
-        ...(input.ephemeral ? { ephemeral: true as const } : {}),
+        ...(input.ephemeral ? { ephemeral: true as const, ephemeralOwner: actor.id } : {}),
         ...(input.fireAndForget ? { fireAndForget: true as const } : {}),
       };
       const applyClaudeCodeApprovals = (
