@@ -391,6 +391,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   function previousSendKey(): string | undefined {
     const thread = ctx.chat.state.threadRef;
     if (!thread || ctx.chat.state.ephemeral || storedDraft(thread) !== composerState.draft) return;
+    const files = recoveredRefs(composerState.attachments);
+    if (
+      files.length !== composerState.attachments.length ||
+      JSON.stringify(files) !== JSON.stringify(storedDraftAttachments(thread))
+    )
+      return;
     const token = draftSubmission(thread);
     return token?.startsWith("send:") ? token.slice(5) : undefined;
   }

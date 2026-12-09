@@ -965,6 +965,9 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         claudeCode || external || !deps.personas
           ? Promise.resolve(null)
           : deps.personas.forTurn(input.personaId ?? thread.kept, actor.id, scopeId);
+      const readKeychain =
+        !strictReadOnly &&
+        (!claudeCode || securityPolicy.screening !== "off" || !!input.approval || !!input.declinePendingApprovals);
       const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] = await Promise.all([
         hasRoster
           ? conversationRoster(actor, conversation, () => directoryIndexFor(tenant, deps.directory)).catch(
@@ -975,9 +978,9 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         !claudeCode && storedSession && securityPolicy.screening !== "off"
           ? deps.sessions.screeningState(tenant, storedSession.id, conversation.kind !== "dm")
           : { speakers: [], screened: undefined },
-        strictReadOnly ? undefined : conversationKeychain(deps, actor, conversation, scopeId, external),
+        readKeychain ? conversationKeychain(deps, actor, conversation, scopeId, external) : undefined,
         personaRead,
-        strictReadOnly || external
+        !readKeychain || external
           ? []
           : personaRead.then((bound) => credentialGrants(bound && typeof bound === "object" ? bound.scope : undefined)),
       ]);
