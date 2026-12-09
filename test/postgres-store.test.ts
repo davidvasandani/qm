@@ -476,6 +476,40 @@ test("pg spend rollup handles unusual usage rows and later writes", { skip }, as
   }
 });
 
+test("scope spend retains clean completed days and accounts for a session moved between scopes", { skip }, async () => {
+  const day = 86_400_000;
+  const month = Date.UTC(2026, 10, 1);
+  const range = { from: month, today: month + 4 * day, to: month + 5 * day };
+  const source = personalScope("scope-spend-source");
+  const destination = personalScope("scope-spend-destination");
+  let at = month;
+  const store = createPostgresSessionStore(URL!, { now: () => at });
+  const thread = "scope-spend-moving";
+  const session = await store.getOrCreateByThread(thread, "dm", source);
+  for (const date of [month, month + day, month + 2 * day]) {
+    at = date;
+    await store.recordLlmRequest(session.id, {
+      turnSeq: null,
+      step: 0,
+      model: "priced",
+      scopeLabel: source,
+      usage: { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11, costUsd: 2 },
+    });
+  }
+  await store.refreshSpendRollup?.();
+  await store.getOrCreateByThread("scope-spend-empty", "dm", personalScope("scope-spend-unrelated"));
+  assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 6 });
+  const { default: pg } = await import("pg");
+  const raw = new pg.Pool({ connectionString: URL });
+  try {
+    await raw.query("UPDATE sessions SET scope_id = $1 WHERE id = $2", [destination, session.id]);
+    assert.deepEqual(await store.scopeSpend!(testTenant, source, range), { today: 0, month: 0 });
+    assert.deepEqual(await store.scopeSpend!(testTenant, destination, range), { today: 0, month: 6 });
+  } finally {
+    await raw.end();
+  }
+});
+
 test("pg spend ancestry only visits sessions with usage inside the requested range", { skip }, async (t) => {
   const at = Date.UTC(2023, 0, 1);
   const store = createPostgresSessionStore(URL!, { now: () => at });

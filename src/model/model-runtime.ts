@@ -118,6 +118,7 @@ export async function buildModelRuntime(
   modelGateway?: ModelGatewayTransportConfig,
   purpose?: ModelRequestPurpose,
   cacheRetention?: "long",
+  onDispatch?: () => void,
 ): Promise<ModelRuntime> {
   await modelGateway?.refresh?.();
   const { [CODEX_SUBSCRIPTION_PROVIDER]: subscriptionToken, ...apiKeys }: ProviderKeys =
@@ -284,6 +285,22 @@ export async function buildModelRuntime(
       }),
     };
   };
+  let dispatched = false;
+  const trackDispatch = (options?: ModelsSimpleStreamOptions): ModelsSimpleStreamOptions | undefined =>
+    onDispatch
+      ? {
+          ...options,
+          fetch(input, init) {
+            init?.signal?.throwIfAborted();
+            const pending = (options?.fetch ?? globalThis.fetch)(input, init);
+            if (!dispatched) {
+              dispatched = true;
+              onDispatch();
+            }
+            return pending;
+          },
+        }
+      : options;
   const stream = runtime.stream.bind(runtime);
   runtime.stream = (<TApi extends Api>(
     model: Model<TApi>,
@@ -291,12 +308,16 @@ export async function buildModelRuntime(
     options?: ModelsApiStreamOptions<TApi>,
   ) => {
     const routed = route(model, options as ModelsSimpleStreamOptions | undefined);
-    return stream(routed.model as Model<TApi>, context, routed.options as unknown as ModelsApiStreamOptions<TApi>);
+    return stream(
+      routed.model as Model<TApi>,
+      context,
+      trackDispatch(routed.options) as unknown as ModelsApiStreamOptions<TApi>,
+    );
   }) as typeof runtime.stream;
   const streamSimple = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = ((model: Model<Api>, context: Context, options?: ModelsSimpleStreamOptions) => {
     const routed = route(model, options);
-    return streamSimple(routed.model, context, routed.options);
+    return streamSimple(routed.model, context, trackDispatch(routed.options));
   }) as typeof runtime.streamSimple;
   return runtime;
 }

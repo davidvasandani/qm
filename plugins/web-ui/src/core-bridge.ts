@@ -1558,6 +1558,7 @@ async function drive(
   const gen = beginSubmit(slot);
   let uploadedReferences: CoreAttachment[] = [];
   let recoveryNonce: string | undefined;
+  let ephemeral = false;
   const partial = baseAssistant(model);
   const work: WorkBlock = { status: "thinking", activity: [] };
   (partial as AssistantWork).work = work;
@@ -1568,6 +1569,7 @@ async function drive(
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
     const options = getTurnOptions?.() ?? {};
+    ephemeral = options.ephemeral === true;
     const { text, attachments, idempotencyKey, issues, droppedIds, retryable, retained } = await latestUserTurn(agent);
     uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
@@ -1641,8 +1643,8 @@ async function drive(
     work.finishedAt = Date.now();
     notify();
     const blocked = partial as AssistantWork;
-    if (recoveryNonce && !blocked.runId && e instanceof ApiError && e.status >= 400 && e.status < 500) {
-      updateQueuedRecovery(threadRef, [], [recoveryNonce]);
+    if ((recoveryNonce || ephemeral) && !blocked.runId && e instanceof ApiError && e.status >= 400 && e.status < 500) {
+      if (recoveryNonce) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
       blocked.sendBlocked = "resend";
     }
     const body = e instanceof ApiError ? (e.body as { error?: string; refusalKind?: string } | null) : null;

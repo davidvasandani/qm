@@ -170,7 +170,7 @@ export function createSessionSpend(deps: {
           WHERE c.tenant_id = $1 AND c.day >= $3::bigint / 86400000 AND c.day < $4::bigint / 86400000
             AND NOT EXISTS (
               SELECT 1 FROM session_spend_dirty d
-              WHERE d.tenant_id = c.tenant_id AND (d.day = c.day OR d.session_id IS NOT NULL)
+              WHERE d.tenant_id = c.tenant_id AND d.day = c.day
             )
         ), live_days AS (
           SELECT day FROM generate_series($3 / 86400000, ($5::bigint - 1) / 86400000) day

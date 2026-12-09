@@ -287,10 +287,11 @@ export async function oneShot(
     modelGateway?: ModelGatewayTransportConfig;
     purpose?: ModelRequestPurpose;
     thinkingLevel?: ModelThinkingLevel;
+    onDispatch?: () => void;
     recordLlmRequest?: (rec: TurnLlmRequestRecord) => void | Promise<void>;
   },
 ): Promise<string | undefined> {
-  const modelRuntime = await buildModelRuntime(keys, opts?.modelGateway, opts?.purpose);
+  const modelRuntime = await buildModelRuntime(keys, opts?.modelGateway, opts?.purpose, undefined, opts?.onDispatch);
   const { resourceLoader, settingsManager, cwd, agentDir, ephemeralCwd } = await createIsolatedResources(
     prefix,
     systemPrompt,
@@ -376,13 +377,14 @@ export function createAgent(opts?: AgentOptions): Agent {
         !(modelProvider === "anthropic" && isClaudeSubscriptionToken(route.keys.anthropic)));
     return {
       metered,
-      async classify({ payload, signal, recordModelCall, recordLlmRequest }) {
+      async classify({ payload, signal, chargeAtDispatch, recordModelCall, recordLlmRequest }) {
         const systemPrompt = SECURITY_SCREEN_SYSTEM_PROMPT;
-        recordModelCall({
+        const estimate = {
           model: route.modelId,
           inputTokens: countTokens(systemPrompt) + countTokens(payload),
           entryCount: 1,
-        });
+        };
+        if (!chargeAtDispatch) recordModelCall(estimate);
         await recordLlmRequest?.({
           turnSeq: null,
           step: SECURITY_SCREEN_STEP,
@@ -390,13 +392,38 @@ export function createAgent(opts?: AgentOptions): Agent {
           promptEnvelope: { system: systemPrompt, messages: [{ role: "user", content: payload }] },
           truncated: false,
         });
-        return parseSecurityScreenVerdict(
-          await oneShot("pi-security-screen", route.model, route.keys, systemPrompt, payload, {
-            signal,
-            modelGateway: route.gateway,
-            purpose: "security_screen",
-          }),
-        );
+        let dispatched = false;
+        let hasUsage = false;
+        const total = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        try {
+          return parseSecurityScreenVerdict(
+            await oneShot("pi-security-screen", route.model, route.keys, systemPrompt, payload, {
+              signal,
+              modelGateway: route.gateway,
+              purpose: "security_screen",
+              ...(chargeAtDispatch
+                ? {
+                    onDispatch: () => {
+                      dispatched = true;
+                    },
+                    recordLlmRequest: ({ usage }: TurnLlmRequestRecord) => {
+                      if (!usage || !(usage.input || usage.output || usage.cacheRead || usage.cacheWrite)) return;
+                      hasUsage = true;
+                      total.inputTokens += usage.input;
+                      total.outputTokens += usage.output;
+                      total.costUsd += usage.costUsd;
+                    },
+                  }
+                : {}),
+            }),
+          );
+        } finally {
+          if (dispatched)
+            recordModelCall({
+              ...estimate,
+              ...(hasUsage ? total : { costUsd: (estimate.inputTokens * route.model.cost.input) / 1_000_000 }),
+            });
+        }
       },
     };
   };

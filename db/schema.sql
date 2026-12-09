@@ -1547,6 +1547,12 @@ CREATE FUNCTION public.invalidate_session_spend() RETURNS trigger
      INSERT INTO session_spend_dirty(tenant_id, session_id)
      SELECT DISTINCT tenant, id FROM (VALUES (OLD.tenant_id, OLD.id), (NEW.tenant_id, NEW.id)) changed(tenant, id)
       WHERE id IS NOT NULL;
+     IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND OLD.scope_id IS DISTINCT FROM NEW.scope_id) THEN
+       INSERT INTO session_spend_dirty(tenant_id, day)
+       SELECT r.tenant_id, r.created_at / 86400000 FROM session_llm_requests r
+       WHERE r.tenant_id = OLD.tenant_id AND r.session_id = OLD.id AND r.usage_json IS NOT NULL
+       ON CONFLICT DO NOTHING;
+     END IF;
      RETURN NULL;
    END $$;
 
@@ -6114,3 +6120,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0073-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0074-metered-check-spend-by-scope', '67fe3214f55353b06095a5c8d8968e16b2496f3a6bb9911691d357d8c32ddcce');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0075-report-metered-check-spend-by-time', 'fee32ed55769cfb44af3469ec1c457eb75c1e98ac99bc0c3b4fe003d4b679c09');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-metered-check-output-tokens', '2ee645534642157a4c6cde1b6d2b7ada3097fde61633b7726e69e35fe7c11e7a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-invalidate-scope-spend-days-for-moved-sessions', 'efa7ab0dba2092a82b96b212fa346aa93d5adb8a237700e25c6e9c826d97124a');

@@ -633,8 +633,8 @@ try {
   assert.deepEqual(await built.sessions.getItems(hiddenSession.id, { messagesOnly: true }), []);
   claimRuns = false;
   const changedHiddenThread = claimThread();
-  const queuedHidden = await post("alice", { threadRef: changedHiddenThread, ephemeral: true });
-  assert.equal(queuedHidden.status, 202);
+  const changedHiddenResponse = await post("alice", { threadRef: changedHiddenThread, ephemeral: true });
+  assert.equal(changedHiddenResponse.status, 202);
   const regularReplacement = await built.sessions.getOrCreateByThread(
     changedHiddenThread,
     "dm",
@@ -655,7 +655,7 @@ try {
     /already a regular chat/,
   );
   claimRuns = true;
-  const changedHidden = await waitFor(queuedHidden);
+  const changedHidden = await waitFor(changedHiddenResponse);
   assert.match(changedHidden.result?.reason ?? "", /already a regular chat/);
   assert.deepEqual(await built.sessions.getItems(regularReplacement.id, { messagesOnly: true }), []);
   claimRuns = false;
@@ -2089,7 +2089,7 @@ test("a failed metered screen keeps its lock through the reported charge", async
     agent: {
       async screenSecurity({ recordModelCall }: ScreenSecurityInput) {
         calls++;
-        recordModelCall({ model: "test", inputTokens: 10, entryCount: 1 });
+        recordModelCall({ model: "test", inputTokens: 10, outputTokens: 4, costUsd: 0.02, entryCount: 1 });
         throw new Error("stream interrupted after dispatch");
       },
     },
@@ -2100,7 +2100,8 @@ test("a failed metered screen keeps its lock through the reported charge", async
     mode: "enforce",
     chargeMeteredScreening: true,
     meteredSpendBlock: async () => (charged ? "cap reached" : undefined),
-    recordMeteredScopeSpend: async () => {
+    recordMeteredScopeSpend: async (input, cost, output) => {
+      assert.deepEqual([input, cost, output], [10, 0.02, 4]);
       chargeStarted.resolve();
       await charge.promise;
       charged = true;

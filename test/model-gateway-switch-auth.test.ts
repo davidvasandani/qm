@@ -60,3 +60,26 @@ test("a gateway-only session can switch models mid-turn across providers", async
   await session.setModel(to);
   assert.equal(session.model?.id, to.id);
 });
+
+test("the model runtime reports dispatch only when it starts the provider request", async (t) => {
+  const model = getRequiredModel("gpt-5", false);
+  const context = { messages: [{ role: "user" as const, content: "test", timestamp: Date.now() }] };
+  let dispatched = 0;
+  const request = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(JSON.stringify({ error: { message: "intentional test response" } }), { status: 400 }),
+  );
+  const runtime = await buildModelRuntime({ openai: "test-key" }, undefined, undefined, undefined, () => {
+    dispatched++;
+  });
+  const aborted = runtime.streamSimple(model, context, { signal: AbortSignal.abort() });
+  await aborted.result();
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(dispatched, 0);
+
+  const sent = runtime.streamSimple(model, context);
+  await sent.result();
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(dispatched, 1);
+});

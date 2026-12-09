@@ -79,7 +79,7 @@ export interface SecurityScreenContext {
   chargeMeteredScreening?: boolean;
   meteredSpendBlock?: () => Promise<string | undefined>;
   serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
-  recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
+  recordMeteredScopeSpend?: (tokens: number, costUsd?: number, outputTokens?: number) => Promise<void> | undefined;
   mode: "observe" | "enforce";
   signal?: AbortSignal;
   hook?: SecurityScreenHook;
@@ -190,8 +190,9 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           verdict = await classify({
             payload: request ? JSON.stringify({ request, payload }) : payload,
             signal,
+            ...(context.chargeMeteredScreening && metered ? { chargeAtDispatch: true } : {}),
             recordModelCall: (rec) => {
-              const cost = estimateCostUsd(rec.inputTokens);
+              const cost = rec.costUsd ?? estimateCostUsd(rec.inputTokens);
               if (metered && (meteredBudget || context.recordMeteredScopeSpend))
                 recordedCosts.push(
                   Promise.allSettled([
@@ -201,7 +202,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
                       actorId,
                       cost,
                     ),
-                    context.recordMeteredScopeSpend?.(rec.inputTokens),
+                    context.recordMeteredScopeSpend?.(rec.inputTokens, cost, rec.outputTokens),
                   ]).then((charges) => {
                     const failed = charges.find((charge) => charge.status === "rejected");
                     if (failed) reportFailure("orchestrator: record screening budget", failed.reason);

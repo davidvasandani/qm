@@ -1144,3 +1144,37 @@ test("a confirmed 403 restores a retained browser draft without waiting for a re
     await h.close();
   }
 });
+
+test("a refused Hidden Chat reservation restores the draft in memory", async () => {
+  const text = "Retry my private draft";
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/ephemeral")
+        return Response.json(
+          { error: "hidden_chat_unavailable", message: "Hidden Chat is unavailable." },
+          { status: 409 },
+        );
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    conversation.newTemporaryChat();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    await conversation.composer.submit(text);
+    assert.equal(conversation.composer.state.draft, text);
+    assert.match(conversation.composer.state.error, /hidden chat is unavailable/i);
+    assert.ok(!h.requests.includes("/api/turn"));
+    assert.ok(!localStorage.getItem("web-ui:drafts")?.includes(text));
+  } finally {
+    await h.close();
+  }
+});

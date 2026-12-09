@@ -61,7 +61,14 @@ export interface TurnLlmRequestRecord {
 export interface ScreenSecurityInput {
   payload: string;
   signal: AbortSignal;
-  recordModelCall(rec: { model: string; inputTokens: number; entryCount: number }): void;
+  chargeAtDispatch?: boolean;
+  recordModelCall(rec: {
+    model: string;
+    inputTokens: number;
+    entryCount: number;
+    outputTokens?: number;
+    costUsd?: number;
+  }): void;
   recordLlmRequest?(rec: TurnLlmRequestRecord): void | Promise<void>;
 }
 
