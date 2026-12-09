@@ -175,6 +175,22 @@ test("the Hidden Chat reaper removes parked discarded runs past retention", { sk
   });
 });
 
+test("expired Hidden Chat admissions are reaped while their tenant is parked", { skip }, async () => {
+  const sessions = createPostgresSessionStore(url);
+  const expired = `expired-admission:${parked}`;
+  const current = `current-admission:${parked}`;
+  await owner.query(
+    `INSERT INTO ephemeral_chat_admissions (tenant_id, thread_ref, principal_id, expires_at)
+       VALUES ($1, $2, 'owner', 1), ($1, $3, 'owner', $4)`,
+    [parked, expired, current, Date.now() + 60_000],
+  );
+  assert.equal(await sessions.reapExpiredEphemeralAdmissions(10), 1);
+  await withTenant(parked, async (tenant) => {
+    assert.equal(await sessions.hasEphemeralAdmission(tenant, expired, "owner"), false);
+    assert.equal(await sessions.hasEphemeralAdmission(tenant, current, "owner"), true);
+  });
+});
+
 test("discarded Hidden Chat transcripts wait for serving or the retention cutoff", { skip }, async () => {
   const sessions = createPostgresSessionStore(url);
   const parkedRun = await withTenant(parked, async (tenant) => {

@@ -616,12 +616,16 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.length > 0;
     },
 
-    async isEphemeralExpired(tenant, sessionId, threadRef, cutoff) {
+    async canPurgeExpiredEphemeral(tenant, sessionId, threadRef, cutoff) {
       const rows = await db.forTenant(tenant).q(
         `SELECT 1 FROM sessions s WHERE s.tenant_id = $1 AND s.id = $2 AND s.thread_ref = $3 AND s.ephemeral
           AND (COALESCE(s.last_activity, s.created_at) < $4 OR EXISTS (
             SELECT 1 FROM ephemeral_chat_discards d WHERE d.tenant_id = s.tenant_id AND d.thread_ref = s.thread_ref
-          ))`,
+          ))
+          AND NOT EXISTS (
+            SELECT 1 FROM runs r WHERE r.tenant_id = s.tenant_id AND r.session_id = s.thread_ref
+              AND r.status IN ('pending', 'running')
+          )`,
         [tenant.id, sessionId, threadRef, cutoff],
       );
       return rows.length > 0;

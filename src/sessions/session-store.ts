@@ -557,7 +557,7 @@ export interface SessionStore {
   hasEphemeralAdmission(tenant: Tenant, threadRef: string, principalId: string): Promise<boolean>;
   recordEphemeralDiscardAndAbort(tenant: Tenant, threadRef: string, actorIds?: readonly string[]): Promise<void>;
   wasEphemeralDiscarded(tenant: Tenant, threadRef: string): Promise<boolean>;
-  isEphemeralExpired(tenant: Tenant, sessionId: string, threadRef: string, cutoff: number): Promise<boolean>;
+  canPurgeExpiredEphemeral(tenant: Tenant, sessionId: string, threadRef: string, cutoff: number): Promise<boolean>;
   deleteSessionIfEmpty(sessionId: string): Promise<boolean>;
   reapDiscardedEphemeralRuns(cutoffMs: number, limit: number): Promise<number>;
   reapExpiredEphemeralAdmissions(limit: number): Promise<number>;

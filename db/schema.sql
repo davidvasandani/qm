@@ -517,7 +517,7 @@ CREATE FUNCTION public.claim_expired_ephemeral_admissions(cutoff bigint, lim int
     SET search_path TO 'public', 'pg_temp'
     AS $_$
   SELECT a.tenant_id, a.thread_ref FROM ephemeral_chat_admissions a
-  WHERE a.expires_at <= $1 AND a.tenant_id IN (SELECT qm_serving_tenants())
+  WHERE a.expires_at <= $1
     AND (SELECT has_table_privilege(
       COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text),
       'public.ephemeral_chat_admissions', 'SELECT'
@@ -6278,3 +6278,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0092-e
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0093-expire-discarded-ephemeral-runs-for-parked-tenants', '8c2631196d9d0ec79dab7f43d10093662ce95d50361852439c63fc314de7ad00');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0094-prune-expired-discard-receipts-for-parked-tenants', '267876c496d991d49269369beab53d8b0d10f2dfdc72e84823e97ce10f1916e2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0095-expire-aged-hidden-transcripts-with-recent-discards', '51af2610ad409aa43c80cdb2e149b35c4d9aa84a48aede3569e6ce4cb50627b3');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0096-reap-expired-admissions-for-parked-tenants', '719a691217d558a65f4ca2f51eaaec634e5c45856cb6eef5e516d424fff4168d');

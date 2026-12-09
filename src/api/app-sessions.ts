@@ -1716,8 +1716,8 @@ export function createSessionMethods(
             const session = await deps.sessions.get(id);
             if (!session?.ephemeral) return;
             await deps.advisoryLock.tryWithLocks([ephemeralDiscardLockKey(tenant.id, session.threadRef)], async () => {
-              if (!(await deps.sessions.isEphemeralExpired(tenant, session.id, session.threadRef, cutoffMs))) return;
-              if ((await deps.runs.inFlightForThread(session.threadRef)).length) return;
+              if (!(await deps.sessions.canPurgeExpiredEphemeral(tenant, session.id, session.threadRef, cutoffMs)))
+                return;
               await purgeSession(tenant, session.id, session.threadRef);
               purged++;
             });
