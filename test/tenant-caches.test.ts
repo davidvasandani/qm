@@ -502,7 +502,7 @@ test("turns never wait on an MCP listing retry, a process keeps one shared retry
 test("background tenant loaders coalesce without blocking requests", async (t) => {
   const active = new Set<string>();
   const gate = Promise.withResolvers<void>();
-  t.after(gate.resolve);
+  t.after(() => gate.resolve());
   const unregister = onTenantLoad(
     async () => {
       const tenant = currentTenant();
