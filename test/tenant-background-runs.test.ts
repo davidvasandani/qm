@@ -1,4 +1,3 @@
-import { createPostgresSessionStore } from "../src/sessions/postgres-session-store.ts";
 import assert from "node:assert/strict";
 import { testTenant } from "./support/test-tenant.ts";
 import { after, before, it } from "node:test";
@@ -232,40 +231,36 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
   });
 
   it("does not recover an expired prompt with a durable user item and no recorded input sequence", async () => {
-    const sessions = createPostgresSessionStore(db.appDatabaseUrl);
-    try {
-      const thread = "expired-after-user-save";
-      const saved = await withTenant(A, async () => {
-        const session = await sessions.getOrCreateByThread(thread, "dm", personalScope(actor.id), undefined, "web");
-        const { run } = await store.runs.enqueue({
-          sessionId: thread,
-          request: { ...turn("saved text"), model: "claude-code" },
-        });
-        await sessions.append(
-          { sessionId: session.id, turnId: run.id, claudeCodeChat: true },
-          {
-            kind: "UserMessage",
-            author: actor.id,
-            text: "saved text",
-          },
-        );
-        return run;
+    const thread = "expired-after-user-save";
+    const saved = await withTenant(A, async () => {
+      await db.app.q(
+        `INSERT INTO sessions(id, type, scope_id, thread_ref, created_at)
+         VALUES ($1, 'dm', $2, $1, 0)`,
+        [thread, personalScope(actor.id)],
+      );
+      const { run } = await store.runs.enqueue({
+        sessionId: thread,
+        request: { ...turn("saved text"), model: "claude-code" },
       });
-      await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [saved.id]);
-      await store.runs.reapExpired({ maxAgeMs: 500 });
-      await withTenant(A, async (tenant) => {
-        const expired = await store.runs.get(saved.id);
-        assert.equal(expired?.turnUserSeq, null);
-        assert.equal(expired?.result?.refusalKind, undefined);
-        assert.match(expired?.result?.reason ?? "", /saved turn expired/);
-        assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [saved.id]), {
-          settled: [saved.id],
-          drafts: [],
-        });
+      await db.app.q(
+        `INSERT INTO items(session_id, turn_id, seq, kind, text, created_at)
+         VALUES ($1, $2, 0, 'UserMessage', 'saved text', NOW())`,
+        [thread, run.id],
+      );
+      return run;
+    });
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [saved.id]);
+    await store.runs.reapExpired({ maxAgeMs: 500 });
+    await withTenant(A, async (tenant) => {
+      const expired = await store.runs.get(saved.id);
+      assert.equal(expired?.turnUserSeq, null);
+      assert.equal(expired?.result?.refusalKind, undefined);
+      assert.match(expired?.result?.reason ?? "", /saved turn expired/);
+      assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [saved.id]), {
+        settled: [saved.id],
+        drafts: [],
       });
-    } finally {
-      await sessions.close();
-    }
+    });
   });
 
   it("claims a Claude Code decline ahead of all pending turns when the profile is unavailable", async () => {

@@ -633,7 +633,13 @@ try {
   assert.equal((await fetch(`${url}/readyz`)).status, 200);
   assert.equal(await readFile(authChecks, "utf8"), beforeReadiness);
   assert.equal(await status("alice"), "sign_in_required");
-  const refused = await send();
+  const signedOutThread = claimThread();
+  const refused = await post("alice", { threadRef: signedOutThread }).then(waitFor);
+  assert.equal(refused.result?.refusalKind, "claude_code_unsent");
+  const unpinned = await built.sessions.getByThread(signedOutThread);
+  assert.ok(unpinned);
+  assert.equal(unpinned.claudeCodeChat, undefined);
+  assert.deepEqual(await built.sessions.getItems(unpinned.id, { messagesOnly: true }), []);
   assert.match(
     refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
     /Sign in to Claude Code/,

@@ -214,8 +214,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         refusalKind: "claude_code_unsent",
         reason: "QM could not screen earlier messages for Claude Code.",
       };
-    let authChecked = !recoveredApproval && input.approval?.approved === true;
-    if (authChecked) await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
+    await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);
       if (outcome) return outcome;
@@ -252,7 +251,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         async () => {
           const reply = await runClaudeCode(claudeCode, prompt, {
             signal,
-            authChecked,
+            authChecked: true,
             guidance: standingGuidance,
             dispatch: async (spawn) => {
               const dispatched = await whilePrivate(async () => {
@@ -265,7 +264,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
               if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
             },
           });
-          authChecked = true;
           return reply;
         },
         signal,
