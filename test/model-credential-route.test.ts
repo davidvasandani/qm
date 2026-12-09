@@ -670,7 +670,7 @@ test("legacy credential classification backfills the marker after one secret rea
     (await credentials.statuses()).find(({ provider }) => provider === "anthropic")?.anthropicKeyClassification,
     "pending",
   );
-  await credentials.backfillLegacyAnthropicCredential();
+  await Promise.all(Array.from({ length: 12 }, () => credentials.backfillLegacyAnthropicCredential()));
   await credentials.backfillLegacyAnthropicCredential();
   assert.equal(
     (await credentials.statuses()).find(({ provider }) => provider === "anthropic")?.anthropicKeyClassification,

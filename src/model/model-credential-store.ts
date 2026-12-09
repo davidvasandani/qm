@@ -49,6 +49,7 @@ export function createModelCredentialStore(input: {
   keyMaterial: string | Buffer;
   secrets?: SecretStoreFactory;
   fallback?: Partial<Record<ModelProvider, string>>;
+  classificationTenant?: () => { id: string };
 }): ModelCredentialStore & { backfillLegacyAnthropicCredential(): Promise<boolean> } {
   const secrets = (input.secrets ?? createEncryptedSecretStore)(
     deriveConnectorKey(input.keyMaterial, "model-credentials"),
@@ -67,8 +68,9 @@ export function createModelCredentialStore(input: {
     return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
   }
 
-  async function classify(saved: StoredModelCredential | null) {
-    if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return null;
+  const classifications = new Map<string, ReturnType<typeof classifyCredential>>();
+
+  async function classifyCredential(saved: StoredModelCredential & { secretEnc: string }) {
     try {
       const key = await secrets.get(saved.secretEnc);
       const legacyClaudeSubscription = isClaudeSubscriptionToken(key);
@@ -84,6 +86,19 @@ export function createModelCredentialStore(input: {
       });
       return null;
     }
+  }
+
+  function classify(saved: StoredModelCredential | null) {
+    if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined)
+      return Promise.resolve(null);
+    const key = JSON.stringify([input.classificationTenant?.().id, saved.secretEnc]);
+    const pending = classifications.get(key);
+    if (pending) return pending;
+    const check = classifyCredential({ ...saved, secretEnc: saved.secretEnc }).finally(() =>
+      classifications.delete(key),
+    );
+    classifications.set(key, check);
+    return check;
   }
 
   return {

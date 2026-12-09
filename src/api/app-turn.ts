@@ -715,7 +715,7 @@ export function createTurnMethods(
       const enqueueTenant = options.tenant;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
-          request.ephemeral && enqueueTenant
+          (request.ephemeral || replay) && enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
                 async () =>
@@ -1095,8 +1095,8 @@ export function createTurnMethods(
       return signalSteerReply(steered);
     },
 
-    async replayOrphanedRunSignals(runId) {
-      const { errors } = await replayOrphanedRunSignals(runId);
+    async replayOrphanedRunSignals(runId, tenant) {
+      const { errors } = await replayOrphanedRunSignals(runId, tenant);
       const first = errors.values().next();
       if (!first.done) throw first.value;
     },

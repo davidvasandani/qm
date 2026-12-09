@@ -416,8 +416,28 @@ export function createPostgresRunStore(
       };
       await claimThenBind(() => claimRows(pg, "claim_expired_runs", [now]), reap);
       if (opts?.maxAgeMs !== undefined) {
-        const expired = await loaded(() =>
-          claimRows(pg, "expire_unclaimed_claude_code_runs", [now - opts.maxAgeMs!, now]),
+        const cutoff = now - opts.maxAgeMs;
+        const expired = await claimThenLoad(
+          () => claimRows(pg, "claim_claude_code_expiry_candidates", [cutoff]),
+          async (ids, tenant) =>
+            (
+              await pg.forTenant(tenant).q(
+                `WITH expired AS (
+                   SELECT id FROM runs WHERE tenant_id = $1 AND id = ANY($2::text[])
+                     AND status = 'pending' AND qm_run_uses_claude_code(request) AND created_at <= $3
+                   FOR UPDATE SKIP LOCKED
+                 )
+                 UPDATE runs SET status = 'done', finished_at = $4,
+                   result = CASE WHEN qm_run_saved_chat_input(runs) THEN
+                     jsonb_build_object('status', 'refused', 'reason', 'Claude Code did not finish before the saved turn expired.')::text
+                   ELSE
+                     jsonb_build_object('status', 'refused', 'refusalKind', 'claude_code_expired',
+                       'reason', 'Claude Code was unavailable before this queued turn expired.')::text
+                   END
+                 FROM expired WHERE runs.tenant_id = $1 AND runs.id = expired.id RETURNING runs.*, ${NOTIFY_SESSION_AVAILABLE}`,
+                [tenant.id, ids, cutoff, now],
+              )
+            ).map(rowToRun),
         );
         const byTenant = Map.groupBy(expired, (run) => run.tenantId);
         for (const [tenantId, runs] of byTenant)

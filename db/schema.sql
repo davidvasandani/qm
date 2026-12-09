@@ -250,6 +250,18 @@ CREATE FUNCTION public.claim_channel_header_pin_flag_tenants() RETURNS TABLE(ten
     SET search_path TO 'public', 'pg_temp'
     AS $$ SELECT DISTINCT tenant_id, 'channel_header_pin_flag'::text FROM channel_header_pin_flag WHERE true AND tenant_id IN (SELECT qm_serving_tenants()) $$;
 
+CREATE FUNCTION public.claim_claude_code_expiry_candidates(created_before bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT r.tenant_id, r.id FROM runs r
+      WHERE (SELECT has_table_privilege(
+        COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'SELECT'
+      )) AND r.status = 'pending' AND qm_run_uses_claude_code(r.request) AND r.created_at <= $1
+        AND r.tenant_id IN (SELECT qm_serving_tenants())
+      ORDER BY r.tenant_id, r.claim_priority, r.created_at, r.seq LIMIT 100
+    $_$;
+
 CREATE FUNCTION public.claim_command_policies() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
@@ -415,6 +427,18 @@ CREATE FUNCTION public.claim_dirty_spend() RETURNS TABLE(tenant_id uuid, id text
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$ SELECT DISTINCT tenant_id, 'spend'::text FROM session_spend_dirty ORDER BY tenant_id $$;
+
+CREATE FUNCTION public.claim_discarded_ephemeral_run_candidates(lim integer) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT r.tenant_id, r.id FROM ephemeral_chat_discards d
+      JOIN runs r ON r.tenant_id = d.tenant_id AND r.session_id = d.thread_ref
+      WHERE (SELECT has_table_privilege(
+        COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text), 'public.runs', 'SELECT'
+      )) AND r.status IN ('done', 'failed') AND r.request::jsonb->>'ephemeral' = 'true'
+      ORDER BY d.discarded_at, r.id LIMIT $1
+    $_$;
 
 CREATE FUNCTION public.claim_do_managed_agents_sandbox_bodies() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1452,7 +1476,7 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
             RETURNING tenant_id, id::text $_$;
 
 CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql
     SET search_path TO 'public', 'pg_temp'
     AS $_$
       WITH expired AS (
@@ -2190,7 +2214,7 @@ CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolea
     $$;
 
 CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql
     SET search_path TO 'public', 'pg_temp'
     AS $_$
         WITH requester AS (
@@ -5985,6 +6009,8 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint, allow_pinned boolean) FROM PUBLIC;
@@ -5992,6 +6018,8 @@ REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker t
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_tenant(issuer text, org text, brand text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.reap_discarded_ephemeral_runs(lim integer) FROM PUBLIC;
 
 INSERT INTO public.tenants DEFAULT VALUES;
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0001-mark-earlier-links', 'a6a108bdf7d224393a5fa175ff5416e14e22303e3d76503d8559ac96f145425f');
@@ -6042,9 +6070,12 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-authorize-cli-queue-expiry', '5323d692dbf18b4c277a558492eaebd6523a92e98c36a9d0d93ce4e4a099535d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-bind-cli-queue-expiry', '3403c7bf063e37832ab2e95848fe06399c193f83a4fafaac4037b1388c82b458');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-record-discarded-ephemeral-chats', 'c34018f0db6f190dabe38286c96177af63cd927755822af0b0b8a69c31c34bf1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-bound-ephemeral-discard-pruning', '179e16ce0d78124341a9c2d4de970775fc31133925cd7cb2fdeb34ae77dcc001');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-reap-discarded-ephemeral-runs', 'd0381f14c994604f4440eb124642046ff30754f33c39f130e2e32888c647cd5c');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-expire-discarded-ephemeral-transcripts', 'd3dbb2d0b81053e0282665a1f22c6219cc86c44dcf71e2ff4cbdb735a2aca895');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-protect-pinned-chats-from-legacy-claims', '6a8dfa139fedf95461fd0890046e627b917cac59c9fc6f990d4417663bf1522a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs', '2e382ef6e3b76b7faca85ffb5d966d17d4f857f8aa38d7833d8f55d209663301');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-drain-discarded-ephemeral-runs-authorized', '2d0c9255ae499747939088ebac4e92858a9944a1634464997ab5f5d6187e488a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0054-bind-claude-code-queue-expiry-to-tenant', '0e77a57eb57f5d5e2d6278b633de3823b15f8f79798228e22b283161920ac804');

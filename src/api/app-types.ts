@@ -424,7 +424,7 @@ export interface App {
     clientSurface?: TurnRequest["clientSurface"],
     tenant?: Tenant,
   ): Promise<{ accepted: boolean; reason?: string; why?: string; queuedRunId?: string; replayed?: boolean }>;
-  replayOrphanedRunSignals(runId: string): Promise<void>;
+  replayOrphanedRunSignals(runId: string, tenant?: Tenant): Promise<void>;
   steerRun(run: Run, signal: RunSignal): Promise<SteerResult>;
   resolveDedupedSteer(dedupeKey: string, threadRef: string): Promise<SteerResult | { mismatch: true } | undefined>;
   getSession(

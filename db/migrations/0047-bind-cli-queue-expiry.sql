@@ -1,6 +1,6 @@
 CREATE OR REPLACE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint)
     RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql SECURITY INVOKER
     SET search_path TO 'public', 'pg_temp'
     AS $$
       WITH expired AS (
@@ -27,4 +27,4 @@ CREATE OR REPLACE FUNCTION public.expire_unclaimed_claude_code_runs(created_befo
       SELECT settled.tenant_id, settled.id FROM settled
     $$;
 
-GRANT EXECUTE ON FUNCTION public.expire_unclaimed_claude_code_runs(bigint, bigint) TO PUBLIC;
+REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(bigint, bigint) FROM PUBLIC;

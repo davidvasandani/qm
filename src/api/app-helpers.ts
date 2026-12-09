@@ -1,3 +1,4 @@
+import { inTenant } from "../tenants/claim.ts";
 import { recordAuditInBinding, recordAuditManyInBinding, type AuditEvent } from "../audit/audit-log.ts";
 import { recordErrorInBinding, type ErrorEvent } from "../admin/error-log.ts";
 import { type Tenant, ambientTenant } from "../tenants/context.ts";
@@ -1391,7 +1392,10 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     }
     return { sent: false };
   }
-  async function replayOrphanedRunSignals(runId: string): Promise<{
+  async function replayOrphanedRunSignals(
+    runId: string,
+    tenant?: Tenant,
+  ): Promise<{
     errors: Map<string, unknown>;
     deferred: Map<string, "pending_approval" | "project_version_changed">;
   }> {
@@ -1401,7 +1405,13 @@ export function createAppHelpers(deps: AppDeps, app: App) {
     };
     if (!deps.signals) return empty;
     const signals = deps.signals;
-    if ((await signals.pending(runId)).length === 0) return empty;
+    const [first] = await signals.pending(runId);
+    if (!first) return empty;
+    if (!tenant) {
+      const tenantId = first.tenantId ?? (await deps.runs.get(runId))?.tenantId;
+      if (!tenantId) return empty;
+      return inTenant(tenantId, (bound) => replayOrphanedRunSignals(runId, bound));
+    }
     return deps.advisoryLock.withLock(`run-signal-replay:${runId}`, async () => {
       const errors = new Map<string, unknown>();
       const deferred = new Map<string, "pending_approval" | "project_version_changed">();
@@ -1469,9 +1479,10 @@ export function createAppHelpers(deps: AppDeps, app: App) {
             };
           }
           if (turnRequest) {
-            let replayed = await app.turn(turnRequest, { signalDedupKey: dedupKey });
-            if (replayed.refusalKind === "project_version_changed")
-              replayed = await app.turn(turnRequest, { signalDedupKey: dedupKey });
+            if (completed?.request.ephemeral) turnRequest = { ...turnRequest, ephemeral: true };
+            const options = { signalDedupKey: dedupKey, tenant };
+            let replayed = await app.turn(turnRequest, options);
+            if (replayed.refusalKind === "project_version_changed") replayed = await app.turn(turnRequest, options);
             if (replayed.refusalKind === "project_version_changed") {
               for (let j = i; j < pending.length; j++) deferred.set(pending[j]!.id, "project_version_changed");
               console.warn(

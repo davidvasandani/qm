@@ -542,12 +542,26 @@ try {
   assert.equal(hiddenSend.status, 202);
   const hiddenRunId = ((await hiddenSend.json()) as { runId: string }).runId;
   assert.equal(await built.sessions.getByThread(queuedHidden), null);
+  await built.signals.send(hiddenRunId, {
+    kind: "steer",
+    text: "late Private follow-up",
+    request: {
+      actor: { externalId: "alice" },
+      conversation: { kind: "dm", threadRef: queuedHidden },
+      origin: { kind: "human" },
+      surface: "web",
+      text: "late Private follow-up",
+    },
+  });
   const hiddenCleanup = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(queuedHidden)}`, {
     method: "DELETE",
     headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
   });
   assert.deepEqual(await hiddenCleanup.json(), { deleted: true });
   assert.equal(await built.runs.get(hiddenRunId), null);
+  await built.app.replayOrphanedRunSignals(hiddenRunId, testTenant);
+  assert.deepEqual(await built.signals.pending(hiddenRunId), []);
+  assert.equal(await built.runs.activeForThread(queuedHidden), null);
   const lateHidden = await post("alice", { threadRef: queuedHidden, ephemeral: true });
   assert.equal(lateHidden.status, 403);
   assert.match(await lateHidden.text(), /Hidden Chat was discarded/);

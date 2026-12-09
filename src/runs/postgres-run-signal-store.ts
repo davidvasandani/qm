@@ -94,10 +94,10 @@ export function createPostgresRunSignalStore(connectionString: string): RunSigna
 
     async pending(runId) {
       const { rows } = await q(
-        "SELECT id, kind, text, payload FROM run_signals WHERE run_id=$1 AND consumed_at IS NULL ORDER BY id",
+        "SELECT id, tenant_id, kind, text, payload FROM run_signals WHERE run_id=$1 AND consumed_at IS NULL ORDER BY id",
         [runId],
       );
-      return rows.map((row) => ({ id: String(row.id), signal: toSignals([row])[0]! }));
+      return rows.map((row) => ({ id: String(row.id), tenantId: String(row.tenant_id), signal: toSignals([row])[0]! }));
     },
     async acknowledge(runId, id, replayOutcome) {
       await q(

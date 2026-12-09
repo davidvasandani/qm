@@ -1,6 +1,6 @@
 CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer)
     RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp'
+    LANGUAGE sql SECURITY INVOKER SET search_path TO 'public', 'pg_temp'
     AS $$
         WITH requester AS (
             SELECT COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) AS name
@@ -21,6 +21,8 @@ CREATE FUNCTION public.reap_discarded_ephemeral_runs(lim integer)
         )
         SELECT removed_runs.tenant_id, removed_runs.id FROM removed_runs
     $$;
+
+REVOKE ALL ON FUNCTION public.reap_discarded_ephemeral_runs(integer) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text)
     RETURNS TABLE(tenant_id uuid, id text)

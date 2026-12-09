@@ -249,6 +249,11 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [Date.now() + 60_000, "without-profile", Date.now()]),
       [],
     );
+    await assert.rejects(
+      withTenant(B, () => db.app.q("SELECT * FROM expire_unclaimed_claude_code_runs($1,$2)", [Date.now(), Date.now()])),
+      { code: "42501" },
+    );
+    assert.equal((await withTenant(A, () => store.runs.get(cli.id)))?.status, "pending");
     await store.runs.reapExpired({ maxAgeMs: 500 });
     await withTenant(A, async () => {
       const expired = (await store.runs.get(cli.id))?.result;

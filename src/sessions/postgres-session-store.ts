@@ -22,7 +22,7 @@ import type {
   SessionStore,
   StoreOptions,
 } from "./session-store.ts";
-import { claimRows } from "../tenants/claim.ts";
+import { claimRows, claimThenLoad } from "../tenants/claim.ts";
 import { ancestry } from "./session-schema.ts";
 import { createSessionSpend } from "./session-spend.ts";
 import { createSessionMeetings } from "./session-meetings.ts";
@@ -476,7 +476,27 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     },
 
     async reapDiscardedEphemeralRuns(limit) {
-      return (await claimRows(db, "reap_discarded_ephemeral_runs", [limit])).length;
+      const removed = await claimThenLoad(
+        () => claimRows(db, "claim_discarded_ephemeral_run_candidates", [limit]),
+        async (ids, tenant) =>
+          (
+            await db.forTenant(tenant).q(
+              `WITH removed AS (
+                 DELETE FROM runs r USING ephemeral_chat_discards d
+                 WHERE r.tenant_id = $1 AND r.id = ANY($2::text[]) AND r.status IN ('done', 'failed')
+                   AND r.request::jsonb->>'ephemeral' = 'true'
+                   AND d.tenant_id = r.tenant_id AND d.thread_ref = r.session_id
+                 RETURNING r.tenant_id, r.id
+               ), activity AS (
+                 DELETE FROM run_activity a USING removed r
+                 WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
+               )
+               SELECT id FROM removed`,
+              [tenant.id, ids],
+            )
+          ).map((row) => ({ id: String(row.id) })),
+      );
+      return removed.length;
     },
 
     async claimExpiredEphemeral(cutoff, limit = 100, afterId = "") {

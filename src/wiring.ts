@@ -354,7 +354,7 @@ import {
 import { createControlService } from "./api/control-service.ts";
 import { createPostgresRunStore } from "./runs/postgres-run-store.ts";
 import { ambientTenant, boundTenant, type Tenant, withTenant } from "./tenants/context.ts";
-import { claimThenBind } from "./tenants/claim.ts";
+import { claimThenBind, inTenant } from "./tenants/claim.ts";
 import { expireStaleApprovals } from "./core/approval-requester.ts";
 import type { RunSignalStore } from "./runs/run-signal-store.ts";
 import { createPostgresRunSignalStore } from "./runs/postgres-run-signal-store.ts";
@@ -683,6 +683,7 @@ export function buildApp(
     : createEncryptedSecretStore;
   const directModelCredentials = createModelCredentialStore({
     backing: artifactMap("model_credentials"),
+    classificationTenant: ambientTenant,
     keyMaterial: config.connectorSecretKey ?? randomBytes(32),
     secrets: secretStore,
     fallback: {
@@ -2629,7 +2630,9 @@ export function buildApp(
       .catch(swallowAs("wake: settle on terminal", undefined));
   });
   runs.onTerminal((run) => {
-    void app.replayOrphanedRunSignals(run.id).catch(swallowAs("wake: orphaned-signal replay", undefined));
+    void inTenant(run.tenantId, (tenant) => app.replayOrphanedRunSignals(run.id, tenant)).catch(
+      swallowAs("wake: orphaned-signal replay", undefined),
+    );
   });
   runs.onTerminal((run) => {
     void (async () => {
@@ -2766,10 +2769,10 @@ export function buildApp(
   );
   const orphanedSignalSweeper = createSweeper(
     async () => {
-      await claimThenBind(runSignals.pendingRuns, async (runId) => {
+      await claimThenBind(runSignals.pendingRuns, async (runId, tenant) => {
         const run = await runs.get(runId);
         if (!run || isTerminal(run.status))
-          await app.replayOrphanedRunSignals(runId).catch(swallowAs("sessions: recover signal", undefined));
+          await app.replayOrphanedRunSignals(runId, tenant).catch(swallowAs("sessions: recover signal", undefined));
       });
       if (Date.now() - lastSignalPrune > 60 * 60_000) {
         lastSignalPrune = Date.now();
