@@ -1,13 +1,14 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
-import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import {
   applyClaudeCodeApprovalDecisions,
+  ClaudeCodeSetupCancelled,
+  startClaudeCodeLifecycle,
   handleClaudeCodeTurn,
   holdClaudeCodeInput,
   recoveredClaudeCodeApproval,
 } from "./orchestrator/claude-code-turn.ts";
-import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
+import { claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
   isPersonalClaudeCodeSession,
@@ -352,15 +353,6 @@ const TURN_STALL_MS = 50 * 60_000;
 const DEFAULT_APPROVAL_SUMMARY_TIMEOUT_MS = 6_000;
 
 const DIRECTORY_INDEX_CACHE_MAX_ENTRIES = 100;
-
-class ClaudeCodeSetupCancelled extends Error {
-  readonly result: TurnResult;
-
-  constructor(result: TurnResult) {
-    super(result.reason ?? "Claude Code stopped during setup.");
-    this.result = result;
-  }
-}
 
 export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
   const config = deps.config;
@@ -811,49 +803,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           refusalKind: "claude_code_route_changed",
           reason: "This chat’s model changed. Review the current model before sending again.",
         };
-      const claudeStop = claudeCode && input.runId ? new AbortController() : undefined;
-      const stopPolling =
-        claudeStop && input.runId
-          ? startSignalPoll(
-              deps.signals,
-              input.runId,
-              {
-                onSteer: async () => false,
-                onAbort: async () => claudeStop.abort(),
-              },
-              { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
-            )
-          : undefined;
-      await using _claudeSignalsCleanup = stopPolling ? { [Symbol.asyncDispose]: stopPolling } : undefined;
-      const claudeCancel = claudeStop
-        ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
-        : input.cancel;
-      const wallClockMs =
-        input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-      const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
-      const deadline = claudeCode
-        ? AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))))
-        : undefined;
-      const claudeSignal = claudeCode
-        ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
-        : undefined;
-      const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
-        if (input.shutdown?.aborted) return { status: "queued", sessionId };
-        if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
-        return {
-          status: "refused",
-          sessionId,
-          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
-          reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
-        };
-      };
-      function withClaudeSetupDeadline<T>(read: () => Promise<T>): Promise<T> {
-        if (!claudeSignal) return read();
-        return withAbort(read, claudeSignal).catch((error: unknown) => {
-          if (!claudeSignal.aborted) throw error;
-          throw new ClaudeCodeSetupCancelled(cancelledClaudeTurn(storedSession?.id));
-        });
-      }
+      await using claudeLifecycle = claudeCode ? startClaudeCodeLifecycle(deps, input) : undefined;
+      const claudeSignal = claudeLifecycle?.signal;
+      const withClaudeSetupDeadline = <T>(read: () => Promise<T>): Promise<T> =>
+        claudeLifecycle ? claudeLifecycle.duringSetup(read, storedSession?.id, !!priorClaudeUser) : read();
       const [approvalRecord, additionalApprovals] = await withClaudeSetupDeadline(() =>
         Promise.all([
           input.approval ? pending.get(input.approval.requestId) : undefined,
@@ -1205,8 +1158,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           claudeSignal,
         );
       } catch (error) {
-        if (!claudeSignal?.aborted) throw error;
-        return cancelledClaudeTurn(storedSession?.id);
+        if (!claudeLifecycle?.signal.aborted) throw error;
+        return claudeLifecycle.result(storedSession?.id, !!priorClaudeUser);
       }
       const { flaggedScreenedInput, inputUnscreened, inputTooLarge, screenedClean } = inbound;
       if (claudeCode && enforceScreen && inputUnscreened)
@@ -1280,7 +1233,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               return unavailableApprovalRefusal(audit, session.id, "security-screen", heldReason, botRequester);
             const held = replayableRequest(input);
             const heldId = inputApprovalId(session.id, { ...held, origin: { ...held.origin, id: undefined } });
-            if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
+            if (claudeLifecycle?.signal.aborted) return claudeLifecycle.result(session.id, !!priorClaudeUser);
             const routeWriter = {
               sessionId: session.id,
               ...(input.runId ? { turnId: input.runId } : {}),
@@ -1346,7 +1299,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               refusalKind: "claude_code_route_changed",
               reason: err.message,
             };
-          if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
+          if (claudeLifecycle?.signal.aborted) return claudeLifecycle.result(session.id, !!priorClaudeUser);
           throw err;
         }
       }
@@ -1366,13 +1319,12 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           }
         );
       }
-      if (claudeCode && claudeSignal) {
+      if (claudeCode && claudeLifecycle) {
         return await handleClaudeCodeTurn({
           deps,
-          input: { ...input, cancel: claudeCancel },
+          input,
           claudeCode,
-          signal: claudeSignal,
-          deadline,
+          lifecycle: claudeLifecycle,
           tenant,
           actorId: actor.id,
           scopeId,

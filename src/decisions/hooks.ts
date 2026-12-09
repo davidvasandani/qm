@@ -188,7 +188,14 @@ export type ReplyCheckFactory = (context: {
   turn: DecisionTurn;
   classifyMeteredProviders?: boolean;
 }) => Promise<
-  | { enforce: boolean; requiresMetered?: boolean; usesMetered?: boolean; check: ReplyCheck; observe?: ReplyCheck }
+  | {
+      enforce: boolean;
+      requiresMetered?: boolean;
+      usesMetered?: boolean;
+      observesMetered?: boolean;
+      check: ReplyCheck;
+      observe?: ReplyCheck;
+    }
   | undefined
 >;
 
@@ -231,7 +238,8 @@ export function createReplyCheck(
       };
     return {
       enforce,
-      usesMetered: metered.size > 0,
+      usesMetered: immediate.some((rule) => metered.has(rule.model.provider)),
+      observesMetered: deferred.some((rule) => metered.has(rule.model.provider)),
       requiresMetered: enforcedRules.some((rule) => metered.has(rule.model.provider)),
       check: check(immediate, !!providers || deferred.length > 0),
       ...(deferred.length ? { observe: check(deferred, true) } : {}),

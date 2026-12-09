@@ -1,3 +1,4 @@
+import { startSignalPoll } from "../../runs/run-signal-store.ts";
 import type { ReplyVerdict } from "../../agent/agent.ts";
 import { GatewayDecisionBudgetError, type InvokeGatewayDecision } from "../../decisions/decisions.ts";
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
@@ -41,6 +42,69 @@ import { applyTurnApprovals, createApprovalDecisions, type ApprovalDecisionTurn 
 import type { turnGuidance } from "./reply-check.ts";
 import type { OrchestratorDeps, OrchestratorInput } from "./types.ts";
 
+export class ClaudeCodeSetupCancelled extends Error {
+  readonly result: TurnResult;
+
+  constructor(result: TurnResult) {
+    super(result.reason ?? "Claude Code stopped during setup.");
+    this.result = result;
+  }
+}
+
+export function startClaudeCodeLifecycle(
+  deps: Pick<OrchestratorDeps, "signals" | "defaultTurnWallClockMs" | "runMaxAgeMs">,
+  input: OrchestratorInput,
+) {
+  const stop = new AbortController();
+  const stopPolling = input.runId
+    ? startSignalPoll(
+        deps.signals,
+        input.runId,
+        {
+          onSteer: async () => false,
+          onAbort: async () => stop.abort(),
+        },
+        { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
+      )
+    : undefined;
+  const cancel = input.cancel ? AbortSignal.any([input.cancel, stop.signal]) : stop.signal;
+  const timeLimit =
+    input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+  const deadline = AbortSignal.timeout(
+    Math.min(
+      2_147_483_647,
+      Math.max(1, Math.ceil(timeLimit > 0 ? timeLimit : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs))),
+    ),
+  );
+  const signal = AbortSignal.any(input.shutdown ? [cancel, input.shutdown, deadline] : [cancel, deadline]);
+  const result = (sessionId: string | undefined, userSaved: boolean, error: unknown = signal.reason): TurnResult => {
+    if (input.shutdown?.aborted) return { status: "queued", sessionId };
+    if (cancel.aborted) return { status: "silent", sessionId, stopped: true };
+    return {
+      status: "refused",
+      sessionId,
+      ...(!userSaved ? { refusalKind: "claude_code_unsent" as const } : {}),
+      reason: deadline.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
+    };
+  };
+  return {
+    signal,
+    cancel,
+    result,
+    async duringSetup<T>(read: () => Promise<T>, sessionId: string | undefined, userSaved: boolean): Promise<T> {
+      try {
+        return await withAbort(read, signal);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        throw new ClaudeCodeSetupCancelled(result(sessionId, userSaved));
+      }
+    },
+    async [Symbol.asyncDispose]() {
+      await stopPolling?.();
+    },
+  };
+}
+
 interface ClaudeCodeTurn {
   deps: Pick<
     OrchestratorDeps,
@@ -48,8 +112,7 @@ interface ClaudeCodeTurn {
   >;
   input: OrchestratorInput;
   claudeCode: NonNullable<ReturnType<typeof claudeCodeForTenant>>;
-  signal: AbortSignal;
-  deadline?: AbortSignal;
+  lifecycle: ReturnType<typeof startClaudeCodeLifecycle>;
   tenant: Tenant;
   actorId: string;
   scopeId: ScopeId;
@@ -109,7 +172,9 @@ export function applyClaudeCodeApprovalDecisions(
 }
 
 export async function holdClaudeCodeInput<T>(
-  context: Pick<ClaudeCodeTurn, "deps" | "tenant" | "scopeId" | "actorId" | "signal" | "input" | "applyApprovals">,
+  context: Pick<ClaudeCodeTurn, "deps" | "tenant" | "scopeId" | "actorId" | "input" | "applyApprovals"> & {
+    signal: AbortSignal;
+  },
   session: Session,
   writer: SessionWriter,
   hold: () => Promise<T>,
@@ -134,8 +199,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     deps,
     input,
     claudeCode,
-    signal,
-    deadline,
+    lifecycle,
     tenant,
     actorId,
     scopeId,
@@ -155,6 +219,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     titleSession,
     audit,
   } = turn;
+  const { signal } = lifecycle;
   const enforceScreen = securityPolicy.screening === "enforce";
   const session =
     storedSession ??
@@ -444,9 +509,12 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "Claude Code requires a private personal chat.",
       };
     const observeReply = replyCheck?.enforce ? replyCheck.observe : replyCheck?.check;
-    if (observeReply)
+    if (replyCheck && observeReply)
       void withAbort(async () => {
-        const block = await replyCheckBudgetBlock();
+        const metered = replyCheck.enforce ? replyCheck.observesMetered : replyCheck.usesMetered;
+        const block = metered
+          ? await gatewayBlock().catch(swallowAs("orchestrator: observed reply check budget", "Budget unavailable."))
+          : undefined;
         signal.throwIfAborted();
         await observeReply(reply, !block);
       }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
@@ -468,25 +536,16 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       };
     if (!signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
     audit({ action: "model.claude-code", resource: session.id, status: "refused" });
-    if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
-    if (input.cancel?.aborted) {
-      if (userSaved)
-        await withPrivateClaudeCodeSession(
-          deps,
-          tenant,
-          session.id,
-          scopeId,
-          actorId,
-          input.shutdown ?? new AbortController().signal,
-          () => deps.sessions.append(writer, { kind: "Stop", body: { reason: USER_STOP } }),
-        ).catch(swallowAs("Claude Code: record user stop", null));
-      return { status: "silent", sessionId: session.id, stopped: true };
-    }
-    return {
-      status: "refused",
-      sessionId: session.id,
-      ...(!userSaved ? { refusalKind: "claude_code_unsent" as const } : {}),
-      reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(error),
-    };
+    if (!input.shutdown?.aborted && lifecycle.cancel.aborted && userSaved)
+      await withPrivateClaudeCodeSession(
+        deps,
+        tenant,
+        session.id,
+        scopeId,
+        actorId,
+        input.shutdown ?? new AbortController().signal,
+        () => deps.sessions.append(writer, { kind: "Stop", body: { reason: USER_STOP } }),
+      ).catch(swallowAs("Claude Code: record user stop", null));
+    return lifecycle.result(session.id, userSaved, error);
   }
 }

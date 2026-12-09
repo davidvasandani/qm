@@ -1789,10 +1789,19 @@ try {
     for (let i = 0; i < 50 && decisionProviders.length === beforeObserve; i++) await delay(20);
     assert.deepEqual(decisionProviders.slice(beforeObserve), ["external"]);
     await built.decisions.saveRule(testTenant, { ...externalRule, mode: "enforce" }, by);
-    const before = checks;
-    const externalCheck = await post("alice", { threadRef: claimThread() }).then(waitFor);
-    assert.equal(externalCheck.result?.status, "ok");
-    assert.ok(checks > before);
+    const before = decisionProviders.length;
+    const budgetUnavailable = t.mock.method(built.budget, "check", async () => {
+      throw new Error("optional reply check budget unavailable");
+    });
+    try {
+      const externalCheck = await post("alice", { threadRef: claimThread() }).then(waitFor);
+      assert.equal(externalCheck.result?.status, "ok");
+      for (let i = 0; i < 50 && !budgetUnavailable.mock.callCount(); i++) await delay(20);
+      assert.ok(budgetUnavailable.mock.callCount());
+      assert.deepEqual(decisionProviders.slice(before), ["external"]);
+    } finally {
+      budgetUnavailable.mock.restore();
+    }
   }
   const delayedHidden = claimThread();
   await reserveHidden("alice", delayedHidden);
