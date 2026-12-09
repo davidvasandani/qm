@@ -870,7 +870,7 @@ try {
           authChecked: true,
           signal: new AbortController().signal,
           dispatch: async (launch) => {
-            launch();
+            await launch();
             for (let attempt = 0; attempt < 100; attempt++) {
               if (
                 await access(join(home, "chat-active")).then(

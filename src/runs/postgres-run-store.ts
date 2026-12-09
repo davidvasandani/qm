@@ -220,7 +220,7 @@ export function createPostgresRunStore(
           [tenant.id, runId, leaseToken],
         );
         if (!current || Number(current.lease_expires_at) <= Date.now()) return false;
-        work();
+        await work();
         return true;
       });
     },

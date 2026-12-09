@@ -23,7 +23,7 @@ export class ClaudeCodeError extends Error {}
 
 export class ClaudeCodeSignInError extends ClaudeCodeError {}
 
-type Dispatch = (spawn: () => void) => Promise<void>;
+type Dispatch = (start: () => Promise<void>) => Promise<void>;
 
 const CLAUDE_CODE_SUPERVISOR = `
   const { spawn } = require("node:child_process");
@@ -62,6 +62,9 @@ const CLAUDE_CODE_SUPERVISOR = `
       }
     }
     child = spawn(bin, args, { stdio: "inherit" });
+    child.once("spawn", () => {
+      if (process.connected) process.send?.({ started: true });
+    });
     child.on("error", error => {
       process.send?.({ spawnError: error.code });
     });
@@ -103,6 +106,7 @@ async function invoke(
     const response = new Promise<string>((resolve, reject) => {
       const launch = () => {
         signal?.throwIfAborted();
+        const started = Promise.withResolvers<void>();
         const processGroup = process.platform !== "win32";
         const child = spawn(process.execPath, ["-e", CLAUDE_CODE_SUPERVISOR, "--", config.bin, ...args], {
           cwd,
@@ -124,6 +128,7 @@ async function invoke(
           stdin!.destroy();
           stdout!.destroy();
           stderrStream!.destroy();
+          started.resolve();
           reject(reason);
         };
         stopLaunched = stop;
@@ -150,11 +155,16 @@ async function invoke(
         let setupError: string | undefined;
         child.on("message", (message) => {
           const diagnostic = message as {
+            started?: boolean;
             spawnError?: unknown;
             signal?: unknown;
             setupError?: unknown;
             cleanupError?: unknown;
           } | null;
+          if (diagnostic?.started && !stopped) {
+            stdin!.end(prompt);
+            started.resolve();
+          }
           cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
           cliSignal ??= validatedErrorCode(diagnostic?.signal);
           setupError ??= validatedErrorCode(diagnostic?.setupError);
@@ -192,6 +202,7 @@ async function invoke(
         child.on("close", (code, killedBy) => {
           stopLaunched = undefined;
           cleanup();
+          started.resolve();
           if (stopped) return;
           if (setupError) {
             console.warn("[claude-code] could not prepare the temporary working directory", { code: setupError });
@@ -227,9 +238,9 @@ async function invoke(
           if (error && !stopped) stop(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
         });
         stdin!.on("error", () => undefined);
-        stdin!.end(prompt);
+        return started.promise;
       };
-      if (!dispatch) launch();
+      if (!dispatch) pendingDispatch = launch();
       else
         pendingDispatch = Promise.resolve()
           .then(() => dispatch(launch))

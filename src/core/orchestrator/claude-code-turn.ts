@@ -245,7 +245,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 if (input.runId && input.runLeaseToken) {
                   const current = await deps.runs?.withCurrentLease(tenant, input.runId, input.runLeaseToken, spawn);
                   if (!current) throw new ClaudeCodeError("This turn lost its run lease before Claude Code started.");
-                } else spawn();
+                } else await spawn();
                 return true;
               });
               if (!dispatched) throw new ClaudeCodeError("Claude Code requires a private personal chat.");
