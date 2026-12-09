@@ -85,6 +85,7 @@ import {
   withBase,
   type SessionPin,
   activeRunForThread,
+  ApiError,
   stopThreadRun,
   api,
   approvalDecidableDuringRun,
@@ -1325,33 +1326,41 @@ export function createChatSurface(
     active: Awaited<ReturnType<typeof activeRunForThread>>,
   ): Promise<void> {
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+    if (!appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") {
+      ctx.composer.setQueuedRuns(threadRef, active.queued);
+      return;
+    }
     const queued = ctx.composer.queuedRunsFor(threadRef);
     const liveIds = new Set([active.runId, ...active.queued.map((run) => run.runId)]);
-    ctx.composer.setQueuedRuns(threadRef, active.queued);
-    if (!appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return;
     const disappeared = queued.filter((run) => !liveIds.has(run.runId));
-    const refused = await Promise.all(
+    const resolved = await Promise.all(
       disappeared.map(async (run) => {
         try {
           const terminal = await api<RunPoll>(`/api/runs/${encodeURIComponent(run.runId)}`);
-          const kind = terminal.result?.refusalKind;
-          return kind === "claude_code_route_changed" || kind === "claude_code_expired"
-            ? { text: run.text, reason: terminal.result?.reason, routeChanged: kind === "claude_code_route_changed" }
-            : undefined;
+          return { run, result: terminal.result, settled: runIsTerminal(terminal) };
         } catch (error) {
-          reportHandledError("web:reconcile_queued_run", error);
-          return undefined;
+          if (!(error instanceof ApiError && error.status === 404))
+            reportHandledError("web:reconcile_queued_run", error);
+          return { run, result: null, settled: error instanceof ApiError && error.status === 404 };
         }
       }),
     );
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    const restored = refused.filter((run) => run !== undefined);
+    const restored = resolved.flatMap(({ run, result }) =>
+      result?.refusalKind === "claude_code_route_changed" || result?.refusalKind === "claude_code_expired"
+        ? [{ text: run.text, reason: result.reason, routeChanged: result.refusalKind === "claude_code_route_changed" }]
+        : [],
+    );
     if (restored.length)
       ctx.composer.restoreQueuedSend(
         restored.map((run) => run.text),
         [...new Set(restored.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
         restored.some((run) => run.routeChanged),
       );
+    ctx.composer.setQueuedRuns(threadRef, [
+      ...active.queued,
+      ...resolved.filter(({ settled }) => !settled).map(({ run }) => run),
+    ]);
   }
 
   async function followNextQueuedRun(

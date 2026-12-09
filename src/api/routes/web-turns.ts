@@ -347,14 +347,14 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
 async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
   const user = ctx.actor?.p;
   if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  if (ctx.actor?.imp) return refuseImpersonated(ctx.res);
   const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
   const scope = ctx.url.searchParams.get("scopeId");
   if (
     !threadRef ||
     !isWebThread(threadRef) ||
-    ctx.actor?.imp ||
     (scope && scope !== personalScope(user)) ||
-    !usesBrowserSession(ctx.req, { browser: "self" })
+    !usesBrowserSession(ctx.req, { browser: "embed" })
   )
     return sendJson(ctx.res, 200, { model: null });
   const stored = await ctx.deps.sessions.getByThread(threadRef);
@@ -485,7 +485,7 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
 }
 
 export const webTurnRoutes: ReadonlyArray<Route<ApiCtx>> = [
-  { method: "GET", path: "/v1/web/turn", browser: "self", actor: "person", auth: "source", handle: getWebTurnRoute },
+  { method: "GET", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: getWebTurnRoute },
   { method: "POST", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: webTurn },
   {
     method: "DELETE",
