@@ -49,7 +49,12 @@ export function tenantListeners<A extends unknown[]>(label: string): TenantListe
 
 const tenantLoads = new Set<() => Promise<void>>();
 
-export function onTenantLoad(load: () => Promise<unknown>, refreshMs?: number): () => void {
+export function onTenantLoad(
+  load: () => Promise<unknown>,
+  refreshMs?: number,
+  options?: { background?: boolean },
+): () => void {
+  const ready = Promise.resolve();
   const runs = perTenant<{ run?: Promise<void>; at?: number; refreshing?: boolean }>(() => ({}));
   const memoized = (): Promise<void> => {
     const state = runs();
@@ -61,12 +66,15 @@ export function onTenantLoad(load: () => Promise<unknown>, refreshMs?: number): 
           .catch((e: unknown) => swallow("tenant load refresh", e))
           .finally(() => (state.refreshing = false));
       }
-      return state.run;
+      return options?.background ? ready : state.run;
     }
     const run = load().then(() => void (state.at = Date.now()));
     state.run = run;
-    run.catch(() => state.run === run && (state.run = undefined));
-    return run;
+    run.catch((error: unknown) => {
+      if (state.run === run) state.run = undefined;
+      if (options?.background) swallow("background tenant load", error);
+    });
+    return options?.background ? ready : run;
   };
   tenantLoads.add(memoized);
   return () => tenantLoads.delete(memoized);

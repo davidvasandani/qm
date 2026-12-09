@@ -1441,13 +1441,12 @@ export function buildApp(
     ]),
   );
   const stopSettingsLoad = onTenantLoad(
-    () =>
-      Promise.all([
-        loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
-        upgradeLegacyCredential(),
-      ]),
+    () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
     TENANT_SETTINGS_REFRESH_MS,
   );
+  const stopCredentialUpgrade = legacyClaudeOAuthEnabled()
+    ? undefined
+    : onTenantLoad(upgradeLegacyCredential, TENANT_SETTINGS_REFRESH_MS, { background: true });
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();
     await refreshCustomProviders();
@@ -3329,6 +3328,7 @@ export function buildApp(
     async stop(opts) {
       stopTenantLoad();
       stopSettingsLoad();
+      stopCredentialUpgrade?.();
       stopLayerWatch?.();
       stopLayerWatch = null;
       renderBasePreparing?.abort();
