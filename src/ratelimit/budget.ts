@@ -9,6 +9,7 @@ interface BudgetCheck {
 export interface BudgetTracker {
   check(tenant: Tenant, principalId: string, now?: number): Promise<BudgetCheck>;
   record(tenant: Tenant, principalId: string, costUsd: number, now?: number): Promise<void>;
+  recordRequired?(tenant: Tenant, principalId: string, costUsd: number, now?: number): Promise<void>;
 }
 
 export const DEFAULT_BUDGET_WINDOW_MS = 86_400_000;

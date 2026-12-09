@@ -1,5 +1,11 @@
 import { posix } from "node:path";
-import { asError, type DecisionBackend, type DecisionProvider, type DecisionQuestion } from "./decisions.ts";
+import {
+  GatewayDecisionBudgetError,
+  asError,
+  type DecisionBackend,
+  type DecisionProvider,
+  type DecisionQuestion,
+} from "./decisions.ts";
 import { modelGatewayHeaders, type ModelGatewayTransportConfig } from "../model/provider-endpoints.ts";
 import { publicFetch, type AddressFetch } from "../util/network.ts";
 import { swallow } from "../util/errors.ts";
@@ -173,7 +179,7 @@ export function createDecisionBackend(opts: {
     return { base: provider.baseUrl, auth: rec.headers, send: opts.fetch ?? publicFetch };
   };
   return {
-    async choose({ tenant, questions, state, model, signal, recordGatewayUsage }) {
+    async choose({ tenant, questions, state, model, signal, recordGatewayUsage, invokeGateway }) {
       signal.throwIfAborted();
       const aborted = new Promise<never>((_, reject) =>
         signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true }),
@@ -189,20 +195,26 @@ export function createDecisionBackend(opts: {
       const url = new URL(base);
       url.pathname = posix.join(url.pathname, wire.path);
       const request = wire.request(model.model, questions, state);
-      const body = await postJson(send, url.toString(), auth, request, signal);
-      if (!provider.baseUrl && recordGatewayUsage) {
-        const usage = body.usage as { prompt_tokens?: unknown; input_tokens?: unknown } | undefined;
-        const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
-        try {
-          await recordGatewayUsage(
-            typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
-              ? tokens
-              : countTokens(JSON.stringify(request)),
-          );
-        } catch (error) {
-          swallow("decision provider: record gateway usage", error);
+      const requestDecision = async () => {
+        signal.throwIfAborted();
+        const body = await postJson(send, url.toString(), auth, request, signal);
+        if (!provider.baseUrl && recordGatewayUsage) {
+          const usage = body.usage as { prompt_tokens?: unknown; input_tokens?: unknown } | undefined;
+          const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
+          try {
+            await recordGatewayUsage(
+              typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+                ? tokens
+                : countTokens(JSON.stringify(request)),
+            );
+          } catch (error) {
+            swallow("decision provider: record gateway usage", error);
+            if (invokeGateway) throw new GatewayDecisionBudgetError("QM could not record metered reply-check usage.");
+          }
         }
-      }
+        return body;
+      };
+      const body = !provider.baseUrl && invokeGateway ? await invokeGateway(requestDecision) : await requestDecision();
       const answers = wire.answers(body);
       return Object.fromEntries(
         keys.map((k) => {

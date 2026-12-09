@@ -78,6 +78,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 export interface SecurityScreenContext {
   chargeMeteredScreening?: boolean;
   meteredSpendBlock?: () => Promise<string | undefined>;
+  serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
   recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   mode: "observe" | "enforce";
   signal?: AbortSignal;
@@ -170,37 +171,39 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
           signal,
         });
       }
-      if (await context.meteredSpendBlock?.()) return { verdict: unscreenedVerdict() };
-      const meteredBudget = context.chargeMeteredScreening ? deps.budget : undefined;
-      if (meteredBudget && !(await meteredBudget.check(tenant, actorId)).allowed)
-        return { verdict: unscreenedVerdict() };
-      signal.throwIfAborted();
-      const recordedCosts: Promise<boolean>[] = [];
-      const verdict = await model!({
-        payload: request ? JSON.stringify({ request, payload }) : payload,
-        signal,
-        recordModelCall: (rec) => {
-          const cost = estimateCostUsd(rec.inputTokens);
-          if (meteredBudget || context.recordMeteredScopeSpend)
-            recordedCosts.push(
-              Promise.all([
-                meteredBudget?.record(tenant, actorId, cost),
-                context.recordMeteredScopeSpend?.(rec.inputTokens),
-              ]).then(
-                () => true,
-                (error: unknown) => {
-                  reportFailure("orchestrator: record screening budget", error);
-                  return false;
-                },
-              ),
-            );
-          else if (!observe) void deps.budget?.record(tenant, actorId, cost);
-        },
-        ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
-      });
-      if (recordedCosts.length && (await Promise.all(recordedCosts)).includes(false))
-        return { verdict: unscreenedVerdict() };
-      return verdict ? { verdict } : undefined;
+      const screenMetered = async (): Promise<Screened | undefined> => {
+        signal.throwIfAborted();
+        if (await context.meteredSpendBlock?.()) return { verdict: unscreenedVerdict() };
+        const meteredBudget = context.chargeMeteredScreening ? deps.budget : undefined;
+        if (meteredBudget && !(await meteredBudget.check(tenant, actorId)).allowed)
+          return { verdict: unscreenedVerdict() };
+        signal.throwIfAborted();
+        const recordedCosts: Promise<boolean>[] = [];
+        const verdict = await model!({
+          payload: request ? JSON.stringify({ request, payload }) : payload,
+          signal,
+          recordModelCall: (rec) => {
+            const cost = estimateCostUsd(rec.inputTokens);
+            if (meteredBudget || context.recordMeteredScopeSpend)
+              recordedCosts.push(
+                Promise.allSettled([
+                  (meteredBudget?.recordRequired ?? meteredBudget?.record)?.call(meteredBudget, tenant, actorId, cost),
+                  context.recordMeteredScopeSpend?.(rec.inputTokens),
+                ]).then((charges) => {
+                  const failed = charges.find((charge) => charge.status === "rejected");
+                  if (failed) reportFailure("orchestrator: record screening budget", failed.reason);
+                  return !failed;
+                }),
+              );
+            else if (!observe) void deps.budget?.record(tenant, actorId, cost);
+          },
+          ...(recordLlmRequest && !observe ? { recordLlmRequest } : {}),
+        });
+        if (recordedCosts.length && (await Promise.all(recordedCosts)).includes(false))
+          return { verdict: unscreenedVerdict() };
+        return verdict ? { verdict } : undefined;
+      };
+      return context.serialMeteredCheck ? context.serialMeteredCheck(screenMetered, signal) : screenMetered();
     };
 
     const attempt = async (): Promise<{ requestId: string; result: Screened | undefined }> => {
@@ -489,7 +492,11 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
             if (cleanVerdict(chunkVerdict) || chunkVerdict?.decision === "strict") classified += 1;
             return chunkVerdict;
           },
-          { batch: 4, stopOnStrict: !turn.failClosed, stopOnUnavailable: turn.failClosed },
+          {
+            batch: turn.failClosed && !deps.securityScreener ? 1 : 4,
+            stopOnStrict: !turn.failClosed,
+            stopOnUnavailable: turn.failClosed,
+          },
         );
       screenedClean = cleanVerdict(verdict);
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;

@@ -106,7 +106,7 @@ export function createSpendLimits(deps: SpendLimitDeps) {
       const spent =
         tenant && deps.scopeSpend
           ? await deps.scopeSpend(tenant, scopeId, {
-              from: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
+              from: limit.monthlyUsd === undefined ? today : Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1),
               today,
               to: today + DAY_MS,
             })

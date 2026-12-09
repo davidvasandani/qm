@@ -34,6 +34,7 @@ const CLAUDE_CODE_SUPERVISOR = `
   let child;
   let finished = false;
   let signaled = false;
+  let cleaned = false;
   const processGroup = process.platform !== "win32";
   function killCli() {
     if (!child?.pid || signaled) return;
@@ -44,6 +45,8 @@ const CLAUDE_CODE_SUPERVISOR = `
     } catch {}
   }
   function stop() {
+    if (cleaned) return;
+    cleaned = true;
     if (!finished) killCli();
     try {
       process.chdir(dirname(cwd));
@@ -54,6 +57,10 @@ const CLAUDE_CODE_SUPERVISOR = `
     }
   }
   process.on("disconnect", stop);
+  process.on("message", message => {
+    if (!message?.stop) return;
+    stop();
+  });
   if (!process.connected) stop();
   else process.once("message", ({ guidance }) => {
     if (!process.connected) return stop();
@@ -135,7 +142,8 @@ async function invoke(
           if (stopped) return;
           stopped = { reason };
           cleanup();
-          if (child.connected) child.disconnect();
+          if (child.connected) child.send({ stop: true }, () => {});
+
           stdin!.destroy();
           stdout!.destroy();
           stderrStream!.destroy();

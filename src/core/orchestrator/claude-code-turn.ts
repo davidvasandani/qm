@@ -1,3 +1,5 @@
+import type { ReplyVerdict } from "../../agent/agent.ts";
+import { GatewayDecisionBudgetError, type InvokeGatewayDecision } from "../../decisions/decisions.ts";
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
@@ -58,6 +60,7 @@ interface ClaudeCodeTurn {
   recoveredApproval: boolean;
   guidance: ReturnType<typeof turnGuidance>;
   meteredSpendBlock?: () => Promise<string | undefined>;
+  serialMeteredCheck?: <T>(check: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
   recordMeteredScopeSpend?: (tokens: number) => Promise<void> | undefined;
   bindScreenSession: (sessionId: string) => Promise<void>;
   applyApprovals: (
@@ -143,6 +146,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     recoveredApproval,
     guidance,
     meteredSpendBlock,
+    serialMeteredCheck,
     recordMeteredScopeSpend,
     bindScreenSession,
     applyApprovals,
@@ -254,6 +258,21 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "QM could not screen earlier messages for Claude Code.",
       };
+    const gatewayBlock = async (): Promise<string | undefined> => {
+      const capBlock = await meteredSpendBlock?.();
+      if (capBlock) return capBlock;
+      if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
+    };
+    const invokeGateway: InvokeGatewayDecision = (invoke) => {
+      const check = async () => {
+        signal.throwIfAborted();
+        const blocked = await gatewayBlock();
+        if (blocked) throw new GatewayDecisionBudgetError(blocked);
+        signal.throwIfAborted();
+        return invoke();
+      };
+      return serialMeteredCheck ? serialMeteredCheck(check, signal) : check();
+    };
     const replyCheck = await withAbort(
       async () =>
         deps.replyCheck?.({
@@ -268,13 +287,21 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             sessionId: session.id,
             runId: input.runId,
             cancel: signal,
+            invokeGateway,
             ...(deps.budget || recordMeteredScopeSpend
               ? {
                   recordGatewayUsage: async (tokens: number) => {
-                    await Promise.all([
-                      deps.budget?.record(tenant, actorId, estimateCostUsd(tokens)),
+                    const charges = await Promise.allSettled([
+                      (deps.budget?.recordRequired ?? deps.budget?.record)?.call(
+                        deps.budget,
+                        tenant,
+                        actorId,
+                        estimateCostUsd(tokens),
+                      ),
                       recordMeteredScopeSpend?.(tokens),
                     ]);
+                    const failed = charges.find((charge) => charge.status === "rejected");
+                    if (failed) throw failed.reason;
                   },
                 }
               : {}),
@@ -282,12 +309,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         }),
       signal,
     );
-    const replyCheckBudgetBlock = async (): Promise<string | undefined> => {
-      if (!replyCheck?.usesMetered) return;
-      const capBlock = await meteredSpendBlock?.();
-      if (capBlock) return capBlock;
-      if ((await deps.budget?.check(tenant, actorId))?.allowed === false) return "The user budget is exhausted.";
-    };
+    const replyCheckBudgetBlock = () => (replyCheck?.usesMetered ? gatewayBlock() : Promise.resolve(undefined));
     const replyCheckBudgetRefusal = (why: string): TurnResult => ({
       status: "refused",
       sessionId: session.id,
@@ -366,7 +388,13 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       for (;;) {
         const block = await withAbort(replyCheckBudgetBlock, signal);
         if (replyCheck.requiresMetered && block) return replyCheckBudgetRefusal(block);
-        const verdict = await withAbort(() => replyCheck.check(reply, !block), signal);
+        let verdict: ReplyVerdict | undefined;
+        try {
+          verdict = await withAbort(() => replyCheck.check(reply, !block), signal);
+        } catch (error) {
+          if (error instanceof GatewayDecisionBudgetError) return replyCheckBudgetRefusal(error.message);
+          throw error;
+        }
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]

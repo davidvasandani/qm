@@ -78,9 +78,12 @@ export async function screenClaudeCodeHistory(
     if (verdict === "clean") return batch;
     if (unavailable || deferred || !splitFlagged || batch.length === 1) return [];
     const midpoint = Math.ceil(batch.length / 2);
-    const newer = review(batch.slice(midpoint));
+    const newer = batch.slice(midpoint);
     const older = batch.slice(0, midpoint);
-    const [right, left] = parallel ? await Promise.all([newer, review(older)]) : [await newer, await review(older)];
+    const [right, left] =
+      parallel && parallelChecks
+        ? await Promise.all([review(newer), review(older)])
+        : [await review(newer), await review(older)];
     if (!left.length) return right;
     if (!right.length) return left;
 

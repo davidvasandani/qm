@@ -164,12 +164,28 @@ export function createSessionSpend(deps: {
 
     async scopeSpend(tenant, scope, range) {
       const [row] = await db.forTenant(tenant).q(
-        `WITH charges AS (
+        `WITH completed_days AS MATERIALIZED (
+          SELECT c.day, c.rows FROM session_spend_days c
+          WHERE c.tenant_id = $1 AND c.day >= $3::bigint / 86400000 AND c.day < $4::bigint / 86400000
+            AND NOT EXISTS (
+              SELECT 1 FROM session_spend_dirty d
+              WHERE d.tenant_id = c.tenant_id AND (d.day = c.day OR d.session_id IS NOT NULL)
+            )
+        ), live_days AS (
+          SELECT day FROM generate_series($3 / 86400000, ($5::bigint - 1) / 86400000) day
+          WHERE day NOT IN (SELECT day FROM completed_days)
+        ), charges AS (
+          SELECT false AS today, (r.value->>'cost_usd')::double precision AS cost_usd
+          FROM completed_days c CROSS JOIN LATERAL jsonb_array_elements(c.rows) r
+          WHERE r.value->>'scope_id' = $2
+          UNION ALL
           SELECT r.created_at >= $4 AS today,
             ${usageCost("COALESCE(spend_usage_json(r.usage_json), r.usage_json::jsonb)")} AS cost_usd
-          FROM sessions s JOIN session_llm_requests r ON r.tenant_id = s.tenant_id AND r.session_id = s.id
-          WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.created_at >= $3 AND r.created_at < $5
-            AND r.usage_json IS NOT NULL
+          FROM live_days d CROSS JOIN sessions s
+          JOIN session_llm_requests r ON r.tenant_id = s.tenant_id AND r.session_id = s.id
+            AND r.created_at >= GREATEST($3, d.day * 86400000)
+            AND r.created_at < LEAST($5, (d.day + 1) * 86400000)
+          WHERE s.tenant_id = $1 AND s.scope_id = $2 AND r.usage_json IS NOT NULL
           UNION ALL
           SELECT recorded_at >= $4, cost_usd FROM scope_metered_check_spend
           WHERE tenant_id = $1 AND scope_id = $2 AND recorded_at >= $3 AND recorded_at < $5

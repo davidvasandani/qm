@@ -1005,6 +1005,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const securityPolicy = resolution.securityPolicy;
       const enforceScreen = securityPolicy.screening === "enforce";
+      const serialMeteredCheck = claudeCode
+        ? <T>(check: () => Promise<T>, signal?: AbortSignal) =>
+            deps.advisoryLock.withLock(JSON.stringify(["claude-code-metered-check", tenant.id, scopeId]), check, signal)
+        : undefined;
       const meteredSpendBlock =
         claudeCode && spendLimits
           ? async () => {
@@ -1019,6 +1023,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         mode: enforceScreen ? "enforce" : "observe",
         ...(claudeCode ? { chargeMeteredScreening: true } : {}),
         ...(meteredSpendBlock ? { meteredSpendBlock } : {}),
+        ...(serialMeteredCheck ? { serialMeteredCheck } : {}),
         ...(recordMeteredScopeSpend ? { recordMeteredScopeSpend } : {}),
         thread: conversation.threadRef,
         ...(input.runId ? { runId: input.runId } : {}),
@@ -1376,6 +1381,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           recoveredApproval: recoveredClaudeApproval,
           guidance: turnGuidance(resolution.guidance, undefined),
           meteredSpendBlock,
+          serialMeteredCheck,
           recordMeteredScopeSpend,
           bindScreenSession: async (id) => {
             screenSession.id = id;

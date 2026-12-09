@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import {
   checkRuleSet,
+  GatewayDecisionBudgetError,
+  type InvokeGatewayDecision,
   expandPersonaRule,
   parseDecisionRule,
   runHook,
@@ -190,6 +192,7 @@ const ask = (
   backend: ReturnType<typeof createDecisionBackend>,
   model: { provider: string; model: string },
   recordGatewayUsage?: (tokens: number) => Promise<void>,
+  invokeGateway?: InvokeGatewayDecision,
 ) =>
   backend
     .choose({
@@ -199,6 +202,7 @@ const ask = (
       model,
       signal: new AbortController().signal,
       recordGatewayUsage,
+      invokeGateway,
     })
     .then(({ decision }) => {
       if (decision instanceof Error) throw decision;
@@ -225,6 +229,51 @@ test("providers name a protocol, and a custom endpoint needs an org credential",
     err(parseDecisionProvider({ id: "x", protocol: "decisions", baseUrl: "https://a.example" })),
     /together/,
   );
+});
+
+test("decision dispatch checks a gateway budget against the selected endpoint", async () => {
+  const { calls, fetchImpl } = capture({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            answers: { decision: { type: "choice", probabilities: { yes: 1, no: 0 } } },
+          }),
+        },
+      },
+    ],
+  });
+  let provider: DecisionProvider = {
+    id: "switching",
+    protocol: "chat-completions",
+    baseUrl: "https://decision.example/v1",
+    credential: "decision",
+  };
+  const backend = createDecisionBackend({
+    providers: () => [provider],
+    gateway: { url: "http://gateway:8080/", apiKey: "gk", apiKeyHeader: "api-key", actorKey: "test-actor-key" },
+    credential: async () => ({ host: "decision.example", headers: { authorization: "Bearer stub" } }),
+    fetch: fetchImpl,
+  });
+  const block = async () => {
+    throw new GatewayDecisionBudgetError("cap reached");
+  };
+  const model = { provider: provider.id, model: "decision-model" };
+  assert.deepEqual(await ask(backend, model, undefined, block), { yes: 1, no: 0 });
+  provider = { id: provider.id, protocol: provider.protocol };
+  await assert.rejects(ask(backend, model, undefined, block), GatewayDecisionBudgetError);
+  await assert.rejects(
+    ask(
+      backend,
+      model,
+      async () => {
+        throw new Error("write failed");
+      },
+      (invoke) => invoke(),
+    ),
+    GatewayDecisionBudgetError,
+  );
+  assert.equal(calls.length, 2);
 });
 
 test("gateway provider sends the native typesafe body and records gateway decision tokens", async () => {

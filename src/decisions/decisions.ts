@@ -70,6 +70,9 @@ export interface DecisionQuestion {
   options: Record<string, string>;
 }
 
+export class GatewayDecisionBudgetError extends Error {}
+export type InvokeGatewayDecision = <T>(invoke: () => Promise<T>) => Promise<T>;
+
 export type RecordGatewayDecisionUsage = (inputTokens: number) => Promise<void>;
 
 export interface DecisionBackend {
@@ -80,6 +83,7 @@ export interface DecisionBackend {
     model: DecisionModelRef;
     signal: AbortSignal;
     recordGatewayUsage?: RecordGatewayDecisionUsage;
+    invokeGateway?: InvokeGatewayDecision;
   }): Promise<Record<string, Record<string, number> | Error>>;
 }
 
@@ -289,6 +293,7 @@ async function runGroup(
   backend: DecisionBackend,
   signal: AbortSignal,
   recordGatewayUsage?: RecordGatewayDecisionUsage,
+  invokeGateway?: InvokeGatewayDecision,
 ): Promise<DecisionResult[]> {
   let answers: Record<string, Record<string, number> | Error>;
   try {
@@ -307,8 +312,10 @@ async function runGroup(
       model: rules[0]!.model,
       signal,
       ...(recordGatewayUsage ? { recordGatewayUsage } : {}),
+      ...(invokeGateway ? { invokeGateway } : {}),
     });
   } catch (error) {
+    if (error instanceof GatewayDecisionBudgetError && rules.some((rule) => rule.mode === "enforce")) throw error;
     return rules.map((r) => settle(r, asError(error)));
   }
   return rules.map((r) => settle(r, answers[r.id]));
@@ -363,6 +370,7 @@ export async function runHook(
   backend: DecisionBackend,
   signal: AbortSignal,
   recordGatewayUsage?: RecordGatewayDecisionUsage,
+  invokeGateway?: InvokeGatewayDecision,
 ): Promise<{ decisive?: DecisionResult; results: DecisionResult[] }> {
   const groups = new Map<string, DecisionRule[]>();
   for (const rule of rules.filter((r) => r.hook === hook)) {
@@ -370,7 +378,9 @@ export async function runHook(
     groups.set(key, [...(groups.get(key) ?? []), rule]);
   }
   const results = (
-    await Promise.all([...groups.values()].map((g) => runGroup(tenant, g, state, backend, signal, recordGatewayUsage)))
+    await Promise.all(
+      [...groups.values()].map((g) => runGroup(tenant, g, state, backend, signal, recordGatewayUsage, invokeGateway)),
+    )
   ).flat();
   const confident = DECISION_HOOK_POINTS[hook].decide === "most_confident";
   const weight = (r: DecisionResult) => {
