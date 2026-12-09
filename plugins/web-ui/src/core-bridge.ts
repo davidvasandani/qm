@@ -798,10 +798,10 @@ async function latestUserTurn(agent: Agent): Promise<{
   issues: string[];
   droppedIds: string[];
   retryable: Attachment[];
-  admitted?: () => void;
+  retained?: RetainSubmittedDraft;
 }> {
   const messages = agent.state.messages as Array<
-    AgentMessage & { attachments?: PiAttachment[]; admitted?: () => void } & SendKeyed
+    AgentMessage & { attachments?: PiAttachment[]; retained?: RetainSubmittedDraft } & SendKeyed
   >;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
@@ -831,7 +831,7 @@ async function latestUserTurn(agent: Agent): Promise<{
       issues: skipped.map((s) => s.note),
       droppedIds: skipped.filter((s) => s.permanent).flatMap((s) => (s.id ? [s.id] : [])),
       retryable,
-      admitted: m.admitted,
+      retained: m.retained,
     };
   }
   return { text: "", attachments: [], issues: [], droppedIds: [], retryable: [] };
@@ -1485,11 +1485,13 @@ function sendKeyOf(message: unknown): string | undefined {
   return typeof key === "string" && key ? key : undefined;
 }
 
-export function userSendMessage(text: string, attachments?: unknown[], admitted?: () => void): AgentMessage {
+export type RetainSubmittedDraft = (token: string, attachments: CoreAttachment[]) => () => void;
+
+export function userSendMessage(text: string, attachments?: unknown[], retained?: RetainSubmittedDraft): AgentMessage {
   const base = attachments?.length
     ? { role: "user-with-attachments", content: text, attachments, timestamp: Date.now() }
     : { role: "user", content: text, timestamp: Date.now() };
-  return { ...base, idempotencyKey: mintSendKey(), ...(admitted ? { admitted } : {}) } as unknown as AgentMessage;
+  return { ...base, idempotencyKey: mintSendKey(), ...(retained ? { retained } : {}) } as unknown as AgentMessage;
 }
 
 async function drive(
@@ -1516,7 +1518,7 @@ async function drive(
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
     const options = getTurnOptions?.() ?? {};
-    const { text, attachments, idempotencyKey, issues, droppedIds, retryable, admitted } = await latestUserTurn(agent);
+    const { text, attachments, idempotencyKey, issues, droppedIds, retryable, retained } = await latestUserTurn(agent);
     uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
       work.status = "failed";
@@ -1540,6 +1542,7 @@ async function drive(
       recoveryNonce = `send:${idempotencyKey}`;
       updateQueuedRecovery(threadRef, [recoveryNonce]);
     }
+    const admitted = recoveryNonce ? retained?.(recoveryNonce, attachments) : undefined;
     const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
       ...turn,
       midTurn: "queue",
@@ -1882,7 +1885,11 @@ export async function pollRun(
     if (applyRun(stream, partial, st, run, notify) === "terminal") return;
     if (run.stale === true) st.staleSince ??= now();
     else st.staleSince = undefined;
-    if (run.alive === true || (st.staleSince !== undefined && now() - st.staleSince < STALE_GRACE_MS))
+    if (
+      run.status === "pending" ||
+      run.alive === true ||
+      (st.staleSince !== undefined && now() - st.staleSince < STALE_GRACE_MS)
+    )
       st.lastProgressAt = now();
     if (now() - st.lastProgressAt > RUN_IDLE_MS) return failIdle();
     await sleep(POLL_MS);

@@ -2,6 +2,7 @@ import type { CoreAttachment } from "./core-bridge.ts";
 
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
 const UNMATCHED_SEND_RETENTION_MS = 24 * 60 * 60 * 1000;
+const RECOVERY_RETENTION_MS = 30 * UNMATCHED_SEND_RETENTION_MS;
 const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
@@ -13,6 +14,7 @@ type Draft = {
   generated?: true;
   attachments?: CoreAttachment[];
   recoveredIds?: string[];
+  submission?: string;
 };
 let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
@@ -58,7 +60,10 @@ export function updateQueuedRecovery(threadRef: string, add: readonly string[], 
   if (!add.length && !remove.length) return;
   const entries = queuedRecoveryEntries();
   const changed = new Set([...add, ...remove]);
-  const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
+  const expiry = Date.now() - RECOVERY_RETENTION_MS;
+  const next = entries.filter(
+    ([thread, id, createdAt]) => (createdAt ?? 0) > expiry && (thread !== threadRef || !changed.has(id)),
+  );
   for (const id of add) {
     const existing = entries.find(([thread, token]) => thread === threadRef && token === id);
     next.push(existing ?? [threadRef, id, Date.now()]);
@@ -100,6 +105,7 @@ function loadDrafts(): Map<string, Draft> {
           ...(entry[3] === true ? { generated: true } : {}),
           ...(Array.isArray(entry[4]) ? { attachments: entry[4] as CoreAttachment[] } : {}),
           ...(Array.isArray(entry[5]) ? { recoveredIds: entry[5].filter((id) => typeof id === "string") } : {}),
+          ...(typeof entry[6] === "string" ? { submission: entry[6] } : {}),
         });
       }
       trimDrafts(cache);
@@ -124,6 +130,7 @@ function persistNow(): void {
         draft.generated,
         draft.attachments,
         draft.recoveredIds,
+        draft.submission,
       ]),
     );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
@@ -184,6 +191,27 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 
 export function draftRevision(key: string): object | undefined {
   return loadDrafts().get(key);
+}
+
+export function markDraftSubmission(
+  key: string,
+  revision: object | undefined,
+  token: string,
+  attachments?: CoreAttachment[],
+): void {
+  const draft = loadDrafts().get(key);
+  if (draft !== revision || (!draft && !attachments?.length)) return;
+  writeDraft(key, { text: "", ...draft, ...(attachments?.length ? { attachments } : {}), submission: token });
+}
+
+export function draftSubmission(key: string): string | undefined {
+  return loadDrafts().get(key)?.submission;
+}
+
+export function clearSubmittedDraft(key: string, token: string): boolean {
+  if (draftSubmission(key) !== token) return false;
+  saveDraft(key, "", false, false, undefined, []);
+  return true;
 }
 
 export function storedDraft(key: string): string {

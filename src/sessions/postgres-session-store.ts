@@ -363,9 +363,10 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return db.forTenant(tenant).transaction(async (client) => {
         let refused: ReturnType<typeof rowToRun>[] = [];
         if (rosterFrom) {
-          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-            sessionPrivacyLockKey(tenant.id, rosterFrom),
-          ]);
+          for (const id of [...new Set([rosterFrom, ...sessionIds])].sort())
+            await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+              sessionPrivacyLockKey(tenant.id, id),
+            ]);
           if (requests?.size) {
             const { rows } = await client.query(
               `WITH refused AS (

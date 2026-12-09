@@ -1382,11 +1382,14 @@ test(
   async (t) => {
     const home = await mkdtemp(join(tmpdir(), "qm-claude-worker-test-"));
     const pidFile = join(home, "pid");
+    const guidePathFile = join(home, "guide-path");
     const bin = join(home, "claude");
     await writeFile(
       bin,
       `#!${process.execPath}
       import { writeFileSync } from "node:fs";
+      const index = process.argv.indexOf("--append-system-prompt-file");
+      writeFileSync(${JSON.stringify(guidePathFile)}, process.argv[index + 1]);
       writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
       setInterval(() => {}, 1000);
     `,
@@ -1403,6 +1406,7 @@ test(
       signal: new AbortController().signal,
       dispatch: async (launch) => launch(),
       authChecked: true,
+      guidance: "private standing guidance",
     });`,
       ],
       { stdio: "ignore" },
@@ -1425,11 +1429,16 @@ test(
       if (!cliPid) await delay(20);
     }
     assert.ok(cliPid, "the official command fixture must start before killing the worker");
+    const guide = await readFile(guidePathFile, "utf8");
+    assert.equal(await readFile(guide, "utf8"), "private standing guidance");
     worker.kill("SIGKILL");
     await workerClosed;
     for (let attempt = 0; attempt < 100; attempt++) {
       const stat = await readFile(`/proc/${cliPid}/stat`, "utf8").catch(() => null);
-      if (!stat || stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ")) return;
+      if (!stat || stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ")) {
+        await assert.rejects(readFile(guide), { code: "ENOENT" });
+        return;
+      }
       await delay(20);
     }
     assert.fail("Claude Code continued running after its worker was killed");

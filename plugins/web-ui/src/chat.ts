@@ -1350,9 +1350,13 @@ export function createChatSurface(
           draft.attachments ?? [],
           draft.reason ?? "A queued message was not sent.",
           draft.routeChanged,
+          draft.id,
         )
       )
         unsaved.add(draft.id);
+    }
+    for (const id of active.recovery?.settled ?? []) {
+      if (!unsaved.has(id)) ctx.composer.settleQueuedSend(id);
     }
     if (
       !chatState.ephemeral &&

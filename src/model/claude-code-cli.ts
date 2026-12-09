@@ -1,7 +1,7 @@
 import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
 import type { ReplyVerdict } from "../agent/agent.ts";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,17 +27,40 @@ type Dispatch = (spawn: () => void) => Promise<void>;
 
 const CLAUDE_CODE_SUPERVISOR = `
   const { spawn } = require("node:child_process");
+  const { rmSync, writeFileSync } = require("node:fs");
+  const { join } = require("node:path");
   const [bin, ...args] = process.argv.slice(1);
   let child;
+  let guidanceFile;
   let finished = false;
+  function removeGuidance() {
+    if (!guidanceFile) return;
+    try { rmSync(guidanceFile, { force: true }); } catch (error) {
+      if (process.connected) process.send?.({ cleanupError: error.code });
+    }
+  }
   function stop() {
+    removeGuidance();
     if (finished) return;
     if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
     else child?.kill("SIGKILL");
   }
   process.on("disconnect", stop);
   if (!process.connected) stop();
-  else {
+  else process.once("message", ({ guidance }) => {
+    if (!process.connected) return stop();
+    if (guidance) {
+      guidanceFile = join(process.cwd(), "standing-guidance.txt");
+      try {
+        writeFileSync(guidanceFile, guidance, { mode: 0o600 });
+        args.push("--append-system-prompt-file", guidanceFile);
+      } catch (error) {
+        process.send?.({ setupError: error.code });
+        process.exitCode = 1;
+        finished = true;
+        return process.disconnect();
+      }
+    }
     child = spawn(bin, args, { stdio: "inherit" });
     child.on("error", error => {
       process.send?.({ spawnError: error.code });
@@ -48,7 +71,7 @@ const CLAUDE_CODE_SUPERVISOR = `
       process.exitCode = code ?? 1;
       if (process.connected) process.disconnect();
     });
-  }
+  });
 `;
 
 function validatedErrorCode(code: unknown): string | undefined {
@@ -75,11 +98,6 @@ async function invoke(
   const auth = args[0] === "auth";
   const outputLimit = 4 * 1024 * 1024;
   try {
-    if (guidance?.trim()) {
-      const guidanceFile = join(cwd, "standing-guidance.txt");
-      await writeFile(guidanceFile, guidance.trim(), { mode: 0o600 }).catch(cliSetupFailure);
-      args = [...args, "--append-system-prompt-file", guidanceFile];
-    }
     let stopLaunched: ((reason: unknown) => void) | undefined;
     let pendingDispatch: Promise<void> | undefined;
     const response = new Promise<string>((resolve, reject) => {
@@ -129,10 +147,21 @@ async function invoke(
         let spawnError: NodeJS.ErrnoException | undefined;
         let cliSpawnError: string | undefined;
         let cliSignal: string | undefined;
+        let setupError: string | undefined;
         child.on("message", (message) => {
-          const diagnostic = message as { spawnError?: unknown; signal?: unknown } | null;
+          const diagnostic = message as {
+            spawnError?: unknown;
+            signal?: unknown;
+            setupError?: unknown;
+            cleanupError?: unknown;
+          } | null;
           cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
           cliSignal ??= validatedErrorCode(diagnostic?.signal);
+          setupError ??= validatedErrorCode(diagnostic?.setupError);
+          if (diagnostic?.cleanupError)
+            console.warn("[claude-code] could not remove temporary guidance", {
+              code: validatedErrorCode(diagnostic.cleanupError) ?? "UNKNOWN",
+            });
         });
         function recordLine(part: string, end: boolean) {
           lineBytes += Buffer.byteLength(part);
@@ -164,6 +193,10 @@ async function invoke(
           stopLaunched = undefined;
           cleanup();
           if (stopped) return;
+          if (setupError) {
+            console.warn("[claude-code] could not prepare the temporary working directory", { code: setupError });
+            return reject(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
+          }
           if (!auth && lineBytes) recordLine("", true);
           if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && output))) {
             const spawnCode = spawnError?.code ?? cliSpawnError;
@@ -189,6 +222,9 @@ async function invoke(
           if (oversize && (auth || !output))
             return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
           resolve(output);
+        });
+        child.send({ guidance: guidance?.trim() }, (error) => {
+          if (error && !stopped) stop(new ClaudeCodeError("Claude Code on this server could not prepare the request."));
         });
         stdin!.on("error", () => undefined);
         stdin!.end(prompt);

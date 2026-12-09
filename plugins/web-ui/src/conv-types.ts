@@ -162,7 +162,9 @@ export interface ComposerSurface {
     attachments: CoreAttachment[],
     reason: string,
     routeChanged: boolean,
+    token?: string,
   ): boolean;
+  settleQueuedSend(token: string): void;
   loadRecoveredAttachments(attachments: CoreAttachment[]): void;
   composerApprovalPanel(
     approvals: PendingApproval[],

@@ -102,6 +102,23 @@ test("the idle deadline RESETS on each delta — sustained progress past the win
   assert.equal(block?.type === "text" ? block.text : "", "aabbccddeeFINAL");
 });
 
+test("a responding server can keep a run pending past the browser idle window", async () => {
+  let clock = 1_000_000;
+  setClock(() => clock);
+  instantSleep();
+  let polls = 0;
+  globalThis.fetch = (async () => {
+    clock += RUN_IDLE_MS + 1;
+    return Response.json(
+      ++polls < 3 ? { status: "pending" } : { status: "done", result: { status: "ok", reply: "done" } },
+    );
+  }) as typeof fetch;
+  const stream = createAssistantMessageEventStream();
+  await pollRun(stream, blankAssistant(), "queued-run", freshAcc(clock));
+  assert.equal(polls, 3);
+  assert.equal((await drain(stream)).stopReason, "stop");
+});
+
 test("the idle deadline DOES fire after the idle window with no progress", async () => {
   let clock = 2_000_000;
   setClock(() => clock);

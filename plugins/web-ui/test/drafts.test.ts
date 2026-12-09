@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import {
   clearAllDrafts,
   clearDraft,
+  clearSubmittedDraft,
   draftFullyPersisted,
+  draftRevision,
+  draftSubmission,
   flushDrafts,
   isGeneratedDraft,
   isRegularDraft,
   markRegularDraft,
+  markDraftSubmission,
   newChatDraftKey,
   queuedRecoveryIds,
   updateQueuedRecovery,
@@ -183,4 +187,21 @@ test("a recovered run identifier remains with the draft across reload and editin
   assert.deepEqual(storedRecoveredDraftIds("recover"), ["run-one"]);
   saveDraft("recover", "edited");
   assert.equal(draftFullyPersisted("recover", "edited", [], ["run-one"]), true);
+});
+
+test("a submitted draft can be reconciled after reload without removing a newer identical draft", () => {
+  saveDraft("chat", "draft text");
+  markDraftSubmission("chat", draftRevision("chat"), "send:old");
+  flushDrafts();
+  store.set("web-ui:drafts", store.get("web-ui:drafts") + " ");
+  assert.equal(draftSubmission("chat"), "send:old");
+  assert.equal(clearSubmittedDraft("chat", "send:other"), false);
+  assert.equal(clearSubmittedDraft("chat", "send:old"), true);
+  assert.equal(storedDraft("chat"), "");
+
+  saveDraft("chat", "draft text");
+  markDraftSubmission("chat", draftRevision("chat"), "send:old");
+  saveDraft("chat", "draft text");
+  assert.equal(clearSubmittedDraft("chat", "send:old"), false);
+  assert.equal(storedDraft("chat"), "draft text");
 });

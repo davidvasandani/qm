@@ -34,6 +34,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_FILES_PER_MESSAGE,
   mintSendKey,
+  type RetainSubmittedDraft,
   oversizeAttachmentNote,
   PENDING_APPROVAL_REASON,
   queueTurn,
@@ -76,14 +77,17 @@ import { base64ToBytes, base64ToText, bytesToBase64, insertIntoDraft, pasteChipL
 import { dataUrl, mediaKind, openMediaViewer, videoThumb, type MediaItem } from "./media";
 import {
   clearDraft,
+  clearSubmittedDraft,
   forgetRegularDraftRoute,
   isRegularDraft,
+  markDraftSubmission,
   isGeneratedDraft,
   markRegularDraft,
   newChatDraftKey,
   saveDraft,
   draftFullyPersisted,
   draftRevision,
+  draftSubmission,
   flushDrafts,
   updateQueuedRecovery,
   queuedRecoveryIds,
@@ -384,7 +388,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       clearDraft(newChatDraftKey(appState.me?.user));
   }
 
-  function takeDraftForSend(retain: boolean): (() => void) | undefined {
+  function takeDraftForSend(retain: boolean): RetainSubmittedDraft | undefined {
     if (!retain || !ctx.chat.state.threadRef) {
       clearActiveDraft();
       return;
@@ -395,10 +399,15 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     flushDrafts();
     const original = draftRevision(thread);
     const originalCarried = carried ? draftRevision(carried) : undefined;
-    return () => {
-      if (draftRevision(thread) === original) saveDraft(thread, "");
-      if (carried && draftRevision(carried) === originalCarried) clearDraft(carried);
+    return (token, uploads) => {
+      markDraftSubmission(thread, original, token, uploads);
+      if (carried) markDraftSubmission(carried, originalCarried, token, uploads);
       flushDrafts();
+      return () => {
+        clearSubmittedDraft(thread, token);
+        if (carried && draftSubmission(carried) === token) clearDraft(carried);
+        flushDrafts();
+      };
     };
   }
 
@@ -1737,7 +1746,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const turnOptions = ctx.chat.currentTurnOptions();
     const steer = willSteer(agent, flipSteer);
     const wasGenerated = generatedDraft;
-    const admitted = takeDraftForSend(
+    const retained = takeDraftForSend(
       !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || modelId === "claude-code"),
     );
     composerState.draft = "";
@@ -1774,15 +1783,16 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       JSON.stringify(uploaded.map(({ blobId, name, mimetype, sizeBytes }) => [blobId, name, mimetype, sizeBytes])),
       steer,
       sendable,
+      retained,
     );
     if (failed) {
       if (stillHere()) {
         restoreStagedOnFailure(typed, uploaded.map(recoveredAttachment), failed);
-        persistDraft(true);
-      } else if (!turnOptions.ephemeral) {
+        if (!draftSubmission(threadRef)) persistDraft(true);
+      } else if (!turnOptions.ephemeral && !draftSubmission(threadRef)) {
         mergeStoredRefusedDraft(threadRef, typed, wasGenerated, true, uploaded);
       }
-    } else admitted?.();
+    }
     ctx.chat.drawActiveChat(agent);
   }
 
@@ -1804,11 +1814,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     filesKey = "",
     steer = false,
     staged: Attachment[] = [],
+    retained?: RetainSubmittedDraft,
   ): Promise<string | null> {
     const rememberQueued = !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || modelId === "claude-code");
     const idempotencyKey = queueSendKey(threadRef, text, filesKey);
     const recoveryNonce = rememberQueued ? `send:${idempotencyKey}` : undefined;
     if (recoveryNonce) updateQueuedRecovery(threadRef, [recoveryNonce]);
+    const admitted = recoveryNonce ? retained?.(recoveryNonce, attachments) : undefined;
     try {
       const { steered, steerTs, ...queued } = await queueTurn(
         threadRef,
@@ -1819,6 +1831,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         attachments,
         steer ? "steer" : "queue",
       );
+      admitted?.();
       failedQueueSend = null;
       bumpSessionActivity(threadRef);
       if (steerTs)
@@ -1834,8 +1847,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       const routeChanged = CLAUDE_CODE_ROUTE_REFUSALS.has(body?.error ?? body?.refusalKind ?? "");
       const confirmed =
         routeChanged || body?.refusalKind === "claude_code_unsent" || body?.refusalKind === "claude_code_expired";
-      if (recoveryNonce && err instanceof ApiError && err.status < 500)
+      if (recoveryNonce && err instanceof ApiError && err.status < 500) {
+        admitted?.();
         updateQueuedRecovery(threadRef, [], [recoveryNonce]);
+      }
       failedQueueSend = confirmed ? null : { threadRef, text, filesKey, idempotencyKey };
       if (routeChanged && agent === ctx.chat.state.agent && threadRef === ctx.chat.state.threadRef)
         void ctx.chat.refreshClaudeCodeRoute(true, true);
@@ -2042,7 +2057,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const attachments = composerState.attachments;
     const wasGenerated = generatedDraft;
     const turnOptions = ctx.chat.currentTurnOptions();
-    const admitted = takeDraftForSend(
+    const retained = takeDraftForSend(
       !turnOptions.ephemeral && (turnOptions.recoverRouteConflict || currentModelOption() === claudeCodeOption),
     );
     const sentFromThread = beginSend();
@@ -2050,7 +2065,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.drawActiveChat(agent);
     clearComposerDom(agent);
     try {
-      await deliver(agent, sentFromThread, text, draft, attachments, wasGenerated, admitted);
+      await deliver(agent, sentFromThread, text, draft, attachments, wasGenerated, retained);
     } finally {
       ctx.chat.state.declineApprovalsOnSend = false;
     }
@@ -2161,13 +2176,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     draft: string,
     attachments: Attachment[],
     wasGenerated = false,
-    admitted?: () => void,
+    retained?: RetainSubmittedDraft,
   ): Promise<void> {
     const sentFromEphemeral = ctx.chat.state.ephemeral;
     try {
       if (ctx.chat.state.normalStreamFn) agent.streamFn = ctx.chat.state.normalStreamFn;
       ctx.chat.scrollToBottom();
-      await agent.prompt(userSendMessage(text, attachments.length ? attachments : undefined, admitted));
+      await agent.prompt(userSendMessage(text, attachments.length ? attachments : undefined, retained));
       restoreBlockedSend(agent, sentFromEphemeral ? null : sentFromThread, draft, attachments, wasGenerated);
       restoreFailedAttachments(agent, draft, attachments, wasGenerated);
     } catch (err) {
@@ -2658,7 +2673,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     loadRecoveredAttachments: (refs) => {
       composerState.attachments = refs.map(recoveredAttachment);
     },
-    restoreQueuedSend: (runId, text, refs, reason, routeChanged) => {
+    restoreQueuedSend: (runId, text, refs, reason, routeChanged, token) => {
       const thread = ctx.chat.state.threadRef;
       const ephemeral = ctx.chat.state.ephemeral;
       const ids = ephemeral ? [...recoveredEphemeralRuns] : storedRecoveredDraftIds(thread ?? "");
@@ -2669,7 +2684,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
           ctx.chat.drawActiveChat();
           return false;
         }
-        composerState.draft = [composerState.draft, text].filter(Boolean).join("\n");
+        const retained = !ephemeral && thread && token && draftSubmission(thread) === token;
+        const restored = retained ? storedDraft(thread) : text;
+        if (!retained || composerState.draft !== restored)
+          composerState.draft = [composerState.draft, restored].filter(Boolean).join("\n");
         composerState.attachments = kept;
         ids.push(runId);
         if (ephemeral) recoveredEphemeralRuns.add(runId);
@@ -2683,6 +2701,19 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         ephemeral ||
         draftFullyPersisted(thread, composerState.draft, recoveredRefs(composerState.attachments), ids)
       );
+    },
+    settleQueuedSend: (token) => {
+      const thread = ctx.chat.state.threadRef;
+      if (!thread || ctx.chat.state.ephemeral) return;
+      const text = storedDraft(thread);
+      if (clearSubmittedDraft(thread, token) && composerState.draft === text) {
+        composerState.draft = "";
+        composerState.attachments = [];
+        ctx.chat.drawActiveChat();
+      }
+      const carried = newChatDraftKey(appState.me?.user);
+      if (draftSubmission(carried) === token) clearDraft(carried);
+      flushDrafts();
     },
     restageAttachments,
     composerForm,
