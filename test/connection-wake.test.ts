@@ -30,7 +30,7 @@ function harness(recent: string[]) {
       getForParticipant: async (id: string) => (known[id] ?? null) as Session | null,
       listParticipantPage: async (_principal: string, query: { excludeClaudeCode?: boolean }) => ({
         sessions: recent
-          .filter((threadRef) => !query.excludeClaudeCode || threadRef !== known.pinned.threadRef)
+          .filter((threadRef) => !query.excludeClaudeCode || threadRef !== known.pinned?.threadRef)
           .map((threadRef) => ({ threadRef }) as Session),
         next: null,
       }),
