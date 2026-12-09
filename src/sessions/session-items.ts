@@ -175,8 +175,14 @@ export function createSessionItems(deps: {
     });
 
   async function lockClaudeCodeRoute(client: PoolClient, sessionId: string): Promise<void> {
-    const result = await client.query("SELECT persona_id FROM sessions WHERE id = $1 FOR NO KEY UPDATE", [sessionId]);
-    if (result.rows[0]?.persona_id) throw new ChatRouteConflict();
+    const result = await client.query(
+      "SELECT persona_id, claude_code_chat FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
+      [sessionId],
+    );
+    const row = result.rows[0];
+    if (row?.claude_code_chat === false)
+      throw new ChatRouteConflict("This chat’s model changed. Review the current model before sending again.");
+    if (row?.persona_id) throw new ChatRouteConflict();
   }
 
   const nextSeq = async (client: PoolClient, sessionId: string): Promise<number> => {

@@ -35,8 +35,8 @@ interface ContextWindow {
 }
 
 export class ChatRouteConflict extends Error {
-  constructor() {
-    super("Start a regular chat to use a persona.");
+  constructor(message = "Start a regular chat to use a persona.") {
+    super(message);
   }
 }
 

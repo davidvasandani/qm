@@ -1244,6 +1244,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
                 return {
                   status: "refused",
                   sessionId: session.id,
+                  ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
                   reason: "Claude Code requires a private personal chat.",
                 };
             } else {
