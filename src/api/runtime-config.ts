@@ -30,7 +30,7 @@ import {
 } from "../model/pi-models.ts";
 import { builtInModelCatalog, selectableCatalog, selectableModelCatalog } from "../model/model-catalog.ts";
 import type { RuntimeChoice } from "../agent/agent.ts";
-import { modelBilling } from "../model/model-route.ts";
+import { modelBilling, prefersDirectProvider } from "../model/model-route.ts";
 
 export type RuntimeDeps = Partial<
   Pick<
@@ -177,7 +177,7 @@ export async function runtimeConfigBody(
     !managedKeys.anthropic
   ) {
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
-    if (anthropic) managedKeys = { ...managedKeys, anthropic };
+    if (anthropic) managedKeys = { ...managedKeys, anthropic, anthropicAdminKey: true };
   }
   let models = serviceableModelIds(offered, managedKeys);
   if (authorizeChoice) {
@@ -190,8 +190,14 @@ export async function runtimeConfigBody(
     );
     models = models.filter((_, index) => !allowed[index]);
   }
-  const billing = (id: string) =>
-    modelBilling(!!managedKeys.modelIds?.has(companyModelId(id, managedKeys)), !!authorizeChoice);
+  const billing = (id: string) => {
+    const served = companyModelId(id, managedKeys);
+    const direct = prefersDirectProvider(
+      served,
+      resolveModel(served)?.provider === "anthropic" && managedKeys.anthropicAdminKey === true,
+    );
+    return modelBilling(!direct && !!managedKeys.modelIds?.has(served), !!authorizeChoice);
+  };
   const modelCatalog = Object.fromEntries(
     Object.entries(modelCatalogFor(new Set(models))).map(([id, meta]) => [id, { ...meta, billing: billing(id) }]),
   );
@@ -356,7 +362,7 @@ export async function turnModelRefusal(
     const checkedProviders = resolved.then(async (choice) => {
       if (resolveModel(choice.modelId)?.provider !== "anthropic" || providers?.anthropic) return providers;
       const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
-      return anthropic ? { ...providers, anthropic } : providers;
+      return anthropic ? { ...providers, anthropic, anthropicAdminKey: true as const } : providers;
     });
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,

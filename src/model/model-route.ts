@@ -18,6 +18,10 @@ import type { RuntimeChoice } from "../agent/agent.ts";
 import { baseModelProviders, configuredModel, type Config } from "../config.ts";
 import { swallow } from "../util/errors.ts";
 
+export function prefersDirectProvider(id: string, ownProvider: boolean): boolean {
+  return ownProvider && !isGatewayModelId(id);
+}
+
 export type ModelBilling = "model_gateway" | "org_key" | "personal_account";
 
 export interface ModelRoute {
@@ -116,7 +120,12 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     personalKeys ? personalModelId(id, personalKeys) : companyServedId(id);
   const companyGateway = async (model: { id: string; provider: unknown }, includePending = false) => {
     if (!opts.modelGateway?.models[model.id] || isGatewayModelId(model.id)) return opts.modelGateway;
-    return (await opts.ownProviders?.(includePending))?.has(String(model.provider)) ? undefined : opts.modelGateway;
+    return prefersDirectProvider(
+      model.id,
+      (await opts.ownProviders?.(includePending))?.has(String(model.provider)) === true,
+    )
+      ? undefined
+      : opts.modelGateway;
   };
   const route = async (requestedId: string, personalKeys?: ProviderKeys): Promise<ModelRoute> => {
     const modelId = personalKeys ? personalModelId(requestedId, personalKeys) : requestedId;

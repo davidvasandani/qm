@@ -389,6 +389,7 @@ export function defaultModel(configured?: string, providers?: ModelProviderAvail
 
 export interface ModelProviderAvailability {
   anthropic: boolean;
+  anthropicAdminKey?: true;
   openai: boolean;
   openrouter: boolean;
   modelIds?: ReadonlySet<string>;

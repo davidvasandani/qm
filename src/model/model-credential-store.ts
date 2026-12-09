@@ -213,13 +213,14 @@ export function createModelCredentialStore(input: {
     },
 
     async availability(classifyAnthropic = false) {
-      const configured = new Map(
-        (await this.statuses(classifyAnthropic)).map((status) => [status.provider, status.configured]),
-      );
+      const configured = new Map((await this.statuses(classifyAnthropic)).map((status) => [status.provider, status]));
       return {
-        anthropic: configured.get("anthropic") === true,
-        openai: configured.get("openai") === true,
-        openrouter: configured.get("openrouter") === true,
+        anthropic: configured.get("anthropic")?.configured === true,
+        ...(configured.get("anthropic")?.configured && configured.get("anthropic")?.source === "admin"
+          ? { anthropicAdminKey: true as const }
+          : {}),
+        openai: configured.get("openai")?.configured === true,
+        openrouter: configured.get("openrouter")?.configured === true,
       };
     },
   };
