@@ -147,13 +147,7 @@ export async function runtimeConfigBody(
   const purposeDefault = purpose ? await config.getPurposeRuntimeDurable(purpose) : undefined;
   const selected = [orgDefault, scopeOverride, effective, purposeDefault].filter((choice) => choice != null);
   const allowlist = await config.getWebuiModelsDurable(org);
-  const needsAnthropic =
-    allowlist == null ||
-    (allowlist.length > 0 &&
-      [...allowlist, ...selected.map((choice) => choice.modelId)].some(
-        (id) => resolveModel(id)?.provider === "anthropic",
-      ));
-  const managedKeys = (await ctx.deps.modelCredentials?.availability(needsAnthropic)) ?? configuredKeys;
+  let managedKeys = (await ctx.deps.modelCredentials?.availability()) ?? configuredKeys;
   const offered =
     allowlist != null
       ? allowlist.filter((id) => modelSupported(id))
@@ -175,6 +169,13 @@ export async function runtimeConfigBody(
       !offered.includes(choice.modelId)
     )
       offered.push(choice.modelId);
+  }
+  if (
+    !managedKeys.anthropic &&
+    offered.some((id) => resolveModel(id)?.provider === "anthropic" && !modelServiceable(id, managedKeys))
+  ) {
+    const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
+    if (anthropic) managedKeys = { ...managedKeys, anthropic };
   }
   let models = serviceableModelIds(offered, managedKeys);
   if (authorizeChoice) {
@@ -332,13 +333,15 @@ export async function turnModelRefusal(
     const checkedProviders = resolved.then(async (choice) =>
       resolveModel(choice.modelId)?.provider === "anthropic" &&
       (!providers || !modelServiceable(choice.modelId, providers))
-        ? ((await deps.modelCredentials?.availability(true)) ?? providers)
+        ? (await deps.modelCredentials?.classifyPendingAnthropic?.())
+          ? { ...providers, anthropic: true }
+          : providers
         : providers,
     );
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
-      availability: async (needsAnthropic?: boolean) =>
-        (needsAnthropic && !providers?.anthropic ? await checkedProviders : providers)!,
+      availability: async () => providers!,
+      classifyPendingAnthropic: async () => (await checkedProviders)?.anthropic === true,
     };
     const picker = runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope);
     [runtime, { models: pickerModels }, providers] = await Promise.all([resolved, picker, checkedProviders]);
