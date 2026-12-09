@@ -641,7 +641,12 @@ test("a missing historical Anthropic secret leaves OpenAI available with legacy 
   });
   await credentials.backfillLegacyAnthropicCredential();
   assert.equal(await credentials.resolve("anthropic"), null);
-  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
+  assert.deepEqual(await credentials.availability(), {
+    anthropic: false,
+    anthropicClassificationPending: true,
+    openai: true,
+    openrouter: false,
+  });
   assert.equal(await credentials.resolve("openai"), "openai-test");
 });
 

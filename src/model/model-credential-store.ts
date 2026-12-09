@@ -37,7 +37,7 @@ export interface ModelCredentialStore {
   set(provider: ModelProvider, apiKey: string, updatedBy: string): Promise<void>;
   delete(provider: ModelProvider, updatedBy: string): Promise<void>;
   statuses(classifyAnthropic?: boolean): Promise<ModelCredentialStatus[]>;
-  classifyPendingAnthropic?(): Promise<boolean>;
+  classifyPendingAnthropic?(): Promise<"metered" | "subscription" | null>;
   availability(classifyAnthropic?: boolean): Promise<ModelProviderAvailability>;
 }
 
@@ -136,10 +136,11 @@ export function createModelCredentialStore(input: {
 
   return {
     async classifyPendingAnthropic() {
-      if (legacyClaudeOAuthEnabled()) return false;
+      if (legacyClaudeOAuthEnabled()) return null;
       const saved = await record("anthropic");
       const current = (await classify(saved))?.current ?? saved;
-      return current?.disabled !== true && current?.legacyClaudeSubscription === false;
+      if (current?.disabled || current?.legacyClaudeSubscription === undefined) return null;
+      return current.legacyClaudeSubscription ? "subscription" : "metered";
     },
     async backfillLegacyAnthropicCredential() {
       const saved = await record("anthropic");

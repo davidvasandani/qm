@@ -32,6 +32,15 @@ import { builtInModelCatalog, selectableCatalog, selectableModelCatalog } from "
 import type { RuntimeChoice } from "../agent/agent.ts";
 import { modelBilling, prefersDirectProvider } from "../model/model-route.ts";
 
+function classifyAvailability(
+  providers: ModelProviderAvailability,
+  classification: "metered" | "subscription" | null | undefined,
+): ModelProviderAvailability {
+  if (!classification) return providers;
+  const { anthropicClassificationPending: _, ...available } = providers;
+  return classification === "metered" ? { ...available, anthropic: true, anthropicAdminKey: true } : available;
+}
+
 export type RuntimeDeps = Partial<
   Pick<
     AppDeps,
@@ -177,7 +186,7 @@ export async function runtimeConfigBody(
     !managedKeys.anthropic
   ) {
     const anthropic = await ctx.deps.modelCredentials?.classifyPendingAnthropic?.();
-    if (anthropic) managedKeys = { ...managedKeys, anthropic, anthropicAdminKey: true };
+    managedKeys = classifyAvailability(managedKeys, anthropic);
   }
   const pendingBilling = (id: string) =>
     managedKeys.anthropicClassificationPending &&
@@ -238,7 +247,7 @@ export function validateRuntimeChoice(choice: RuntimeChoice): string | null {
 function runtimeValidationContext(ctx: { deps: RuntimeDeps }, modelId?: string) {
   const credentials = ctx.deps.modelCredentials;
   if (!credentials?.classifyPendingAnthropic) return ctx;
-  let classification: Promise<boolean> | undefined;
+  let classification: ReturnType<NonNullable<typeof credentials.classifyPendingAnthropic>> | undefined;
   return {
     deps: {
       ...ctx.deps,
@@ -247,7 +256,7 @@ function runtimeValidationContext(ctx: { deps: RuntimeDeps }, modelId?: string) 
         classifyPendingAnthropic: () =>
           (classification ??=
             modelId && resolveModel(modelId)?.provider !== "anthropic"
-              ? Promise.resolve(false)
+              ? Promise.resolve(null)
               : credentials.classifyPendingAnthropic!()),
       },
     },
@@ -369,12 +378,15 @@ export async function turnModelRefusal(
       availability: async () => providers!,
       classifyPendingAnthropic: async () => {
         const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
-        if (anthropic) providers = { ...providers, anthropic, anthropicAdminKey: true };
-        return anthropic === true;
+        if (providers) providers = classifyAvailability(providers, anthropic);
+        return anthropic ?? null;
       },
     };
     const picker = async () => {
-      const choice = requested.modelId ? requested : { ...requested, modelId: (await resolved).modelId };
+      const choice =
+        requested.modelId || !providers?.anthropicClassificationPending
+          ? requested
+          : { ...requested, modelId: (await resolved).modelId };
       return runtimeConfigBody({ deps: { ...deps, modelCredentials } }, scope, undefined, undefined, choice);
     };
     [runtime, { models: pickerModels }] = await Promise.all([resolved, picker()]);
