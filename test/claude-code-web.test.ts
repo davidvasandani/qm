@@ -493,6 +493,15 @@ try {
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
   claimRuns = false;
+  const discardedBeforeSend = `web:alice:${randomUUID()}`;
+  const earlyDiscard = await fetch(`${url}/api/ephemeral?threadRef=${encodeURIComponent(discardedBeforeSend)}`, {
+    method: "DELETE",
+    headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
+  });
+  assert.deepEqual(await earlyDiscard.json(), { deleted: true });
+  const lateFirstSend = await post("alice", { threadRef: discardedBeforeSend, ephemeral: true });
+  assert.equal(lateFirstSend.status, 403);
+  assert.match(await lateFirstSend.text(), /Hidden Chat was discarded/);
   const queuedHidden = `web:alice:${randomUUID()}`;
   const hiddenSend = await post("alice", { threadRef: queuedHidden, ephemeral: true });
   assert.equal(hiddenSend.status, 202);

@@ -1654,7 +1654,6 @@ export function createSessionMethods(
           await purgeSession(tenant, session.id, threadRef);
         } else {
           const deleted = await deps.runs.deleteByThread(tenant, threadRef, personIds(principalId));
-          if (!deleted.length && !stopping) return { deleted: false, reason: "not_found" };
           if (deleted.length) await deps.runActivity?.deleteForRuns(tenant, deleted);
         }
         return { deleted: true };

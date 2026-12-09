@@ -1549,7 +1549,13 @@ async function drive(
       updateQueuedRecovery(threadRef, [recoveryNonce]);
     }
     const admitted = recoveryNonce ? retained?.(recoveryNonce, attachments) : undefined;
-    const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
+    const submit = await postTurn<{
+      status?: string;
+      runId?: string;
+      steered?: boolean;
+      reply?: string;
+      reason?: string;
+    }>({
       ...turn,
       midTurn: "queue",
     });
@@ -1570,6 +1576,7 @@ async function drive(
       return;
     }
 
+    if (submit.steered) admitted?.();
     if (recoveryNonce) updateQueuedRecovery(threadRef, [], [recoveryNonce]);
     if (submit.status === "pending_approval") {
       work.status = "failed";

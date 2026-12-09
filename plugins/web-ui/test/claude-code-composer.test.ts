@@ -548,37 +548,48 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
   }
 });
 
-test("an owner draft stays on disk until the chat send is admitted", async () => {
-  const response = Promise.withResolvers<Response>();
-  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
-  const h = await harness({
-    path: "/",
-    listSessions: [],
-    session,
-    api(path) {
-      if (path === "/me")
-        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
-      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
-      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
-      if (path === "/api/turn") return response.promise;
-      return undefined;
-    },
+for (const [label, steered] of [
+  ["an owner draft stays on disk until the chat send is admitted", false],
+  ["a successful typed stop clears its retained draft without creating a run", true],
+] as const) {
+  test(label, async () => {
+    const response = Promise.withResolvers<Response>();
+    const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+    const h = await harness({
+      path: "/",
+      listSessions: [],
+      session,
+      api(path) {
+        if (path === "/me")
+          return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+        if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+        if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+        if (path === "/api/turn") return response.promise;
+        return undefined;
+      },
+    });
+    try {
+      h.releaseSessions();
+      await h.boot();
+      const text = steered ? "stop" : "Keep this message if the browser reloads";
+      const sending = h.sendInStartedChat(session, text);
+      await settle(() => h.requests.includes("/api/turn"));
+      assert.ok((localStorage.getItem("web-ui:drafts") ?? "").includes(text));
+      response.resolve(
+        steered
+          ? Response.json({ status: "silent", steered: true })
+          : Response.json({ error: "unavailable" }, { status: 503 }),
+      );
+      await sending;
+      const draftRemains = () => (localStorage.getItem("web-ui:drafts") ?? "").includes(text);
+      if (steered) await settle(() => !draftRemains());
+      assert.equal(draftRemains(), !steered);
+    } finally {
+      response.resolve(Response.json({ status: "silent" }));
+      await h.close();
+    }
   });
-  try {
-    h.releaseSessions();
-    await h.boot();
-    const text = "Keep this message if the browser reloads";
-    const sending = h.sendInStartedChat(session, text);
-    await settle(() => h.requests.includes("/api/turn"));
-    assert.match(localStorage.getItem("web-ui:drafts") ?? "", /Keep this message if the browser reloads/);
-    response.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
-    await sending;
-    assert.match(localStorage.getItem("web-ui:drafts") ?? "", /Keep this message if the browser reloads/);
-  } finally {
-    response.resolve(Response.json({ status: "silent" }));
-    await h.close();
-  }
-});
+}
 
 test("a new chat does not inherit another chat's awaiting draft", async () => {
   const response = Promise.withResolvers<Response>();

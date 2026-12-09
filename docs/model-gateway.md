@@ -122,7 +122,7 @@ IDs above preserve routing, authorization, pricing, and saved selections.
 
 A single-process deployment on a POSIX server can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together. QM serializes Claude Code replies across browser chats.
 
-During a rolling upgrade from a version without route pins, deploy the new core with Claude Code disabled. Enable the profile variables only after all older core workers have drained. Older workers cannot enforce a Claude Code pin when choosing a model.
+During a rolling upgrade from a version without route pins, deploy the new core with Claude Code disabled. Enable the profile variables only after all older core workers have drained. The legacy claim functions skip pinned chats. Keep the rollout order so older API instances finish draining before CLI turns start. Claim changes use forward migrations so databases created by earlier builds of this branch can upgrade without changing recorded migration checksums.
 
 | Variable             | Value                                                                   |
 | -------------------- | ----------------------------------------------------------------------- |
