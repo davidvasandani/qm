@@ -189,6 +189,28 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     assert.equal(await runs.get(claimedAtQuota.id), null);
     assert.deepEqual(await runActivity.list(claimedAtQuota.id), []);
 
+    const pendingAtQuotaRef = "web:unstarted-quota:pending-with-signal";
+    const pendingAtQuota = await runs.enqueue({
+      sessionId: pendingAtQuotaRef,
+      request: {
+        ...enqueued.run.request,
+        actor: { id: quotaOwner, type: "internal" },
+        conversation: { ...enqueued.run.request.conversation, threadRef: pendingAtQuotaRef },
+      },
+    });
+    await pool.query(
+      "INSERT INTO run_signals (run_id, kind, text, created_at, tenant_id) VALUES ($1, 'steer', $2, 0, $3)",
+      [pendingAtQuota.run.id, "private pending follow-up", ambientTenant().id],
+    );
+    assert.deepEqual(await app.deleteEphemeralSession(ambientTenant(), pendingAtQuotaRef, quotaOwner), {
+      deleted: true,
+    });
+    assert.equal(await runs.get(pendingAtQuota.run.id), null);
+    assert.equal(
+      (await pool.query("SELECT id FROM run_signals WHERE run_id = $1", [pendingAtQuota.run.id])).rowCount,
+      0,
+    );
+
     const stuckRef = `web:${user}:eph-stuck`;
     const stuck = await sessions.getOrCreateByThread(
       stuckRef,

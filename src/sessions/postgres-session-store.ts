@@ -1,3 +1,4 @@
+import { createPostgresAdvisoryLock } from "../persistence/advisory-lock.ts";
 import { rowToRun } from "../runs/run-rows.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
@@ -69,6 +70,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
   };
 
   const db = createPgPool(connectionString);
+  const discardLock = createPostgresAdvisoryLock(db);
   const { pool, q } = db;
   const participants = createSessionParticipants(q, db.forTenant);
 
@@ -141,17 +143,16 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       };
       if (!facts?.ephemeral) return getOrCreate();
       if (!tenant) throw new Error("Creating a Hidden Chat requires a tenant.");
-      return db.forTenant(tenant).transaction(async (client) => {
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-          ephemeralDiscardLockKey(tenant.id, threadRef),
-        ]);
-        const discarded = await client.query(
-          "SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2",
-          [tenant.id, threadRef],
-        );
-        if (discarded.rowCount) throw new EphemeralChatDiscarded();
-        return getOrCreate(async (sql, params) => (await client.query(sql, params)).rows);
-      });
+      return discardLock.withLock(ephemeralDiscardLockKey(tenant.id, threadRef), () =>
+        db.forTenant(tenant).transaction(async (client) => {
+          const discarded = await client.query(
+            "SELECT 1 FROM ephemeral_chat_discards WHERE tenant_id = $1 AND thread_ref = $2",
+            [tenant.id, threadRef],
+          );
+          if (discarded.rowCount) throw new EphemeralChatDiscarded();
+          return getOrCreate(async (sql, params) => (await client.query(sql, params)).rows);
+        }),
+      );
     },
 
     async ensureWebHomes(homes): Promise<Map<string, string>> {

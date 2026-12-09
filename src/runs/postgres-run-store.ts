@@ -309,7 +309,16 @@ export function createPostgresRunStore(
 
     async withdraw(runId: string, opts): Promise<boolean> {
       const { rowCount } = await q(
-        `DELETE FROM runs WHERE id = $1 AND status = 'pending' AND (NOT $2::boolean OR (attempts = 0 AND turn_user_seq IS NULL)) RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
+        `WITH removed AS (
+           DELETE FROM runs WHERE id = $1 AND status = 'pending'
+             AND (NOT $2::boolean OR (attempts = 0 AND turn_user_seq IS NULL))
+           RETURNING tenant_id, id, session_id
+         ), signals AS (
+           DELETE FROM run_signals s USING removed r WHERE s.tenant_id = r.tenant_id AND s.run_id = r.id
+         ), activity AS (
+           DELETE FROM run_activity a USING removed r WHERE a.tenant_id = r.tenant_id AND a.run_id = r.id
+         )
+         SELECT ${NOTIFY_SESSION_AVAILABLE} FROM removed`,
         [runId, Boolean(opts?.unstartedOnly)],
       );
       return (rowCount ?? 0) > 0;
