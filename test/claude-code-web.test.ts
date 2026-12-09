@@ -1290,10 +1290,30 @@ try {
       { ...replayWriter, claudeCodeChat: true },
       { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
     );
-    await built.sessions.append(
+    const savedReply = await built.sessions.append(
       { ...replayWriter, claudeCodeReplySaved: true },
       { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
     );
+    if (recovery === "private") {
+      const fork = await built.sessions.getOrCreateByThread(
+        claimThread(),
+        "dm",
+        personalScope("alice"),
+        undefined,
+        "web",
+      );
+      const copyPool = createPgPool(config.databaseUrl!);
+      try {
+        await copyPool.forTenant(testTenant).q(
+          `INSERT INTO items (tenant_id, session_id, seq, kind, body, text, turn_id, created_at)
+             SELECT tenant_id, $3, seq + 100, kind, body, text, turn_id, created_at
+             FROM items WHERE tenant_id = $1 AND session_id = $2 AND seq = $4`,
+          [testTenant.id, persisted.id, fork.id, savedReply.seq],
+        );
+      } finally {
+        await copyPool.close();
+      }
+    }
     if (recovery === "shared") {
       await built.sessions.shareChat(
         testTenant,
@@ -1322,6 +1342,10 @@ try {
       const replayed = await built.runs.waitFor(replayId, 20_000);
       assert.equal(replayed.result?.status, recovery === "private" ? "ok" : "refused");
       assert.equal(replayed.result?.reply, recovery === "private" ? "already saved" : undefined);
+      if (recovery === "private") {
+        assert.equal(replayed.result?.sessionId, persisted.id);
+        assert.equal(replayed.result?.sourceAssistantEntrySeq, savedReply.seq);
+      }
     } finally {
       await isolatedReaper?.close();
       process.env.CLAUDE_CODE_BIN = bin;

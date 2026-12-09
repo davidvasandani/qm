@@ -411,10 +411,12 @@ export function createPostgresRunStore(
         const fencedRun = rowToRun(fenced.rows[0]);
         if (fencedRun.claudeCodeReplySaved) {
           const [saved] = await pg.forTenant(tenant).q(
-            `SELECT session_id, seq, text, body FROM items WHERE tenant_id = $1 AND turn_id = $2
-               AND kind = 'AgentMessage' AND variant IS NULL AND body->>'model' = 'claude-code'
-               ORDER BY seq DESC LIMIT 1`,
-            [tenant.id, fencedRun.id],
+            `SELECT i.session_id, i.seq, i.text, i.body FROM sessions s
+               JOIN items i ON i.tenant_id = s.tenant_id AND i.session_id = s.id
+               WHERE s.tenant_id = $1 AND s.thread_ref = $3 AND i.turn_id = $2
+                 AND i.kind = 'AgentMessage' AND i.variant IS NULL AND i.body->>'model' = 'claude-code'
+               ORDER BY i.seq DESC LIMIT 1`,
+            [tenant.id, fencedRun.id, fencedRun.sessionId],
           );
           if (saved && typeof saved.text === "string") {
             const sessionId = String(saved.session_id);
