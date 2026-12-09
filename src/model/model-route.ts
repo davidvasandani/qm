@@ -145,19 +145,15 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const resolveAnthropic = opts.resolveAnthropicForRoute;
     const prepared = personalKeys ? undefined : opts.prepareProviderKeys?.();
     const anthropic =
-      !personalKeys && resolveAnthropic && provider === "anthropic" && !isGatewayModelId(model.id)
-        ? Promise.resolve(prepared).then(() => (opts.modelGateway?.models[model.id] ? resolveAnthropic() : undefined))
+      !personalKeys && resolveAnthropic && opts.modelGateway && provider === "anthropic" && !isGatewayModelId(model.id)
+        ? Promise.resolve(prepared).then(resolveAnthropic)
         : undefined;
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
       : await Promise.all([
           companyKeys(provider, anthropic, prepared),
-          anthropic
-            ? anthropic.then((credential) => {
-                if (!credential) return companyGateway(model);
-                return credential.preferDirect ? undefined : opts.modelGateway;
-              })
-            : companyGateway(model),
+          anthropic?.then(({ preferDirect }) => (preferDirect ? undefined : opts.modelGateway)) ??
+            companyGateway(model),
         ]);
     return {
       modelId,
