@@ -208,9 +208,14 @@ test("discarded Hidden Chat transcripts wait for serving or the retention cutoff
   const claimed = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
   assert.ok(claimed.some(({ id }) => id === servingRun.id));
   assert.ok(!claimed.some(({ id }) => id === parkedRun.id));
-  await owner.query("UPDATE sessions SET created_at = 1 WHERE id = $1", [parkedRun.id]);
+  await owner.query("UPDATE sessions SET created_at = 1, last_activity = 1 WHERE id = $1", [parkedRun.id]);
   const agedTranscript = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
   assert.equal(agedTranscript.filter(({ id }) => id === parkedRun.id).length, 1);
-  const afterRetention = await sessions.claimExpiredEphemeral(Date.now() + 1);
-  assert.ok(afterRetention.some(({ id }) => id === parkedRun.id));
+  await owner.query("UPDATE sessions SET created_at = $2, last_activity = $2 WHERE id = $1", [
+    parkedRun.id,
+    Date.now(),
+  ]);
+  await owner.query("UPDATE ephemeral_chat_discards SET discarded_at = 1 WHERE thread_ref = $1", [parkedRun.threadRef]);
+  const afterRetention = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
+  assert.equal(afterRetention.filter(({ id }) => id === parkedRun.id).length, 1);
 });
