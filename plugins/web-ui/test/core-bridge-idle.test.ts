@@ -102,7 +102,7 @@ test("the idle deadline RESETS on each delta — sustained progress past the win
   assert.equal(block?.type === "text" ? block.text : "", "aabbccddeeFINAL");
 });
 
-test("a responding server can keep a run pending past the browser idle window", async () => {
+test("Claude Code can stay queued past the browser idle window", async () => {
   let clock = 1_000_000;
   setClock(() => clock);
   instantSleep();
@@ -110,13 +110,23 @@ test("a responding server can keep a run pending past the browser idle window", 
   globalThis.fetch = (async () => {
     clock += RUN_IDLE_MS + 1;
     return Response.json(
-      ++polls < 3 ? { status: "pending" } : { status: "done", result: { status: "ok", reply: "done" } },
+      ++polls < 3
+        ? { status: "pending", waitingForClaudeCode: true }
+        : { status: "done", result: { status: "ok", reply: "done" } },
     );
   }) as typeof fetch;
   const stream = createAssistantMessageEventStream();
   await pollRun(stream, blankAssistant(), "queued-run", freshAcc(clock));
   assert.equal(polls, 3);
   assert.equal((await drain(stream)).stopReason, "stop");
+});
+
+test("a pending regular run still times out when no worker claims it", async () => {
+  setClock(() => RUN_IDLE_MS + 1);
+  stubRuns([{ status: "pending" }]);
+  const stream = createAssistantMessageEventStream();
+  await pollRun(stream, blankAssistant(), "unclaimed-regular", freshAcc(0));
+  assert.match((await drain(stream)).errorMessage ?? "", /Timed out/);
 });
 
 test("the idle deadline DOES fire after the idle window with no progress", async () => {

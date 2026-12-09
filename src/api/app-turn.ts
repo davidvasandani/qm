@@ -871,6 +871,7 @@ export function createTurnMethods(
           : {}),
         ...(surfacePosted ? { surfacePosted: true } : {}),
         ...(alive ? { alive: true } : {}),
+        ...(run.status === "pending" && isClaudeCodeModel(run.request.model) ? { waitingForClaudeCode: true } : {}),
         ...(stale ? { stale: true } : {}),
         ...(replying ? { replying: true } : {}),
         ...(replyComplete ? { replyComplete: true } : {}),

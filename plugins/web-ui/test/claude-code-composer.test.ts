@@ -657,3 +657,39 @@ test("reopening checks submission before restoring the draft and retries with it
     await h.close();
   }
 });
+
+test("switching a started Hidden Chat to the regular model carries its draft only in memory", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const original = conversation.newTemporaryChat();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    conversation.state.sessionId = SESSION.id;
+    conversation.composer.state.draft = "Keep this private draft";
+    conversation.redraw();
+    const switchModel = Array.from(conversation.state.host?.querySelectorAll("button") ?? []).find(
+      (button) => button.textContent?.trim() === "Use a regular model",
+    );
+    assert.ok(switchModel);
+    switchModel.click();
+    assert.notEqual(conversation.state.threadRef, original);
+    assert.equal(conversation.state.ephemeral, true);
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.equal(conversation.composer.state.draft, "Keep this private draft");
+    assert.doesNotMatch(localStorage.getItem("web-ui:drafts") ?? "", /Keep this private draft/);
+  } finally {
+    await h.close();
+  }
+});

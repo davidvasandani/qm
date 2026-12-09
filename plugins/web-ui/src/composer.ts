@@ -564,8 +564,12 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ) {
       const { draft, attachments } = composerState;
       const ephemeral = ctx.chat.state.ephemeral;
-      ctx.chat.newChat();
-      if (!ephemeral) {
+      if (ephemeral) {
+        ctx.chat.newTemporaryChat();
+        composerState.draft = draft;
+        composerState.attachments = attachments;
+      } else {
+        ctx.chat.newChat();
         composerState.draft = [...new Set([draft, composerState.draft].filter(Boolean))].join("\n");
         composerState.attachments = mergeStagedAttachments(attachments, composerState.attachments).kept;
         persistDraft(true);
@@ -813,7 +817,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return html`<div class="composer-wrap">
         ${header}
         <p role="status">Claude Code is unavailable for this chat.</p>
-        <button type="button" @click=${openRegularChat}>Start regular chat</button>
+        <button type="button" @click=${openRegularChat}>
+          ${ctx.chat.state.ephemeral ? "Use a regular model" : "Start regular chat"}
+        </button>
         ${ctx.chat
           .activePendingApprovals()
           .map(
@@ -903,7 +909,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       selectedModel === claudeCodeOption
         ? html`<span>${claudeCodeOption.label}</span>
             <button type="button" @click=${openRegularChat}>
-              ${ctx.chat.state.sessionId ? "Start regular chat" : "Use regular chat"}
+              ${ctx.chat.state.sessionId && !ctx.chat.state.ephemeral ? "Start regular chat" : "Use a regular model"}
             </button>`
         : modelPicker.render(agent, selectedModel, inputBlocked, routed);
     return html`

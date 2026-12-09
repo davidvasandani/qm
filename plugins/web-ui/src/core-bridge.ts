@@ -643,6 +643,7 @@ export interface RunPoll {
   partial?: string;
   partialStartOffset?: number;
   alive?: boolean;
+  waitingForClaudeCode?: true;
   stale?: boolean;
   replyComplete?: boolean;
   activity?: RunActivityEntry[];
@@ -1891,7 +1892,7 @@ export async function pollRun(
     if (run.stale === true) st.staleSince ??= now();
     else st.staleSince = undefined;
     if (
-      run.status === "pending" ||
+      run.waitingForClaudeCode === true ||
       run.alive === true ||
       (st.staleSince !== undefined && now() - st.staleSince < STALE_GRACE_MS)
     )

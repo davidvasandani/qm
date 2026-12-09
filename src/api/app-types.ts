@@ -392,6 +392,7 @@ export interface App {
     partial?: string;
     partialStartOffset?: number;
     alive?: boolean;
+    waitingForClaudeCode?: true;
     stale?: boolean;
     replying?: boolean;
     replyComplete?: boolean;
