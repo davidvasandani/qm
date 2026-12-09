@@ -474,6 +474,8 @@ function fittingHistoryStart(length: number, fits: (start: number) => boolean): 
   return start;
 }
 
+const MAX_PROMPT_BYTES = 512 * 1024;
+
 export async function claudeCodePrompt(
   history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
   text: string,
@@ -486,7 +488,8 @@ export async function claudeCodePrompt(
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
   let tokens = countFullTokens(required);
-  if (tokens > maxTokens) return null;
+  let bytes = Buffer.byteLength(required);
+  if (tokens > maxTokens || bytes > MAX_PROMPT_BYTES) return null;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
   for await (const item of history) {
@@ -499,7 +502,8 @@ export async function claudeCodePrompt(
       }
     }
     tokens += countFullTokens(`${message},`);
-    if (tokens > maxTokens) {
+    bytes += Buffer.byteLength(message) + 1;
+    if (tokens > maxTokens || bytes > MAX_PROMPT_BYTES) {
       onHistoryLimit?.("context");
       break;
     }
@@ -534,7 +538,8 @@ export function claudeCodeRevisionPrompt(
   const instructions = guidance ? [JSON.stringify(guidance)] : [];
   const history = messages.map((message) => JSON.stringify(message));
   const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) => countFullTokens(prompt) <= maxTokens;
+  const fits = (prompt: string) =>
+    Buffer.byteLength(prompt) <= MAX_PROMPT_BYTES && countFullTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;

@@ -2192,6 +2192,16 @@ test("Claude Code budgets the JSON envelope and drops history when it cannot fit
   assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
 });
 
+test("Claude Code trims whole messages to the UTF-8 transport limit", async () => {
+  const limit = 512 * 1024;
+  const empty = JSON.stringify([{ role: "user", text: "" }]);
+  const text = "é".repeat(Math.floor((limit - Buffer.byteLength(empty)) / 2));
+  const prompt = await claudeCodePrompt([{ role: "assistant", text: "old reply" }], text, Infinity);
+  assert.equal(prompt, JSON.stringify([{ role: "user", text }]));
+  assert.ok(Buffer.byteLength(prompt!) <= limit);
+  assert.equal(await claudeCodePrompt([], text + "é", Infinity), null);
+});
+
 test("Claude Code screening bounds transcript reads before tokenization", async () => {
   let reads = 0;
   async function* entries() {
