@@ -103,6 +103,9 @@ try {
   if (existsSync(process.env.HOME + "/hold-output")) {
     spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
   }
+  if (existsSync(process.env.HOME + "/hold-normal-output")) {
+    spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { stdio: ["ignore", "inherit", "inherit"] }).unref();
+  }
   while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
   await new Promise(resolve => setTimeout(resolve, 250));
   if (existsSync(process.env.HOME + "/verbose-chat")) {
@@ -1051,6 +1054,18 @@ try {
   } finally {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  await writeFile(join(home, "hold-normal-output"), "");
+  try {
+    const reply = await runClaudeCode(
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+      JSON.stringify([{ role: "user", text: "hello" }]),
+      { signal: AbortSignal.timeout(3_000), dispatch: async (spawn) => spawn() },
+    );
+    assert.equal(reply, "reply from CLI");
+  } finally {
+    await unlink(join(home, "hold-normal-output"));
   }
 
   await writeFile(pauseFile, "");
@@ -2008,6 +2023,27 @@ test("history screening can isolate clean text beyond the first six splits", asy
   );
   assert.deepEqual(result.allowed, ["0"]);
   assert.equal(result.unavailable, false);
+});
+
+test("metered history screening waits for the newest batch before it checks older messages", async () => {
+  const checked: string[][] = [];
+  let checking = 0;
+  const screened = await screenClaudeCodeHistory(
+    ["older", "newer"],
+    async (messages) => {
+      checking++;
+      assert.equal(checking, 1);
+      checked.push([...messages]);
+      await delay(1);
+      checking--;
+      return messages.length > 1 ? "flagged" : "clean";
+    },
+    Infinity,
+    true,
+    false,
+  );
+  assert.deepEqual(checked, [["older", "newer"], ["newer"], ["older"]]);
+  assert.deepEqual(screened.allowed, ["newer"]);
 });
 
 test("the history screener can review older context while newer context is waiting", { timeout: 2_000 }, async () => {

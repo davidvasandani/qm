@@ -54,6 +54,7 @@ export async function screenClaudeCodeHistory(
   classify: (messages: readonly string[]) => Promise<HistoryVerdict>,
   maxChars = Number.POSITIVE_INFINITY,
   splitFlagged = true,
+  parallelChecks = true,
 ): Promise<{ allowed: readonly string[]; unavailable: boolean; deferred?: true }> {
   let unavailable = false;
   let deferred = false;

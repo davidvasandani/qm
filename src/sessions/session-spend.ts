@@ -50,7 +50,7 @@ const spendSql = `WITH RECURSIVE ${ancestry(`s.parent_session_id IS NOT NULL AND
          LEFT JOIN origins o ON o.session_id = s.id
         GROUP BY day, s.scope_id, COALESCE(o.origin, s.origin), COALESCE(o.cron_id, s.origin_id), r.model
        )
-       SELECT * FROM rollup ORDER BY day, scope_id, origin, cron_id, model`;
+       SELECT * FROM rollup`;
 
 function rowToSpendRow(r: Record<string, unknown>): SpendRow {
   return {
@@ -88,7 +88,7 @@ export function createSessionSpend(deps: {
 
   async function spendRollup(range: { from: number; to: number }): Promise<SpendRow[]> {
     const rows = await q(
-      `SELECT * FROM (${spendSql}) s
+      `${spendSql}
        UNION ALL SELECT * FROM (${meteredSql("$1", "$2")}) m
        ORDER BY day, scope_id, origin, cron_id, model`,
       [range.from, range.to],
@@ -131,7 +131,10 @@ export function createSessionSpend(deps: {
           const pending = await client.query("DELETE FROM session_spend_dirty WHERE day = $1 RETURNING day", [day]);
           if (!pending.rowCount) return;
           const updatedAt = now();
-          const rows = await client.query(spendSql, [Number(day) * 86_400_000, (Number(day) + 1) * 86_400_000]);
+          const rows = await client.query(`${spendSql} ORDER BY day, scope_id, origin, cron_id, model`, [
+            Number(day) * DAY_MS,
+            (Number(day) + 1) * DAY_MS,
+          ]);
           await client.query(
             `INSERT INTO session_spend_days(day, rows, updated_at) VALUES ($1, $2, $3)
                ON CONFLICT (tenant_id, day) DO UPDATE SET rows = EXCLUDED.rows, updated_at = EXCLUDED.updated_at`,

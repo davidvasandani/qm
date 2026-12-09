@@ -220,6 +220,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
                 },
                 MAX_DOCUMENT_TEXT_CHARS,
                 enforceScreen && !input.approval?.approved,
+                !!deps.securityScreener,
               );
             if (!enforceScreen) {
               void reviewHistory().catch(swallowAs("orchestrator: observed Claude Code history", undefined));

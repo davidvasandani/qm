@@ -33,7 +33,18 @@ const CLAUDE_CODE_SUPERVISOR = `
   const cwd = process.cwd();
   let child;
   let finished = false;
+  let signaled = false;
+  const processGroup = process.platform !== "win32";
+  function killCli() {
+    if (!child?.pid || signaled) return;
+    signaled = true;
+    try {
+      if (processGroup) process.kill(-child.pid, "SIGKILL");
+      else if (!finished) child.kill("SIGKILL");
+    } catch {}
+  }
   function stop() {
+    if (!finished) killCli();
     try {
       process.chdir(dirname(cwd));
       rmSync(cwd, { recursive: true, force: true });
@@ -41,9 +52,6 @@ const CLAUDE_CODE_SUPERVISOR = `
       const code = typeof error.code === "string" && /^[A-Z][A-Z0-9_]+$/.test(error.code) ? error.code : "UNKNOWN";
       try { writeSync(4, "[claude-code] supervisor could not remove its working directory (" + code + ")\\n"); } catch {}
     }
-    if (finished) return;
-    if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
-    else child?.kill("SIGKILL");
   }
   process.on("disconnect", stop);
   if (!process.connected) stop();
@@ -61,19 +69,23 @@ const CLAUDE_CODE_SUPERVISOR = `
         return process.disconnect();
       }
     }
-    child = spawn(bin, args, { stdio: "inherit" });
+    child = spawn(bin, args, { stdio: "inherit", detached: processGroup });
     child.once("spawn", () => {
       if (process.connected) process.send?.({ started: true });
     });
     child.on("error", error => {
       process.send?.({ spawnError: error.code });
     });
-    child.on("close", (code, signal) => {
+    function complete(code, signal) {
+      if (finished) return;
+      killCli();
       finished = true;
-      if (signal) process.send?.({ signal });
+      if (signal && process.connected) process.send?.({ signal });
       process.exitCode = code ?? 1;
       if (process.connected) process.disconnect();
-    });
+    }
+    child.once("exit", complete);
+    child.once("close", complete);
   });
 `;
 
@@ -123,12 +135,7 @@ async function invoke(
           if (stopped) return;
           stopped = { reason };
           cleanup();
-          try {
-            if (processGroup && child.pid) process.kill(-child.pid, "SIGKILL");
-            else child.kill("SIGKILL");
-          } catch {
-            child.kill("SIGKILL");
-          }
+          if (child.connected) child.disconnect();
           stdin!.destroy();
           stdout!.destroy();
           stderrStream!.destroy();
