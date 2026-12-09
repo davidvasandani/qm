@@ -503,16 +503,14 @@ test("background tenant loaders coalesce without blocking requests", async (t) =
   const active = new Set<string>();
   const gate = Promise.withResolvers<void>();
   t.after(() => gate.resolve());
-  const unregister = onTenantLoad(
-    async () => {
+  const unregister = onTenantLoad(async () => {}, 30_000, {
+    async afterLoad() {
       const tenant = currentTenant();
       assert.ok(!active.has(tenant));
       active.add(tenant);
       await gate.promise;
     },
-    30_000,
-    { background: true },
-  );
+  });
   t.after(unregister);
   await Promise.all([withTenant(A, loadTenant), withTenant(A, loadTenant), withTenant(B, loadTenant)]);
   assert.deepEqual(active, new Set([A, B]));

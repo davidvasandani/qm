@@ -52,29 +52,37 @@ const tenantLoads = new Set<() => Promise<void>>();
 export function onTenantLoad(
   load: () => Promise<unknown>,
   refreshMs?: number,
-  options?: { background?: boolean },
+  options?: { afterLoad?: () => Promise<unknown> },
 ): () => void {
-  const ready = Promise.resolve();
-  const runs = perTenant<{ run?: Promise<void>; at?: number; refreshing?: boolean }>(() => ({}));
+  const afterLoad = options?.afterLoad;
+  const runs = perTenant<{ run?: Promise<void>; at?: number; refreshing?: boolean; background?: Promise<void> }>(
+    () => ({}),
+  );
   const memoized = (): Promise<void> => {
     const state = runs();
+    const loadAndSchedule = () =>
+      load().then(() => {
+        state.at = Date.now();
+        if (!afterLoad || state.background) return;
+        state.background = Promise.resolve()
+          .then(afterLoad)
+          .then(() => undefined)
+          .catch((error: unknown) => swallow("background tenant load", error))
+          .finally(() => (state.background = undefined));
+      });
     if (state.run) {
       if (refreshMs !== undefined && !state.refreshing && Date.now() - (state.at ?? Infinity) >= refreshMs) {
         state.refreshing = true;
-        void load()
-          .then(() => (state.at = Date.now()))
+        void loadAndSchedule()
           .catch((e: unknown) => swallow("tenant load refresh", e))
           .finally(() => (state.refreshing = false));
       }
-      return options?.background ? ready : state.run;
+      return state.run;
     }
-    const run = load().then(() => void (state.at = Date.now()));
+    const run = loadAndSchedule();
     state.run = run;
-    run.catch((error: unknown) => {
-      if (state.run === run) state.run = undefined;
-      if (options?.background) swallow("background tenant load", error);
-    });
-    return options?.background ? ready : run;
+    run.catch(() => state.run === run && (state.run = undefined));
+    return run;
   };
   tenantLoads.add(memoized);
   return () => tenantLoads.delete(memoized);
