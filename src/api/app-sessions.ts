@@ -1647,10 +1647,10 @@ export function createSessionMethods(
         const active = (await deps.runs.inFlightForThread(threadRef)).filter(
           (run) => session?.ephemeral || (run.request.ephemeral && samePerson(run.request.actor.id, principalId)),
         );
-        await deps.sessions.revokeEphemeralAdmission(tenant, threadRef);
         if (
           session ||
           active.length ||
+          (await deps.sessions.hasEphemeralAdmission(tenant, threadRef, canonicalPerson(principalId))) ||
           (await deps.runs.hasEphemeralRunForThread(tenant, threadRef, personIds(principalId)))
         )
           await deps.sessions.recordEphemeralDiscard(tenant, threadRef);

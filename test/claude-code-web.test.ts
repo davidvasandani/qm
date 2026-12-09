@@ -610,6 +610,8 @@ try {
     headers: { origin: browserSessionDeps.portalUrl, cookie: browserSessionCookie("alice") },
   });
   assert.deepEqual(await earlyDiscard.json(), { deleted: true });
+  const retriedReservation = await rawPost("alice", { threadRef: discardedBeforeSend }, "/api/ephemeral");
+  assert.equal(retriedReservation.status, 409);
   const lateFirstSend = await post("alice", { threadRef: discardedBeforeSend, ephemeral: true });
   assert.equal(lateFirstSend.status, 403);
   assert.match(await lateFirstSend.text(), /Hidden Chat was discarded/);

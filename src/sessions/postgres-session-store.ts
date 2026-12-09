@@ -584,12 +584,6 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.length > 0;
     },
 
-    async revokeEphemeralAdmission(tenant, threadRef) {
-      await db
-        .forTenant(tenant)
-        .q("DELETE FROM ephemeral_chat_admissions WHERE tenant_id = $1 AND thread_ref = $2", [tenant.id, threadRef]);
-    },
-
     async recordEphemeralDiscard(tenant, threadRef) {
       await db.forTenant(tenant).q(
         `INSERT INTO ephemeral_chat_discards(tenant_id, thread_ref, discarded_at) VALUES ($1,$2,$3)
