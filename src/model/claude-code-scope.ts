@@ -30,7 +30,8 @@ export function allowsClaudeCode(
   > & { surface?: string; conversation: Pick<TurnRequest["conversation"], "kind" | "threadRef" | "audience"> },
 ): boolean {
   const { threadRef, kind, audience } = input.conversation;
-  const welcome = personIds(actor).some((id) => {
+  const defaultOrWelcome = personIds(actor).some((id) => {
+    if (threadRef === `web:${id}:default`) return true;
     const prefix = `web:${id}:welcome:`;
     return threadRef.startsWith(prefix) && uuidSchema.safeParse(threadRef.slice(prefix.length)).success;
   });
@@ -42,7 +43,7 @@ export function allowsClaudeCode(
     input.origin?.kind === "human" &&
     kind === "dm" &&
     ownsWebThread(threadRef, actor) &&
-    (freshWebThread(threadRef, actor) || welcome || threadRef === `web:${actor}:default`) &&
+    (freshWebThread(threadRef, actor) || defaultOrWelcome) &&
     (!audience || audience.every((person) => samePerson(person.externalId, actor))) &&
     !appEditSlug(threadRef, actor) &&
     !meetingIdOf(threadRef) &&

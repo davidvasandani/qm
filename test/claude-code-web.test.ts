@@ -18,7 +18,8 @@ import {
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../src/model/claude-code-history.ts";
-import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
+import { allowsClaudeCode, claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
+import { installPrincipalLinks } from "../src/directory/person.ts";
 import { sharedChatScope } from "../src/sessions/shared-chat.ts";
 import { createPgPool } from "../src/persistence/pg-pool.ts";
 import { testTenant } from "./support/test-tenant.ts";
@@ -1610,4 +1611,28 @@ test("enforced history keeps only complete newest messages that fit one screen w
   assert.ok(payload.length <= limit);
   assert.ok(claudeCodeHistoryPayload(history.slice(-window.length - 1), current).length > limit);
   assert.deepEqual(claudeCodeHistoryWindow(history, "x".repeat(limit), limit), []);
+});
+
+test("the owner can continue their default Claude Code chat after linking a primary identity", (t) => {
+  installPrincipalLinks({
+    canonical: (id) => (id === "alice-old" ? "alice" : id),
+    aliases: (id) => (id === "alice" ? ["alice-old"] : []),
+    userId: () => undefined,
+    claim: () => {},
+  });
+  t.after(() => installPrincipalLinks(null));
+  const input = {
+    surface: "web",
+    clientSurface: "browser",
+    origin: { kind: "human" },
+    conversation: { kind: "dm", threadRef: "web:alice-old:default" },
+  } as const;
+  assert.equal(allowsClaudeCode("alice-old", "alice", personalScope("alice"), input), true);
+  assert.equal(
+    allowsClaudeCode("alice-old", "alice", personalScope("alice"), {
+      ...input,
+      conversation: { kind: "dm", threadRef: "web:bob:default" },
+    }),
+    false,
+  );
 });
