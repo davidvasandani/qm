@@ -473,6 +473,18 @@ try {
   );
   assert.deepEqual(await refusedHiddenCleanup.json(), { deleted: true });
   assert.equal(await built.runs.get(refusedHidden.id), null);
+  const heldHiddenThread = claimThread();
+  const heldHidden = await post("alice", {
+    threadRef: heldHiddenThread,
+    text: "!security-risk",
+    ephemeral: true,
+  }).then(waitFor);
+  const heldHiddenId = heldHidden.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldHiddenId);
+  const replayedHidden = await post("alice", { approved: true }, `/api/approvals/${heldHiddenId}`).then(waitFor);
+  assert.equal(replayedHidden.request.ephemeral, true);
+  assert.equal(replayedHidden.result?.status, "ok");
+  assert.equal((await built.sessions.getByThread(heldHiddenThread))?.ephemeral, true);
   const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
   assert.equal(oversize.result?.status, "refused");
   assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
@@ -612,6 +624,12 @@ try {
   assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
   assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
   assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
+  const sharedBrowserTurn = await post("alice", { threadRef: sharedThread, text: "Continue the shared chat" }).then(
+    waitFor,
+  );
+  assert.equal(sharedBrowserTurn.request.conversation.kind, "group");
+  assert.equal(sharedBrowserTurn.request.conversation.channelRef, sharedThread);
+  assert.equal(isClaudeCodeModel(sharedBrowserTurn.request.model), false);
   const recoveredOnReload = (user: string, token = strictRefusal.id) =>
     fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${encodeURIComponent(token)}`, {
       headers: { cookie: browserSessionCookie(user) },

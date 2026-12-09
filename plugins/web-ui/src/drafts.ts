@@ -182,6 +182,10 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   });
 }
 
+export function draftRevision(key: string): object | undefined {
+  return loadDrafts().get(key);
+}
+
 export function storedDraft(key: string): string {
   return loadDrafts().get(key)?.text ?? "";
 }

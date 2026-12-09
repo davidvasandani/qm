@@ -562,7 +562,6 @@ export interface App {
     principalId: string,
     memberId: string,
   ): Promise<ChatMembersMutation>;
-  entersSharedChat(threadRef: string): Promise<boolean>;
   forkSession(
     sessionId: string,
     principalId: string,

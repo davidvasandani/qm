@@ -465,23 +465,24 @@ export function createSessionItems(deps: {
 
     async claudeCodeHistoryPage(tenant, sessionId, beforeSeq, limit, byteBudget) {
       const rows = await db.forTenant(tenant).q(
-        `WITH messages AS (
-           SELECT i.seq, i.kind, COALESCE(edit.text, i.text) AS text
+        `WITH page AS MATERIALIZED (
+           SELECT i.seq, i.kind, i.text
            FROM items i
-           LEFT JOIN LATERAL (
-             SELECT r.body->>'text' AS text
-             FROM items r
-             WHERE r.tenant_id = i.tenant_id AND r.session_id = i.session_id
-               AND r.target_seq = i.seq AND r.kind = 'Retraction'
-               AND r.body->>'action' = 'edited' AND jsonb_typeof(r.body->'text') = 'string'
-               AND NULLIF(r.body->>'text', '') IS NOT NULL
-             ORDER BY r.seq DESC LIMIT 1
-           ) edit ON true
            WHERE i.tenant_id = $5 AND i.session_id = $1
              AND i.seq < COALESCE($2::bigint, 9223372036854775807)
              AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
              AND i.variant IS NULL AND i.hidden IS NOT TRUE AND ${transcriptItemPredicate("i")}
            ORDER BY i.seq DESC LIMIT $3
+         ), edits AS (
+           SELECT DISTINCT ON (r.target_seq) r.target_seq, r.body->>'text' AS text
+           FROM items r JOIN page p ON p.seq = r.target_seq
+           WHERE r.tenant_id = $5 AND r.session_id = $1 AND r.kind = 'Retraction'
+             AND r.body->>'action' = 'edited' AND jsonb_typeof(r.body->'text') = 'string'
+             AND NULLIF(r.body->>'text', '') IS NOT NULL
+           ORDER BY r.target_seq, r.seq DESC
+         ), messages AS (
+           SELECT p.seq, p.kind, COALESCE(e.text, p.text) AS text
+           FROM page p LEFT JOIN edits e ON e.target_seq = p.seq
          ), sized AS (
            SELECT *, COALESCE(octet_length(text), 0) + 1 AS bytes FROM messages
          ), budgeted AS (

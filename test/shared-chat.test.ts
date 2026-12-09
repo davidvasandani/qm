@@ -90,7 +90,6 @@ test("adding a colleague turns a private chat into a group chat in place, after 
   assert.equal((await built.app.turn({ ...late, fireAndForget: true })).status, "ok");
   assert.equal((await current()).fireAndForget, undefined);
 
-  assert.equal(await built.app.entersSharedChat(threadRef), true);
   assert.equal((await say("member", shared, "hello from the newcomer")).status, "ok");
   const request = (await built.sessions.listLlmRequests(session.id)).at(-1)!.promptEnvelope as { messages?: unknown[] };
   assert.match(JSON.stringify(request.messages), /SOLO_TOPIC/);

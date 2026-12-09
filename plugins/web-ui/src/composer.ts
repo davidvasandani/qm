@@ -83,6 +83,7 @@ import {
   newChatDraftKey,
   saveDraft,
   draftFullyPersisted,
+  draftRevision,
   flushDrafts,
   updateQueuedRecovery,
   queuedRecoveryIds,
@@ -392,13 +393,11 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const carried = !generatedDraft && isUnsentNewChat() ? newChatDraftKey(appState.me?.user) : undefined;
     persistDraft(true);
     flushDrafts();
-    const snapshot = (key: string): string =>
-      JSON.stringify([storedDraft(key), storedDraftAttachments(key), storedRecoveredDraftIds(key)]);
-    const original = snapshot(thread);
-    const originalCarried = carried ? snapshot(carried) : undefined;
+    const original = draftRevision(thread);
+    const originalCarried = carried ? draftRevision(carried) : undefined;
     return () => {
-      if (snapshot(thread) === original) saveDraft(thread, "");
-      if (carried && snapshot(carried) === originalCarried) clearDraft(carried);
+      if (draftRevision(thread) === original) saveDraft(thread, "");
+      if (carried && draftRevision(carried) === originalCarried) clearDraft(carried);
       flushDrafts();
     };
   }

@@ -1,6 +1,5 @@
 import type { DirectoryMember } from "../directory/directory-store.ts";
 import { canonicalPerson, freshWebThread, ownsWebThread, samePerson } from "../directory/person.ts";
-import { isWebThread } from "../sessions/session-store.ts";
 import { isSharedChat, membersChangedItem } from "../sessions/shared-chat.ts";
 import { personalScope, type Session } from "../types.ts";
 import { reportFailureAs } from "../util/errors.ts";
@@ -10,10 +9,7 @@ import type { App, AppDeps, ChatMembers } from "./app-types.ts";
 export function createParticipantMethods(
   deps: AppDeps,
   h: AppHelpers,
-): Pick<
-  App,
-  "sessionParticipants" | "suggestedPeople" | "addSessionParticipants" | "removeSessionParticipant" | "entersSharedChat"
-> {
+): Pick<App, "sessionParticipants" | "suggestedPeople" | "addSessionParticipants" | "removeSessionParticipant"> {
   const invitable = (member: DirectoryMember | undefined): member is DirectoryMember =>
     member?.type === "internal" && deps.identity.isInternal(deps.identity.classify(member.principalId));
 
@@ -164,12 +160,6 @@ export function createParticipantMethods(
       });
       await announce(session, [memberId]);
       return current(session.id, principalId);
-    },
-
-    async entersSharedChat(threadRef) {
-      if (!isWebThread(threadRef)) return false;
-      const session = await deps.sessions.getByThread(threadRef);
-      return !!session && isSharedChat(session);
     },
   };
 }

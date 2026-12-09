@@ -1095,3 +1095,8 @@ test("rotating with a previous secret requires a separate CAPABILITY_SECRET", ()
   assert.throws(() => loadConfig({ CORE_SIGNING_SECRET: "core-new", CAPABILITY_SECRET_PREVIOUS: "x" }), /separate/);
   assert.equal(loadConfig({ ...env, CAPABILITY_SECRET: "cap-new" }).capabilitySecretPrevious, undefined);
 });
+
+test("legacy Claude OAuth rejects invalid settings instead of silently disabling credentials", () => {
+  for (const value of ["", "TRUE", "flase"])
+    assert.throws(() => loadConfig({ ENABLE_LEGACY_CLAUDE_OAUTH: value }), /must be true or false/);
+});
