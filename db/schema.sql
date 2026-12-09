@@ -1549,7 +1549,7 @@ CREATE FUNCTION public.invalidate_session_spend() RETURNS trigger
       WHERE id IS NOT NULL;
      IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND OLD.scope_id IS DISTINCT FROM NEW.scope_id) THEN
        INSERT INTO session_spend_dirty(tenant_id, day)
-       SELECT r.tenant_id, r.created_at / 86400000 FROM session_llm_requests r
+       SELECT DISTINCT r.tenant_id, r.created_at / 86400000 FROM session_llm_requests r
        WHERE r.tenant_id = OLD.tenant_id AND r.session_id = OLD.id AND r.usage_json IS NOT NULL
        ON CONFLICT DO NOTHING;
      END IF;
@@ -6160,3 +6160,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0076-m
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0077-invalidate-scope-spend-days-for-moved-sessions', 'efa7ab0dba2092a82b96b212fa346aa93d5adb8a237700e25c6e9c826d97124a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0078-index-completed-spend-by-scope', '311149ee50f63c6465cf12814012797a09d9d1b36cb81ddcdde1e9dcddb47441');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0079-sync-scope-spend-on-rollup-writes', 'e4b67c0aa9a6e7ea5fe41fe8dafe16b505f9a31eae572cf4880a8db11eec9fb7');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0080-deduplicate-moved-session-spend-days', '6ae3bb3d4f0c18a68a7645ef2dec26a2e9d4000899c33125c92b57746e763fb1');
