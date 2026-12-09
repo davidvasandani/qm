@@ -521,7 +521,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       );
       if (input.runId) {
         deps.turnStream.publish(input.runId, claudeCodeDisplayReply(saved));
-        deps.turnStream.markReplyDone(input.runId);
+        if (deps.turnStream.startOffset(input.runId) === 0) deps.turnStream.markReplyDone(input.runId);
       }
       return saved;
     });

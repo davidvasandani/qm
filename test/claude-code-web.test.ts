@@ -116,7 +116,9 @@ try {
   if (existsSync(process.env.HOME + "/verbose-chat")) {
     for (let i = 0; i < 20; i++) console.log(JSON.stringify({ type: "progress", text: "x".repeat(256 * 1024) }));
   }
-  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : continuing ? "continued reply from CLI" : "reply from CLI"}));
+  const largeReply = existsSync(process.env.HOME + "/long-reply");
+  const result = largeReply ? "x".repeat(201000) : revising ? "revised reply from CLI" : continuing ? "continued reply from CLI" : "reply from CLI";
+  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result}));
 } finally {
   rmdirSync(lock);
 }
@@ -1820,29 +1822,41 @@ try {
       assert.equal(continuedReply.result?.status, "ok");
       assert.equal(continuedReply.result.reply, "continued reply from CLI");
       await built.decisions.saveRule(testTenant, { ...rule, mode: "observe" }, by);
-      const observing = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      holdMeteredObservation = () => {
-        observing.resolve();
-        return release.promise;
-      };
-      subscriptionScreening = true;
-      const priorSpend = await scopeSpend();
-      const observationResponse = await post("alice", { threadRef: claimThread() });
-      const { runId: observingRunId } = (await observationResponse.clone().json()) as { runId: string };
-      const observationRun = waitFor(observationResponse);
-      try {
-        await observing.promise;
-        const visible = await built.app.getRun(observingRunId, "alice");
-        assert.equal(visible?.partial, "reply from CLI");
-        assert.equal(visible?.replyComplete, true);
-        assert.equal(await Promise.race([observationRun.then(() => true), delay(250).then(() => false)]), false);
-      } finally {
-        release.resolve();
-        holdMeteredObservation = undefined;
+      for (const large of [false, true]) {
+        const longReply = join(home, "long-reply");
+        if (large) await writeFile(longReply, "");
+        const observing = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        holdMeteredObservation = () => {
+          observing.resolve();
+          return release.promise;
+        };
+        subscriptionScreening = true;
+        const priorSpend = await scopeSpend();
+        const observationResponse = await post("alice", { threadRef: claimThread() });
+        const { runId: observingRunId } = (await observationResponse.clone().json()) as { runId: string };
+        const observationRun = waitFor(observationResponse);
+        try {
+          await observing.promise;
+          const visible = await built.app.getRun(observingRunId, "alice");
+          if (large) {
+            assert.ok((visible?.partialStartOffset ?? 0) > 0);
+            assert.equal(visible?.replyComplete, undefined);
+          } else {
+            assert.equal(visible?.partial, "reply from CLI");
+            assert.equal(visible?.replyComplete, true);
+          }
+          assert.equal(await Promise.race([observationRun.then(() => true), delay(250).then(() => false)]), false);
+        } finally {
+          release.resolve();
+          holdMeteredObservation = undefined;
+          if (large) await unlink(longReply);
+        }
+        const observed = await observationRun;
+        assert.equal(observed.result?.status, "ok");
+        if (large) assert.equal(observed.result?.reply?.length, 201_000);
+        assert.ok((await scopeSpend()) > priorSpend);
       }
-      assert.equal((await observationRun).result?.status, "ok");
-      assert.ok((await scopeSpend()) > priorSpend);
       await built.decisions.saveRule(testTenant, continueRule, by);
     } finally {
       subscriptionScreening = false;
