@@ -848,3 +848,29 @@ test("a disabled subscription token cannot replace a metered Anthropic credentia
   const denied = await fetch(endpoint, { method: "POST", headers: { "x-admin-actor": "nobody@default-org" } });
   assert.equal(denied.status, 403);
 });
+
+test("deleting an Anthropic credential during classification leaves the gateway eligible", async (t) => {
+  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
+  t.after(() => {
+    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
+    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
+  });
+  const backing = testMap<StoredModelCredential>();
+  await backing.put("anthropic", { provider: "anthropic", secretEnc: "old", updatedAt: 1, updatedBy: "admin" });
+  const credentials = createModelCredentialStore({
+    backing,
+    keyMaterial: "shared-model-key",
+    secrets: () => ({
+      async get() {
+        await backing.put("anthropic", { provider: "anthropic", disabled: true, updatedAt: 2, updatedBy: "admin" });
+        return "sk-ant-api-old";
+      },
+      async put() {
+        return "unused";
+      },
+      async delete() {},
+    }),
+  });
+  assert.deepEqual(await credentials.resolveAnthropicForRoute(), { key: null, preferDirect: false });
+});
