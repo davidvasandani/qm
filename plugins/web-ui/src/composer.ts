@@ -361,6 +361,10 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   let generatedDraft = false;
   const recoveredEphemeralRuns = new Set<string>();
 
+  function carriedDraftKey(): string {
+    return newChatDraftKey(appState.me?.user, ctx.chat.state.scopeId, appState.me?.personalScope);
+  }
+
   function persistDraft(fullLength = false, recoveryIds?: string[]): void {
     if (!ctx.chat.state.threadRef) return;
     if (ctx.chat.state.ephemeral) return;
@@ -373,7 +377,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       recoveryIds,
     );
     if (!generatedDraft && isUnsentNewChat()) {
-      const carried = newChatDraftKey(appState.me?.user);
+      const carried = carriedDraftKey();
       const files = recoveredRefs(composerState.attachments);
       saveDraft(carried, composerState.draft, false, fullLength, files);
       if ((composerState.draft.trim() || files.length) && isRegularDraft(ctx.chat.state.threadRef))
@@ -383,9 +387,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   function clearActiveDraft(): void {
+    if (ctx.chat.state.ephemeral) return;
     if (ctx.chat.state.threadRef) saveDraft(ctx.chat.state.threadRef, "");
-    if (!generatedDraft && !options.prepareSubmit && ctx.chat.state.sessionId === null)
-      clearDraft(newChatDraftKey(appState.me?.user));
+    if (!generatedDraft && !options.prepareSubmit && ctx.chat.state.sessionId === null) clearDraft(carriedDraftKey());
   }
 
   function previousSendKey(): string | undefined {
@@ -407,7 +411,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       return;
     }
     const thread = ctx.chat.state.threadRef;
-    const carried = !generatedDraft && isUnsentNewChat() ? newChatDraftKey(appState.me?.user) : undefined;
+    const carried = !generatedDraft && isUnsentNewChat() ? carriedDraftKey() : undefined;
     persistDraft(true);
     flushDrafts();
     const original = draftRevision(thread);
@@ -2746,7 +2750,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         composerState.attachments = [];
         ctx.chat.drawActiveChat();
       }
-      const carried = newChatDraftKey(appState.me?.user);
+      const carried = carriedDraftKey();
       if (draftSubmission(carried) === token) clearDraft(carried);
       flushDrafts();
     },

@@ -752,3 +752,44 @@ test("switching to a regular chat keeps its draft separate from a carried new-ch
     await h.close();
   }
 });
+
+test("a new chat carries drafts only within its scope and leaves explicit thread drafts intact", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) {
+        const scopeId = new URL(path, "http://test").searchParams.get("scopeId") ?? runtimeConfig.scopeId;
+        return Response.json({ ...runtimeConfig, scopeId });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const project = { scopeId: "group:project-one", name: "One" };
+    const existing = "web:tester:300cac70-f319-4136-911a-587dd6c4ee08";
+    localStorage.setItem(
+      "web-ui:drafts",
+      JSON.stringify([
+        ["__new-chat__:tester", "Personal draft"],
+        [`__scoped-new-chat__:${JSON.stringify(["tester", project.scopeId])}`, "Project draft"],
+        [existing, "Thread draft"],
+      ]),
+    );
+    const conversation = h.visibleConversation();
+    conversation.newChat(project);
+    assert.equal(conversation.composer.state.draft, "Project draft");
+    conversation.newChat({ scopeId: "group:project-two", name: "Two" });
+    assert.equal(conversation.composer.state.draft, "");
+    conversation.newChat(project, existing);
+    assert.equal(conversation.composer.state.draft, "Thread draft");
+    conversation.newChat();
+    assert.equal(conversation.composer.state.draft, "Personal draft");
+  } finally {
+    await h.close();
+  }
+});

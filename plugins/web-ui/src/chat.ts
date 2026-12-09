@@ -241,6 +241,7 @@ import {
   forgottenQueuedRecoveryIds,
   updateQueuedRecovery,
   newChatDraftKey,
+  draftRevision,
   draftSubmission,
   saveDraft,
   storedDraft,
@@ -614,8 +615,8 @@ export function createChatSurface(
     if (ctx.ownsUrl) appState.currentView = "chats";
     renderSidebarTop();
     const user = appState.me?.user ?? "anon";
-    const carriedKey = newChatDraftKey(user);
-    if (carryDraft && !draftSubmission(carriedKey)) {
+    const carriedKey = newChatDraftKey(user, context?.scopeId, appState.me?.personalScope);
+    if (carryDraft && !draftRevision(threadRef) && !draftSubmission(carriedKey)) {
       const carried = storedDraft(carriedKey);
       const carriedFiles = storedDraftAttachments(carriedKey);
       if (carried || carriedFiles.length) {
@@ -863,7 +864,7 @@ export function createChatSurface(
     regularChat = true;
     if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral) {
       markRegularDraft(chatState.threadRef);
-      const carriedKey = newChatDraftKey(appState.me?.user);
+      const carriedKey = newChatDraftKey(appState.me?.user, chatState.scopeId, appState.me?.personalScope);
       const draft = ctx.composer.state.draft;
       if (carryDraft && draft && storedDraft(carriedKey) === draft) markRegularDraft(carriedKey);
     }

@@ -20,7 +20,12 @@ let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function newChatDraftKey(user: string | null | undefined): string {
+export function newChatDraftKey(
+  user: string | null | undefined,
+  scope?: string | null,
+  personalScope?: string,
+): string {
+  if (scope && scope !== personalScope) return `__scoped-new-chat__:${JSON.stringify([user ?? "anon", scope])}`;
   return `__new-chat__:${user ?? "anon"}`;
 }
 
