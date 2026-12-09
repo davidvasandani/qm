@@ -1464,10 +1464,14 @@ export function buildApp(
     const key = model.provider === "openai" ? await modelCredentials.resolve("openai") : null;
     return createMemoryEmbedder(model, key, await modelRoutes.companyGateway(model), overrides.modelCredentialFetch);
   };
-  const resolveModelProviderKeys = async (provider: string, resolvedAnthropic?: Promise<AnthropicRouteCredential>) => {
+  const resolveModelProviderKeys = async (
+    provider: string,
+    resolvedAnthropic?: Promise<AnthropicRouteCredential | undefined>,
+  ) => {
+    const readAnthropic = () =>
+      provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null;
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
-      resolvedAnthropic?.then(({ key }) => key) ??
-        (provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null),
+      resolvedAnthropic ? resolvedAnthropic.then((result) => (result ? result.key : readAnthropic())) : readAnthropic(),
       modelCredentials.resolve("openai"),
       modelCredentials.resolve("openrouter"),
       customProviders.enabled(),
@@ -1525,7 +1529,7 @@ export function buildApp(
   };
   const resolveCompanyProviderKeys = async (
     provider: string,
-    anthropic?: Promise<AnthropicRouteCredential>,
+    anthropic?: Promise<AnthropicRouteCredential | undefined>,
   ): Promise<ProviderKeys> => {
     const [claude, metered, chatgpt] = await Promise.all([
       resolveCompanyClaudeKeys(),

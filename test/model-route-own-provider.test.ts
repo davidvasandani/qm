@@ -81,43 +81,50 @@ test("provider-specific credential resolution preserves its failure without affe
   await assert.rejects(models.route(claude), (error: unknown) => error === unavailable);
 });
 
-test("an Anthropic alias uses the credential resolution result without scanning provider statuses", async () => {
-  for (const [key, preferDirect, billing] of [
-    [null, true, "org_key"],
-    [null, false, "model_gateway"],
-    ["sk-ant-api-metered", true, "org_key"],
-  ] as const) {
-    let reads = 0;
-    let prepared = false;
-    const aliases: Record<string, string> = {};
-    const models = createModelRoutes({
-      modelGateway: {
-        url: "http://gateway.invalid",
-        apiKey: "k",
-        apiKeyHeader: "x-api-key",
-        models: aliases,
-      },
-      async prepareProviderKeys() {
-        await Promise.resolve();
-        aliases[claude] = claude;
-        prepared = true;
-      },
-      async resolveAnthropicForRoute() {
-        assert.equal(prepared, true);
-        reads++;
-        return { key, preferDirect };
-      },
-      async resolveProviderKeys(_provider, anthropic) {
-        const credential = await anthropic;
-        return credential?.key ? { anthropic: credential.key } : {};
-      },
-      ownProviders: async () => assert.fail("routing reread provider statuses"),
-    });
-    await withTenant(TEST_TENANT, async () => {
-      const route = await models.route(claude);
-      assert.equal(route.billing, billing);
-      assert.equal(Boolean(models.servable(route)), Boolean(key) || !preferDirect);
-      assert.equal(reads, 1);
-    });
-  }
-});
+test(
+  "an Anthropic alias resolves in parallel with other keys using one credential result",
+  { timeout: 5_000 },
+  async () => {
+    for (const [key, preferDirect, billing] of [
+      [null, true, "org_key"],
+      [null, false, "model_gateway"],
+      ["sk-ant-api-metered", true, "org_key"],
+    ] as const) {
+      let reads = 0;
+      let prepared = false;
+      const otherKeysStarted = Promise.withResolvers<void>();
+      const aliases: Record<string, string> = {};
+      const models = createModelRoutes({
+        modelGateway: {
+          url: "http://gateway.invalid",
+          apiKey: "k",
+          apiKeyHeader: "x-api-key",
+          models: aliases,
+        },
+        async prepareProviderKeys() {
+          await Promise.resolve();
+          aliases[claude] = claude;
+          prepared = true;
+        },
+        async resolveAnthropicForRoute() {
+          assert.equal(prepared, true);
+          reads++;
+          await otherKeysStarted.promise;
+          return { key, preferDirect };
+        },
+        async resolveProviderKeys(_provider, anthropic) {
+          otherKeysStarted.resolve();
+          const credential = await anthropic;
+          return credential?.key ? { anthropic: credential.key } : {};
+        },
+        ownProviders: async () => assert.fail("routing reread provider statuses"),
+      });
+      await withTenant(TEST_TENANT, async () => {
+        const route = await models.route(claude);
+        assert.equal(route.billing, billing);
+        assert.equal(Boolean(models.servable(route)), Boolean(key) || !preferDirect);
+        assert.equal(reads, 1);
+      });
+    }
+  },
+);
