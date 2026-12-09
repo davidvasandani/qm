@@ -269,6 +269,19 @@ test("ephemeral sessions stay out of listings/search and hard-delete on clear an
     await sessions.claimExpiredEphemeral(cutoff);
     assert.equal(await sessions.wasEphemeralDiscarded(ambientTenant(), orphanRef), false);
 
+    const pendingDiscardRef = `web:${user}:discard-before-withdrawal`;
+    const pendingDiscard = await runs.enqueue({
+      sessionId: pendingDiscardRef,
+      request: {
+        ...enqueued.run.request,
+        conversation: { ...enqueued.run.request.conversation, threadRef: pendingDiscardRef },
+      },
+    });
+    await sessions.recordEphemeralDiscard(ambientTenant(), pendingDiscardRef);
+    assert.equal((await runs.get(pendingDiscard.run.id))?.status, "pending");
+    assert.equal(await app.purgeExpiredEphemeralSessions(0), 0);
+    assert.equal(await runs.get(pendingDiscard.run.id), null);
+
     const backlogRef = `web:${user}:discarded-run-backlog`;
     await sessions.recordEphemeralDiscard(ambientTenant(), backlogRef);
     await pool.query(

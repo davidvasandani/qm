@@ -677,7 +677,15 @@ export async function deleteEphemeralSession(threadRef: string, keepalive = fals
     void webFetch(withBase(path), { method: "DELETE", keepalive: true }).catch(() => {});
     return;
   }
-  await api<{ deleted?: boolean }>(path, { method: "DELETE" });
+  const remove = () => api<{ deleted: boolean; reason?: string }>(path, { method: "DELETE" });
+  let result = await remove();
+  if (!result.deleted && result.reason === "in_flight") result = await remove();
+  if (!result.deleted)
+    throw new Error(
+      result.reason === "in_flight"
+        ? "Hidden Chat is still stopping. QM will continue cleanup."
+        : "Could not confirm Hidden Chat deletion.",
+    );
 }
 
 export interface ActiveRun {

@@ -484,7 +484,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             await db.forTenant(tenant).q(
               `WITH removed AS (
                  DELETE FROM runs r USING ephemeral_chat_discards d
-                 WHERE r.tenant_id = $1 AND r.id = ANY($2::text[]) AND r.status IN ('done', 'failed')
+                 WHERE r.tenant_id = $1 AND r.id = ANY($2::text[]) AND r.status IN ('pending', 'done', 'failed')
                    AND r.request::jsonb->>'ephemeral' = 'true'
                    AND d.tenant_id = r.tenant_id AND d.thread_ref = r.session_id
                  RETURNING r.tenant_id, r.id

@@ -146,6 +146,7 @@ test("queued Hidden Chat sends stop before submission or confirm discard after a
   const thread = "web:tester:queued-hidden";
   const requests: [string, string | undefined][] = [];
   let detached = true;
+  let deletes = 0;
   const admitted = Promise.withResolvers<Response>();
   const posted = Promise.withResolvers<void>();
   globalThis.fetch = (async (input, init) => {
@@ -154,7 +155,7 @@ test("queued Hidden Chat sends stop before submission or confirm discard after a
       posted.resolve();
       return admitted.promise;
     }
-    return Response.json({ deleted: true });
+    return Response.json(++deletes === 1 ? { deleted: false, reason: "in_flight" } : { deleted: true });
   }) as typeof fetch;
   const queue = () =>
     queueTurn(thread, "secret follow-up", undefined, () => ({
@@ -171,7 +172,7 @@ test("queued Hidden Chat sends stop before submission or confirm discard after a
   await assert.rejects(sending, { name: "AbortError" });
   assert.deepEqual(
     requests.map(([, method]) => method),
-    ["POST", "DELETE"],
+    ["POST", "DELETE", "DELETE"],
   );
   assert.match(requests[1]![0], /ephemeral.*queued-hidden/);
 });
