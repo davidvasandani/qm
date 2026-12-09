@@ -2616,6 +2616,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     stageGeneratedDraft: (text) => {
       generatedDraft = true;
       composerState.draft = text;
+      composerState.attachments = [];
       persistDraft();
       ctx.chat.drawActiveChat();
     },
@@ -2623,21 +2624,20 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
       composerState.attachments = refs.map(recoveredAttachment);
     },
     restoreQueuedSend: (texts, refs, reason, routeChanged) => {
+      const { kept, note } = mergeStagedAttachments(composerState.attachments, refs.map(recoveredAttachment));
+      if (note) return false;
       const draft = composerState.draft;
       const included = `\n${draft}\n`;
       const missing = texts.filter((text) => !included.includes(`\n${text}\n`));
-      composerState.draft = [...new Set(missing), draft].filter(Boolean).join("\n");
-      const { kept, note } = mergeStagedAttachments(refs.map(recoveredAttachment), composerState.attachments);
+      composerState.draft = [draft, ...new Set(missing)].filter(Boolean).join("\n");
       composerState.attachments = kept;
-      composerState.error = combineNote(reason, note);
+      composerState.error = reason;
       persistDraft(true);
       if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
       ctx.chat.drawActiveChat();
       const thread = ctx.chat.state.threadRef;
       return (
-        !thread ||
-        ctx.chat.state.ephemeral ||
-        (!note && draftFullyPersisted(thread, composerState.draft, recoveredRefs(kept)))
+        !thread || ctx.chat.state.ephemeral || draftFullyPersisted(thread, composerState.draft, recoveredRefs(kept))
       );
     },
     restageAttachments,

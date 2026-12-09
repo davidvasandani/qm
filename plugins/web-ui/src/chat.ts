@@ -1340,15 +1340,18 @@ export function createChatSurface(
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
     const tracked = new Set(trackedQueueIds(threadRef));
     const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
-    const saved =
-      !recovered.length ||
-      ctx.composer.restoreQueuedSend(
-        recovered.map((run) => run.text),
-        recovered.flatMap((run) => run.attachments ?? []),
-        [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
-        recovered.some((run) => run.routeChanged),
-      );
-    const unsaved = new Set(saved ? [] : recovered.map(({ id }) => id));
+    const unsaved = new Set<string>();
+    for (const draft of recovered) {
+      if (
+        !ctx.composer.restoreQueuedSend(
+          draft.text ? [draft.text] : [],
+          draft.attachments ?? [],
+          draft.reason ?? "A queued message was not sent.",
+          draft.routeChanged,
+        )
+      )
+        unsaved.add(draft.id);
+    }
     if (
       !chatState.ephemeral &&
       (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")
