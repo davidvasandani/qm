@@ -573,7 +573,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         throw new NonRetryableTurnError("swarm service unavailable");
       const swarmBinding = await deps.swarms?.binding(tenant, input);
       const swarmEntryProvenance = input.swarm ? { origin: "automation", swarm: input.swarm } : {};
-      await deps.refreshModels?.();
       input = await scopeTeamsToTurn(tenant, input, deps, external);
       const webSession = isWebThread(input.conversation.threadRef)
         ? await deps.sessions.getByThread(input.conversation.threadRef)
@@ -770,6 +769,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           refusalKind: "claude_code_route_changed",
           reason: "This chat’s model changed. Review the current model before sending again.",
         };
+      if (!claudeCode && !claudeCodeDeclined) await deps.refreshModels?.();
       const admissionRefusal = await admitAudienceAndBudget(
         tenant,
         deps,

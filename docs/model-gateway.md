@@ -122,6 +122,8 @@ IDs above preserve routing, authorization, pricing, and saved selections.
 
 A single-process deployment can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together. QM serializes Claude Code replies across browser chats.
 
+During a rolling upgrade from a version without route pins, deploy the new core with Claude Code disabled. Enable the profile variables only after all older core workers have drained. Older workers cannot enforce a Claude Code pin when choosing a model.
+
 | Variable             | Value                                                                   |
 | -------------------- | ----------------------------------------------------------------------- |
 | `CLAUDE_CODE_BIN`    | Absolute path to the official `claude` executable                       |
