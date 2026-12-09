@@ -364,7 +364,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   }
 
   let generatedDraft = false;
-  const recoveredEphemeralRuns = new Set<string>();
+  const recoveredRuns = new Set<string>();
 
   function carriedDraftKey(): string {
     return newChatDraftKey(appState.me?.user, ctx.chat.state.scopeId, appState.me?.personalScope);
@@ -523,7 +523,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   function resetComposer(restoreGenerated = false): void {
     generatedDraft = restoreGenerated;
-    recoveredEphemeralRuns.clear();
+    recoveredRuns.clear();
     composerState.draft = "";
     composerState.attachments = [];
     composerState.pasteView = null;
@@ -2296,6 +2296,54 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     saveDraft(threadRef, restored, current ? isGeneratedDraft(threadRef) : generated, fullLength, refs);
   }
 
+  function restoreQueuedSend(
+    runId: string,
+    text: string,
+    attachments: Attachment[],
+    reason: string,
+    routeChanged: boolean | undefined,
+    source: { token?: string; generated?: boolean },
+  ): boolean {
+    const thread = ctx.chat.state.threadRef;
+    const ephemeral = ctx.chat.state.ephemeral;
+    const stored = thread && !ephemeral ? storedRecoveredDraftIds(thread) : [];
+    const ids = new Set([...stored, ...recoveredRuns]);
+    if (!ids.has(runId)) {
+      const { kept, note } = mergeStagedAttachments(composerState.attachments, attachments);
+      if (note) {
+        composerState.error = "A refused message has files waiting. Make room in this draft to recover them.";
+        ctx.chat.drawActiveChat();
+        return false;
+      }
+      const current = composerState.draft;
+      if (source.generated !== undefined) {
+        composerState.draft = !current.trim() || current.trim() === text ? text : `${text}\n${current}`;
+        generatedDraft = source.generated;
+      } else {
+        const retained = !ephemeral && thread && source.token && draftSubmission(thread) === source.token;
+        const restored = retained ? storedDraft(thread) : text;
+        if (!retained || current !== restored) composerState.draft = [current, restored].filter(Boolean).join("\n");
+      }
+      composerState.attachments = kept;
+      ids.add(runId);
+      recoveredRuns.add(runId);
+    }
+    const recoveredIds = [...ids];
+    composerState.error = reason;
+    persistDraft(true, recoveredIds);
+    if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
+    ctx.chat.drawActiveChat();
+    if (!thread || ephemeral) return true;
+    const saved = draftFullyPersisted(
+      thread,
+      composerState.draft,
+      recoveredRefs(composerState.attachments),
+      recoveredIds,
+    );
+    if (saved) recoveredRuns.clear();
+    return saved;
+  }
+
   function restoreBlockedSend(
     agent: Agent,
     sentFromThread: string | null,
@@ -2319,8 +2367,18 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     ctx.chat.state.pendingSend = null;
     if (ctx.chat.state.threadRef && ctx.chat.state.sessionId === null) dropPendingSession(ctx.chat.state.threadRef);
     renderList();
-    if (last.sendBlocked === "claude_code_route_changed") void ctx.chat.refreshClaudeCodeRoute(true, true);
+    const routeChanged = last.sendBlocked === "claude_code_route_changed";
     const retryable = last.recoveredAttachments?.map(recoveredAttachment) ?? attachments;
+    if (sentFromThread && last.runId && last.sendBlocked.startsWith("claude_code_")) {
+      if (
+        restoreQueuedSend(last.runId, text, retryable, last.errorMessage || PENDING_APPROVAL_REASON, routeChanged, {
+          generated: wasGenerated,
+        })
+      )
+        updateQueuedRecovery(sentFromThread, [], [last.runId]);
+      return;
+    }
+    if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
     const { kept, note } = mergeStagedAttachments(composerState.attachments, retryable);
     if (note && sentFromThread && last.runId && queuedRecoveryIds(sentFromThread).includes(last.runId)) {
       composerState.error = "A refused message has files waiting. Make room in this draft to recover them.";
@@ -2333,13 +2391,6 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     composerState.error = combineNote(last.errorMessage || PENDING_APPROVAL_REASON, note);
     generatedDraft = wasGenerated;
     persistDraft(preserveFullDraft);
-    if (
-      sentFromThread &&
-      last.runId &&
-      last.sendBlocked.startsWith("claude_code_") &&
-      draftFullyPersisted(sentFromThread, composerState.draft, recoveredRefs(composerState.attachments))
-    )
-      updateQueuedRecovery(sentFromThread, [], [last.runId]);
     ctx.chat.drawActiveChat(agent);
   }
 
@@ -2725,35 +2776,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     loadRecoveredAttachments: (refs) => {
       composerState.attachments = refs.map(recoveredAttachment);
     },
-    restoreQueuedSend: (runId, text, refs, reason, routeChanged, token) => {
-      const thread = ctx.chat.state.threadRef;
-      const ephemeral = ctx.chat.state.ephemeral;
-      const ids = ephemeral ? [...recoveredEphemeralRuns] : storedRecoveredDraftIds(thread ?? "");
-      if (!ids.includes(runId)) {
-        const { kept, note } = mergeStagedAttachments(composerState.attachments, refs.map(recoveredAttachment));
-        if (note) {
-          composerState.error = "A refused message has files waiting. Make room in this draft to recover them.";
-          ctx.chat.drawActiveChat();
-          return false;
-        }
-        const retained = !ephemeral && thread && token && draftSubmission(thread) === token;
-        const restored = retained ? storedDraft(thread) : text;
-        if (!retained || composerState.draft !== restored)
-          composerState.draft = [composerState.draft, restored].filter(Boolean).join("\n");
-        composerState.attachments = kept;
-        ids.push(runId);
-        if (ephemeral) recoveredEphemeralRuns.add(runId);
-      }
-      composerState.error = reason;
-      persistDraft(true, ids);
-      if (routeChanged) void ctx.chat.refreshClaudeCodeRoute(true, true);
-      ctx.chat.drawActiveChat();
-      return (
-        !thread ||
-        ephemeral ||
-        draftFullyPersisted(thread, composerState.draft, recoveredRefs(composerState.attachments), ids)
-      );
-    },
+    restoreQueuedSend: (runId, text, refs, reason, routeChanged, token) =>
+      restoreQueuedSend(runId, text, refs.map(recoveredAttachment), reason, routeChanged, { token }),
     restoreUnmatchedSend: (token, expired) => {
       const thread = ctx.chat.state.threadRef;
       if (!thread || ctx.chat.state.ephemeral) return;

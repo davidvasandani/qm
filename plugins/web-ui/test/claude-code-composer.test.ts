@@ -1157,6 +1157,83 @@ test("an expired unmatched submission restores the draft and retires the recover
   }
 });
 
+test("a refused active send is restored once when draft storage is full", async (t) => {
+  const runId = "12615b97-3383-42a7-85fc-e26381b1ebf4";
+  const text = "Recover this prompt once";
+  const reason = "Claude Code could not start.";
+  const finish = Promise.withResolvers<Response>();
+  let full = false;
+  let pollRecovery = false;
+  let recoveryPolls = 0;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return Response.json({ runId, status: "queued" });
+      if (path === `/api/runs/${runId}/events`) return new Response(null, { status: 404 });
+      if (path === `/api/runs/${runId}`) return finish.promise;
+      if (path.startsWith("/api/runs/active?") && pollRecovery && path.includes(runId)) {
+        recoveryPolls++;
+        return Response.json({
+          runId: null,
+          run: null,
+          recovery: { drafts: [{ id: runId, text, reason }], settled: [runId], missing: [] },
+        });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    await settle(() => conversation.state.claudeCodeRoute === "claude-code");
+    const storage = Object.getPrototypeOf(localStorage) as Storage;
+    const setItem = storage.setItem;
+    t.mock.method(storage, "setItem", function (this: Storage, key: string, value: string) {
+      if (full && key === "web-ui:drafts") throw new DOMException("Storage is full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    const sending = conversation.composer.submit(text);
+    const tracked = () => (localStorage.getItem("web-ui:queued-run-recovery") ?? "").includes(runId);
+    await settle(tracked);
+    assert.ok(tracked());
+    full = true;
+    finish.resolve(
+      Response.json({ status: "done", result: { status: "refused", refusalKind: "claude_code_unsent", reason } }),
+    );
+    await sending;
+    assert.equal(conversation.composer.state.draft, text);
+    assert.ok(tracked());
+
+    pollRecovery = true;
+    conversation.catchUp();
+    await settle(() => recoveryPolls > 0);
+    assert.ok(recoveryPolls > 0);
+    await settle(() => conversation.composer.state.error === reason);
+    assert.equal(conversation.composer.state.draft, text);
+    assert.ok(tracked());
+
+    full = false;
+    conversation.catchUp();
+    await settle(() => !tracked());
+    assert.ok(!tracked());
+    assert.equal(conversation.composer.state.draft, text);
+    const drafts = JSON.parse(localStorage.getItem("web-ui:drafts") ?? "[]") as Array<unknown[]>;
+    const saved = drafts.find(([key]) => key === conversation.state.threadRef);
+    assert.equal(saved?.[1], text);
+    assert.deepEqual(saved?.[5], [runId]);
+  } finally {
+    full = false;
+    finish.resolve(Response.json({ status: "done", result: { status: "silent" } }));
+    await h.close();
+  }
+});
+
 test("a queued steer retains its recovery token after acknowledgement", async () => {
   const running = "eef1c066-f5bc-4b2c-ac5a-e4a2dda534f9";
   const steerTs = "1712345.1";
