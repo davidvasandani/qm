@@ -386,8 +386,9 @@ export function createPostgresRunStore(
                       sourceAssistantEntrySeq: Number(saved.seq),
                       ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
                     }),
-                ).catch(reportFailureAs("Claude Code saved reply recovery", false))
+                ).catch(reportFailureAs("Claude Code saved reply recovery will retry", "retry" as const))
               : false;
+            if (recovered === "retry") return;
             if (!recovered)
               await runs.complete(fencedRun.id, fenceToken, {
                 status: "refused",

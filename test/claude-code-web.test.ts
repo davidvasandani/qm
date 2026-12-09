@@ -542,6 +542,20 @@ try {
   const lateFirstSend = await post("alice", { threadRef: discardedBeforeSend, ephemeral: true });
   assert.equal(lateFirstSend.status, 403);
   assert.match(await lateFirstSend.text(), /Hidden Chat was discarded/);
+  await built.sessions.getOrCreateByThread(discardedBeforeSend, "dm", personalScope("alice"), undefined, "web");
+  const regularReplay = await built.app.turn(
+    {
+      actor: { externalId: "alice" },
+      conversation: { kind: "dm", threadRef: discardedBeforeSend },
+      origin: { kind: "human" },
+      surface: "web",
+      async: true,
+      text: "regular steer after a discard marker",
+    },
+    { signalDedupKey: `regular-steer:${randomUUID()}`, tenant: testTenant },
+  );
+  assert.equal(regularReplay.status, "queued", JSON.stringify(regularReplay));
+  if (regularReplay.runId) await built.runs.withdraw(regularReplay.runId);
   const queuedHidden = `web:alice:${randomUUID()}`;
   const hiddenSend = await post("alice", { threadRef: queuedHidden, ephemeral: true });
   assert.equal(hiddenSend.status, 202);

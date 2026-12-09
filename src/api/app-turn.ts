@@ -718,10 +718,15 @@ export function createTurnMethods(
           (request.ephemeral || replay) && enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
-                async () =>
-                  (await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef))
-                    ? (false as const)
-                    : enqueue(),
+                async () => {
+                  if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef)))
+                    return enqueue();
+                  if (replay && !request.ephemeral) {
+                    const current = await deps.sessions.getByThread(conversation.threadRef);
+                    if (current && !current.ephemeral) return enqueue();
+                  }
+                  return false as const;
+                },
               )
             : await enqueue();
         if (!queued || (queued.deduped && queued.run.sessionId !== conversation.threadRef)) return queued;
@@ -1081,10 +1086,13 @@ export function createTurnMethods(
         if (!own.runId) return { accepted: false, reason: own.reason ?? own.status };
         return own.steered ? { accepted: true } : { accepted: true, queuedRunId: own.runId };
       }
+      const steerRequest = signal.request ?? (viewer ? await viewerSteerRequest(run, viewer, signal.text ?? "") : null);
       const outbound = {
         ...signal,
         ts: signal.ts ?? freshSteerTs(),
-        ...(!signal.request && viewer ? { request: await viewerSteerRequest(run, viewer, signal.text ?? "") } : {}),
+        ...(steerRequest
+          ? { request: { ...steerRequest, ...(run.request.ephemeral ? { ephemeral: true } : {}) } }
+          : {}),
       };
       const steered = await steerRun(run, outbound, signal.queuedRunId);
       if (!steered.sent) {
