@@ -186,7 +186,11 @@ test("runHook: highest-probability option decides; observe rules never act; erro
   assert.equal(failClosed.decisive?.action, "block");
 });
 
-const ask = (backend: ReturnType<typeof createDecisionBackend>, model: { provider: string; model: string }) =>
+const ask = (
+  backend: ReturnType<typeof createDecisionBackend>,
+  model: { provider: string; model: string },
+  recordGatewayUsage?: (tokens: number) => Promise<void>,
+) =>
   backend
     .choose({
       tenant,
@@ -194,6 +198,7 @@ const ask = (backend: ReturnType<typeof createDecisionBackend>, model: { provide
       state: "s",
       model,
       signal: new AbortController().signal,
+      recordGatewayUsage,
     })
     .then(({ decision }) => {
       if (decision instanceof Error) throw decision;
@@ -222,8 +227,9 @@ test("providers name a protocol, and a custom endpoint needs an org credential",
   );
 });
 
-test("gateway provider sends the native typesafe body to the model gateway", async () => {
+test("gateway provider sends the native typesafe body and records gateway decision tokens", async () => {
   const { calls, fetchImpl } = capture({
+    usage: { prompt_tokens: 125 },
     choices: [
       {
         message: {
@@ -239,10 +245,16 @@ test("gateway provider sends the native typesafe body to the model gateway", asy
     fetch: fetchImpl,
   });
   const context = { sessionId: "session-1", actorId: "U1", scopeId: "channel:C1", origin: "cron" as const };
+  const chargedTokens: number[] = [];
   assert.deepEqual(
-    await withModelRequestContext(context, () => ask(backend, { provider: "gw", model: "example/decision-model" })),
+    await withModelRequestContext(context, () =>
+      ask(backend, { provider: "gw", model: "example/decision-model" }, async (tokens) => {
+        chargedTokens.push(tokens);
+      }),
+    ),
     { yes: 0.8, no: 0.2 },
   );
+  assert.deepEqual(chargedTokens, [125]);
   assert.equal(calls[0]!.url, "http://gateway:8080/chat/completions");
   assert.deepEqual(calls[0]!.headers, {
     "content-type": "application/json",

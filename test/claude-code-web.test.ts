@@ -134,6 +134,7 @@ try {
   const signingSecret = "claude-code-web-signing-secret-0123456";
   let claimRuns = true;
   let checks = 0;
+  const decisionProviders: string[] = [];
   const config = testConfig({
     anthropicApiKey: undefined,
     signingSecret,
@@ -153,9 +154,13 @@ try {
     },
     canClaimRuns: () => claimRuns,
     decisionBackend: {
-      async choose() {
+      async choose({ model, questions, recordGatewayUsage }) {
+        decisionProviders.push(model.provider);
         const retry = checks++ === 0;
-        return { "cli-reply-check": { revise: retry ? 1 : 0, keep: retry ? 0 : 1 } };
+        if (model.provider === "gw") await recordGatewayUsage?.(1_000);
+        return Object.fromEntries(
+          Object.keys(questions).map((id) => [id, { revise: retry ? 1 : 0, keep: retry ? 0 : 1 }]),
+        );
       },
     },
   });
@@ -1455,14 +1460,21 @@ try {
     await built.decisions.saveProvider(
       testTenant,
       {
-        id: "gw",
+        id: "external",
         protocol: "chat-completions",
         baseUrl: "https://decision.test/v1",
         credential: "decision-test-key",
       },
       by,
     );
-    await built.decisions.saveRule(testTenant, { ...rule, mode: "enforce" }, by);
+    const externalRule = { ...rule, id: "external-reply-check", model: { ...rule.model, provider: "external" } };
+    await built.decisions.saveRule(testTenant, { ...externalRule, mode: "observe" }, by);
+    const beforeObserve = decisionProviders.length;
+    const observation = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(observation.result?.status, "ok");
+    for (let i = 0; i < 50 && decisionProviders.length === beforeObserve; i++) await delay(20);
+    assert.deepEqual(decisionProviders.slice(beforeObserve), ["external"]);
+    await built.decisions.saveRule(testTenant, { ...externalRule, mode: "enforce" }, by);
     const before = checks;
     const externalCheck = await post("alice", { threadRef: claimThread() }).then(waitFor);
     assert.equal(externalCheck.result?.status, "ok");

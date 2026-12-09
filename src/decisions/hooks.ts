@@ -1,3 +1,4 @@
+import type { RecordGatewayDecisionUsage } from "./decisions.ts";
 import { marked } from "marked";
 import type { ReplyVerdict } from "../agent/agent.ts";
 import type { AuditLog } from "../audit/audit-log.ts";
@@ -99,6 +100,7 @@ export interface DecisionTurn {
   sessionId?: string;
   runId?: string;
   cancel?: AbortSignal;
+  recordGatewayUsage?: RecordGatewayDecisionUsage;
 }
 
 export function auditDecision(audit: AuditLog, hook: DecisionHook, result: DecisionResult, turn: DecisionTurn): void {
@@ -139,7 +141,7 @@ export function createDecisionHooks(
         active = rules.filter((r) => !hasWildcardPersona(r));
       }
     }
-    const { results } = await runHook(turn.tenant, active, hook, state, backend, signal);
+    const { results } = await runHook(turn.tenant, active, hook, state, backend, signal, turn.recordGatewayUsage);
     results.push(...failed);
     for (const result of results) auditDecision(audit, hook, result, turn);
     const confidence = (r: DecisionResult) => (r.error ? -1 : (r.probabilities[r.option] ?? 0));

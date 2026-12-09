@@ -1,3 +1,4 @@
+import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
@@ -263,6 +264,11 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             sessionId: session.id,
             runId: input.runId,
             cancel: signal,
+            ...(deps.budget
+              ? {
+                  recordGatewayUsage: (tokens: number) => deps.budget!.record(tenant, actorId, estimateCostUsd(tokens)),
+                }
+              : {}),
           },
         }),
       signal,
@@ -364,10 +370,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     }
     if (replyCheck && !replyCheck.enforce)
       void withAbort(async () => {
-        if (await replyCheckWithinBudget()) {
-          signal.throwIfAborted();
-          await replyCheck.check(reply);
-        }
+        const allowMetered = await replyCheckWithinBudget();
+        signal.throwIfAborted();
+        await replyCheck.check(reply, allowMetered);
       }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
     const historyNotice = [
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",

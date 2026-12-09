@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { asError, type DecisionBackend, type DecisionProvider, type DecisionQuestion } from "./decisions.ts";
 import { modelGatewayHeaders, type ModelGatewayTransportConfig } from "../model/provider-endpoints.ts";
 import { publicFetch, type AddressFetch } from "../util/network.ts";
+import { countTokens } from "../util/tokens.ts";
 import type { Tenant } from "../tenants/context.ts";
 
 const MAX_RESPONSE_BYTES = 1_000_000;
@@ -171,7 +172,7 @@ export function createDecisionBackend(opts: {
     return { base: provider.baseUrl, auth: rec.headers, send: opts.fetch ?? publicFetch };
   };
   return {
-    async choose({ tenant, questions, state, model, signal }) {
+    async choose({ tenant, questions, state, model, signal, recordGatewayUsage }) {
       signal.throwIfAborted();
       const aborted = new Promise<never>((_, reject) =>
         signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true }),
@@ -186,7 +187,17 @@ export function createDecisionBackend(opts: {
       const wire = PROTOCOLS[provider.protocol];
       const url = new URL(base);
       url.pathname = posix.join(url.pathname, wire.path);
-      const body = await postJson(send, url.toString(), auth, wire.request(model.model, questions, state), signal);
+      const request = wire.request(model.model, questions, state);
+      const body = await postJson(send, url.toString(), auth, request, signal);
+      if (!provider.baseUrl && recordGatewayUsage) {
+        const usage = body.usage as { prompt_tokens?: unknown; input_tokens?: unknown } | undefined;
+        const tokens = usage?.prompt_tokens ?? usage?.input_tokens;
+        await recordGatewayUsage(
+          typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0
+            ? tokens
+            : countTokens(JSON.stringify(request)),
+        );
+      }
       const answers = wire.answers(body);
       return Object.fromEntries(
         keys.map((k) => {
