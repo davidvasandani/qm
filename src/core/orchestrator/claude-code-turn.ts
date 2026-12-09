@@ -1,3 +1,4 @@
+import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
@@ -117,6 +118,11 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     storedSession ?? (await deps.sessions.getOrCreateByThread(threadRef, "dm", scopeId, undefined, "web", sessionMode));
   const whilePrivate = <T>(fn: () => Promise<T>) =>
     withPrivateClaudeCodeSession(deps, tenant.id, session.id, scopeId, actorId, signal, fn);
+  const writer: SessionWriter = {
+    sessionId: session.id,
+    ...(input.runId ? { turnId: input.runId } : {}),
+    ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+  };
   let userSaved = !!priorUser;
   try {
     if (!(await whilePrivate(async () => true))) {
@@ -127,11 +133,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "Claude Code requires a private personal chat.",
       };
     }
-    const writer: SessionWriter = {
-      sessionId: session.id,
-      ...(input.runId ? { turnId: input.runId } : {}),
-      ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
-    };
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
     const standingGuidance = await guidance();
@@ -350,7 +351,19 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (!signal.aborted && !(error instanceof ClaudeCodeError)) throw error;
     audit({ action: "model.claude-code", resource: session.id, status: "refused" });
     if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
-    if (input.cancel?.aborted) return { status: "silent", sessionId: session.id, stopped: true };
+    if (input.cancel?.aborted) {
+      if (userSaved)
+        await withPrivateClaudeCodeSession(
+          deps,
+          tenant.id,
+          session.id,
+          scopeId,
+          actorId,
+          input.shutdown ?? new AbortController().signal,
+          () => deps.sessions.append(writer, { kind: "Stop", body: { reason: USER_STOP } }),
+        ).catch(swallowAs("Claude Code: record user stop", null));
+      return { status: "silent", sessionId: session.id, stopped: true };
+    }
     return {
       status: "refused",
       sessionId: session.id,

@@ -733,6 +733,8 @@ try {
     assert.equal((await post("alice", { kind: "abort" }, `/api/runs/${runId}/signal`)).status, 200);
     const stopped = await built.runs.waitFor(runId, 20_000);
     assert.equal(stopped.result?.stopped, true);
+    const stoppedItems = await built.sessions.getItems(stopped.result!.sessionId!, { turnId: runId });
+    assert.ok(stoppedItems.some((item) => item.kind === "Stop"));
   } finally {
     await unlink(pauseFile);
     await rm(join(home, "chat-active"), { recursive: true, force: true });

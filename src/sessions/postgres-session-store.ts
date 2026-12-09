@@ -352,11 +352,12 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                  UPDATE runs SET status = 'done', finished_at = $3,
                    result = jsonb_strip_nulls(jsonb_build_object(
                      'status', 'refused',
-                     'refusalKind', CASE WHEN NOT qm_run_saved_chat_input(runs) THEN 'claude_code_route_changed' END,
+                     'refusalKind', CASE WHEN request::jsonb->'approval' IS NULL AND NOT qm_run_saved_chat_input(runs) THEN 'claude_code_route_changed' END,
                      'reason', 'This chat is shared. Start a personal chat to send using Claude Code.'
                    ))::text
                  WHERE tenant_id = $1 AND session_id = ANY($2::text[]) AND status = 'pending'
-                   AND request::jsonb->>'model' = 'claude-code' AND request::jsonb->'approval' IS NULL
+                   AND (request::jsonb->>'model' = 'claude-code' OR
+                     (request::jsonb->>'model' = 'claude-code:auto' AND request::jsonb->'approval' IS NOT NULL))
                  RETURNING *
                )
                SELECT refused.*, pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)

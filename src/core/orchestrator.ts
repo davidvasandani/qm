@@ -711,6 +711,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           : [];
       const priorClaudeUser = priorClaudeItems.find(isUserItem);
       const priorClaudeReply = priorClaudeItems.find(isAgentReply);
+      if (storedSession && priorClaudeItems.some((item) => item.kind === "Stop"))
+        return { status: "silent", sessionId: storedSession.id, stopped: true };
       if (storedSession && priorClaudeReply?.text) {
         const recoverySignal = AbortSignal.any(
           [input.cancel, input.shutdown].filter((value): value is AbortSignal => !!value),
