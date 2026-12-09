@@ -722,21 +722,27 @@ export function createTurnMethods(
           ...(dedupKey ? { dedupKey } : {}),
         });
       const enqueueTenant = options.tenant;
+      const existingSessionId = options.existingSessionId ?? access.existingSessionId;
       const enqueued = await withCurrentProjectRoster(async () => {
         const queued =
-          (access.guardSessionDeletion || request.ephemeral || request.approval || replay) && enqueueTenant
+          (options.existingSessionId ||
+            access.guardSessionDeletion ||
+            request.ephemeral ||
+            request.approval ||
+            replay) &&
+          enqueueTenant
             ? await deps.advisoryLock.withLock(
                 ephemeralDiscardLockKey(enqueueTenant.id, conversation.threadRef),
                 async () => {
-                  if (access.existingSessionId) {
+                  if (existingSessionId) {
                     const current = await deps.sessions.getByThread(conversation.threadRef);
-                    if (current?.id !== access.existingSessionId) return "conversation_deleted" as const;
+                    if (current?.id !== existingSessionId) return "conversation_deleted" as const;
                   }
                   if (!request.ephemeral && !request.approval && !replay) return enqueue();
                   if (!(await deps.sessions.wasEphemeralDiscarded(enqueueTenant, conversation.threadRef))) {
                     if (
                       options.reserveEphemeral &&
-                      !access.existingSessionId &&
+                      !existingSessionId &&
                       !(await deps.sessions.hasEphemeralAdmission(
                         enqueueTenant,
                         conversation.threadRef,

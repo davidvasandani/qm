@@ -663,12 +663,18 @@ export interface TurnOptions {
   channelName?: string | null;
   ephemeral?: boolean;
   discardIfDetached?: () => boolean;
-  reserveEphemeral?: () => Promise<void>;
+  reserveEphemeral?: () => Promise<boolean>;
   declinePendingApprovals?: boolean;
 }
 
-export async function reserveEphemeralSession(threadRef: string): Promise<void> {
-  await api("/api/ephemeral", { method: "POST", body: JSON.stringify({ threadRef }) });
+export async function reserveEphemeralSession(threadRef: string): Promise<boolean> {
+  try {
+    await api("/api/ephemeral", { method: "POST", body: JSON.stringify({ threadRef }) });
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return false;
+    throw error;
+  }
 }
 
 export async function deleteEphemeralSession(threadRef: string, keepalive = false): Promise<void> {
@@ -1230,7 +1236,7 @@ export async function activeRunForThread(
   threadRef: string,
   recover: readonly string[] = [],
   hidden = false,
-): Promise<ActiveRun & { laterRecovery?: Array<Promise<RunRecovery | undefined>> }> {
+): Promise<ActiveRun & { laterRecovery?: AsyncIterable<RunRecovery | undefined> }> {
   const batchSize = 120;
   const lookup = (ids: readonly string[], recoverOnly = false) => {
     const q = new URLSearchParams({ threadRef });
@@ -1242,13 +1248,12 @@ export async function activeRunForThread(
     });
   };
   const r = await lookup(recover.slice(0, batchSize));
-  const laterRecovery: Array<Promise<RunRecovery | undefined>> = [];
-  for (let start = batchSize; start < recover.length; start += batchSize) {
-    laterRecovery.push(
-      lookup(recover.slice(start, start + batchSize), true)
+  async function* recoverLater(): AsyncGenerator<RunRecovery | undefined> {
+    for (let start = batchSize; start < recover.length; start += batchSize) {
+      yield await lookup(recover.slice(start, start + batchSize), true)
         .then(({ recovery }) => recovery)
-        .catch(swallowAs("web-ui: recover queued run batch", undefined)),
-    );
+        .catch(swallowAs("web-ui: recover queued run batch", undefined));
+    }
   }
   if (!hidden) {
     void pruneInactiveQueuedRecovery(threadRef, async (thread, ids) => {
@@ -1261,7 +1266,12 @@ export async function activeRunForThread(
     }).catch((error: unknown) => swallow("web-ui: check inactive queued sends", error));
   }
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
-  return { ...live, queued: r.queued ?? [], recovery: r.recovery, ...(laterRecovery.length ? { laterRecovery } : {}) };
+  return {
+    ...live,
+    queued: r.queued ?? [],
+    recovery: r.recovery,
+    ...(recover.length > batchSize ? { laterRecovery: recoverLater() } : {}),
+  };
 }
 
 export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
@@ -1278,14 +1288,12 @@ async function submitChatTurn<T extends { runId?: string }>(
   turn: ReturnType<typeof turnRequestBody> & { midTurn: "steer" | "queue" },
 ): Promise<T> {
   if (options.discardIfDetached?.()) throw new DOMException("Hidden Chat was discarded.", "AbortError");
-  if (options.reserveEphemeral) {
-    await options.reserveEphemeral();
-    if (options.discardIfDetached?.()) {
-      await deleteEphemeralSession(threadRef);
-      throw new DOMException("Hidden Chat was discarded.", "AbortError");
-    }
+  const reserved = await options.reserveEphemeral?.();
+  if (options.discardIfDetached?.()) {
+    if (reserved) await deleteEphemeralSession(threadRef);
+    throw new DOMException("Hidden Chat was discarded.", "AbortError");
   }
-  const submit = await postTurn<T>(turn);
+  const submit = await postTurn<T>(reserved ? { ...turn, ephemeralReservation: true } : turn);
   if (submit.runId && options.discardIfDetached?.()) {
     await deleteEphemeralSession(threadRef);
     throw new DOMException("Hidden Chat was discarded.", "AbortError");
@@ -1510,7 +1518,6 @@ function turnRequestBody(
     ...(turnOptions.scopeId ? { scopeId: turnOptions.scopeId } : {}),
     ...(turnOptions.channelName ? { channelName: turnOptions.channelName } : {}),
     ...(turnOptions.ephemeral ? { ephemeral: true } : {}),
-    ...(turnOptions.reserveEphemeral ? { ephemeralReservation: true } : {}),
     ...(turnOptions.regularChat ? { regularChat: true } : {}),
     ...(turnOptions.declinePendingApprovals ? { declinePendingApprovals: true } : {}),
     ...(attachments.length ? { attachments } : {}),

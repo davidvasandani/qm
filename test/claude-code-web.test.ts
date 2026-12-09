@@ -142,6 +142,7 @@ try {
   const signingSecret = "claude-code-web-signing-secret-0123456";
   let claimRuns = true;
   let checks = 0;
+  let holdMeteredObservation: (() => Promise<void>) | undefined;
   const decisionProviders: string[] = [];
   const config = testConfig({
     anthropicApiKey: undefined,
@@ -175,7 +176,10 @@ try {
         const classify = async () => {
           decisionProviders.push(model.provider);
           const retry = checks++ === 0;
-          if (model.provider === "gw") await recordGatewayUsage?.(1_000, { model: model.model, outputTokens: 2 });
+          if (model.provider === "gw") {
+            await holdMeteredObservation?.();
+            await recordGatewayUsage?.(1_000, { model: model.model, outputTokens: 2 });
+          }
           return Object.fromEntries(
             Object.keys(questions).map((id) => [id, { revise: retry ? 1 : 0, keep: retry ? 0 : 1 }]),
           );
@@ -1633,50 +1637,58 @@ try {
   } finally {
     claimRuns = true;
   }
-  const connectorThread = claimThread();
-  const connectorSession = await built.sessions.getOrCreateByThread(
-    connectorThread,
-    "dm",
-    personalScope("alice"),
-    undefined,
-    "web",
-  );
-  await built.sessions.addParticipant(connectorSession.id, "alice");
-  const checkedConnectorTarget = Promise.withResolvers<void>();
-  const releaseConnectorTarget = Promise.withResolvers<void>();
-  const getSessionByThread = built.sessions.getByThread.bind(built.sessions);
-  let firstConnectorLookup = true;
-  const blockedConnectorLookup = t.mock.method(built.sessions, "getByThread", async (threadRef: string) => {
-    const session = await getSessionByThread(threadRef);
-    if (threadRef === connectorThread && firstConnectorLookup) {
-      firstConnectorLookup = false;
-      checkedConnectorTarget.resolve();
-      await releaseConnectorTarget.promise;
+  for (const source of ["browser", "connection"]) {
+    const deletingThread = claimThread();
+    const deletingSession = await built.sessions.getOrCreateByThread(
+      deletingThread,
+      "dm",
+      personalScope("alice"),
+      undefined,
+      "web",
+    );
+    await built.sessions.addParticipant(deletingSession.id, "alice");
+    const readTarget = Promise.withResolvers<void>();
+    const releaseTarget = Promise.withResolvers<void>();
+    const getSessionByThread = built.sessions.getByThread.bind(built.sessions);
+    let firstLookup = true;
+    const heldLookup = t.mock.method(built.sessions, "getByThread", async (threadRef: string) => {
+      const session = await getSessionByThread(threadRef);
+      if (threadRef === deletingThread && firstLookup) {
+        firstLookup = false;
+        readTarget.resolve();
+        await releaseTarget.promise;
+      }
+      return session;
+    });
+    const result =
+      source === "browser"
+        ? post("alice", { threadRef: deletingThread, expectedChatRoute: "claude-code" }).then(async (response) => {
+            assert.equal(response.status, 403);
+            return (await response.json()) as { status: string; reason?: string };
+          })
+        : built.app.turn(
+            {
+              actor: { externalId: "alice" },
+              surface: "connection",
+              origin: { kind: "automation", fire: true },
+              conversation: { kind: "dm", threadRef: deletingThread },
+              text: "Connected a tool",
+              async: true,
+            },
+            { tenant: testTenant },
+          );
+    try {
+      await readTarget.promise;
+      assert.equal(await built.app.deleteSession(testTenant, deletingSession.id, "alice", async () => true), "deleted");
+    } finally {
+      releaseTarget.resolve();
+      heldLookup.mock.restore();
     }
-    return session;
-  });
-  const connectorTurn = built.app.turn(
-    {
-      actor: { externalId: "alice" },
-      surface: "connection",
-      origin: { kind: "automation", fire: true },
-      conversation: { kind: "dm", threadRef: connectorThread },
-      text: "Connected a tool",
-      async: true,
-    },
-    { tenant: testTenant },
-  );
-  try {
-    await checkedConnectorTarget.promise;
-    assert.equal(await built.app.deleteSession(testTenant, connectorSession.id, "alice", async () => true), "deleted");
-  } finally {
-    releaseConnectorTarget.resolve();
-    blockedConnectorLookup.mock.restore();
+    const admitted = await result;
+    assert.equal(admitted.status, "refused");
+    assert.match(admitted.reason ?? "", /conversation was deleted/);
+    assert.equal(await built.runs.activeForThread(deletingThread), null);
   }
-  const connectorResult = await connectorTurn;
-  assert.equal(connectorResult.status, "refused");
-  assert.match(connectorResult.reason ?? "", /conversation was deleted/);
-  assert.equal(await built.runs.activeForThread(connectorThread), null);
 
   const heldHistoryThread = claimThread();
   const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
@@ -1758,20 +1770,37 @@ try {
         subscriptionScreening = false;
       }
       checks = 0;
-      await built.decisions.saveRule(
-        testTenant,
-        {
-          ...rule,
-          options: {
-            ...rule.options,
-            revise: { description: "Continue", action: "prod", message: "Continue the draft" },
-          },
+      const continueRule = {
+        ...rule,
+        options: {
+          ...rule.options,
+          revise: { description: "Continue", action: "prod", message: "Continue the draft" },
         },
-        by,
-      );
+      } as const;
+      await built.decisions.saveRule(testTenant, continueRule, by);
       const continuedReply = await post("alice", { threadRef: claimThread() }).then(waitFor);
       assert.equal(continuedReply.result?.status, "ok");
       assert.equal(continuedReply.result.reply, "continued reply from CLI");
+      await built.decisions.saveRule(testTenant, { ...rule, mode: "observe" }, by);
+      const observing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      holdMeteredObservation = () => {
+        observing.resolve();
+        return release.promise;
+      };
+      subscriptionScreening = true;
+      const priorSpend = await scopeSpend();
+      const observationRun = post("alice", { threadRef: claimThread() }).then(waitFor);
+      try {
+        await observing.promise;
+        assert.equal(await Promise.race([observationRun.then(() => true), delay(250).then(() => false)]), false);
+      } finally {
+        release.resolve();
+        holdMeteredObservation = undefined;
+      }
+      assert.equal((await observationRun).result?.status, "ok");
+      assert.ok((await scopeSpend()) > priorSpend);
+      await built.decisions.saveRule(testTenant, continueRule, by);
     } finally {
       subscriptionScreening = false;
       await unlink(join(home, "expect-guidance"));

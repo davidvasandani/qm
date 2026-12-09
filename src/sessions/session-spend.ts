@@ -69,6 +69,22 @@ function rowToSpendRow(r: Record<string, unknown>): SpendRow {
   };
 }
 
+function compareSpendRows(a: SpendRow, b: SpendRow): number {
+  const compare = (left: string | null, right: string | null): number => {
+    if (left === right) return 0;
+    if (left == null) return 1;
+    if (right == null) return -1;
+    return left < right ? -1 : 1;
+  };
+  return (
+    a.day - b.day ||
+    compare(a.scopeId, b.scopeId) ||
+    compare(a.origin, b.origin) ||
+    compare(a.cronId, b.cronId) ||
+    compare(a.model, b.model)
+  );
+}
+
 export function createSessionSpend(deps: {
   db: PgPool;
   now: () => number;
@@ -101,11 +117,10 @@ export function createSessionSpend(deps: {
         : meteredSql("$1", "$2");
     const rows = await q(
       `${spendSql}
-       UNION ALL SELECT * FROM (${metered}) m
-       ORDER BY day, scope_id, origin, cron_id, model`,
+       UNION ALL SELECT * FROM (${metered}) m`,
       [range.from, range.to],
     );
-    return rows.map(rowToSpendRow);
+    return rows.map(rowToSpendRow).sort(compareSpendRows);
   }
 
   async function refreshTenantSpend(): Promise<void> {
@@ -272,7 +287,7 @@ export function createSessionSpend(deps: {
         rows.push(...(day.rows as Record<string, unknown>[]).map(rowToSpendRow));
         if (day.pending) asOf = Math.min(asOf, Number(day.updated_at));
       }
-      return { rows, asOf };
+      return { rows: rows.sort(compareSpendRows), asOf };
     },
 
     async refreshSpendRollup() {

@@ -359,6 +359,7 @@ export interface App {
       tenant?: Tenant;
       reserveEphemeral?: boolean;
       stopPinnedChat?: boolean;
+      existingSessionId?: string;
     },
   ): Promise<TurnResult>;
   getApproval(

@@ -517,13 +517,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         reason: "Claude Code requires a private personal chat.",
       };
     const observeReply = replyCheck?.enforce ? replyCheck.observe : replyCheck?.check;
-    if (replyCheck && observeReply)
-      void withAbort(async () => {
-        const metered = replyCheck.enforce ? replyCheck.observesMetered : replyCheck.usesMetered;
-        const block = metered ? await gatewayBlock().catch(() => "Budget unavailable.") : undefined;
+    if (replyCheck && observeReply) {
+      const metered = replyCheck.enforce ? replyCheck.observesMetered : replyCheck.usesMetered;
+      const observe = async () => {
+        const block = metered ? await withAbort(gatewayBlock, signal).catch(() => "Budget unavailable.") : undefined;
         signal.throwIfAborted();
         await observeReply(reply, !block);
-      }, signal).catch(swallowAs("orchestrator: observed reply check", undefined));
+      };
+      const failure = swallowAs("orchestrator: observed reply check", undefined);
+      if (metered) await observe().catch(failure);
+      else void withAbort(observe, signal).catch(failure);
+    }
     return {
       status: "ok",
       sessionId: session.id,

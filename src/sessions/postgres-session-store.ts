@@ -627,12 +627,6 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.length > 0;
     },
 
-    async markEphemeralExpired(tenant, sessionId) {
-      await db
-        .forTenant(tenant)
-        .q("UPDATE sessions SET created_at = 0, last_activity = 0 WHERE id = $1 AND ephemeral = true", [sessionId]);
-    },
-
     async deleteSessionIfEmpty(sessionId): Promise<boolean> {
       return withPgTransaction(await pool(), async (client) => {
         await lockSession(client, sessionId);

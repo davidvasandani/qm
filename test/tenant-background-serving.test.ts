@@ -189,7 +189,6 @@ test("discarded Hidden Chat transcripts wait for serving or the retention cutoff
       tenant,
     );
     await sessions.recordEphemeralDiscardAndAbort(tenant, ref);
-    await sessions.markEphemeralExpired(tenant, session.id);
     return session;
   });
   const servingRun = await withTenant(serving, async (tenant) => {
@@ -209,6 +208,9 @@ test("discarded Hidden Chat transcripts wait for serving or the retention cutoff
   const claimed = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
   assert.ok(claimed.some(({ id }) => id === servingRun.id));
   assert.ok(!claimed.some(({ id }) => id === parkedRun.id));
+  await owner.query("UPDATE sessions SET created_at = 1 WHERE id = $1", [parkedRun.id]);
+  const agedTranscript = await sessions.claimExpiredEphemeral(Date.now() - 24 * 60 * 60_000);
+  assert.equal(agedTranscript.filter(({ id }) => id === parkedRun.id).length, 1);
   const afterRetention = await sessions.claimExpiredEphemeral(Date.now() + 1);
   assert.ok(afterRetention.some(({ id }) => id === parkedRun.id));
 });

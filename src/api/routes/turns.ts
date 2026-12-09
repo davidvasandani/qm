@@ -154,6 +154,7 @@ export async function postTurn(
   ownerClaudeCode = false,
   reserveEphemeral = false,
   stopPinnedChat = false,
+  existingSessionId?: string,
 ): Promise<void> {
   const { res, app, url, body } = ctx;
   if (!isTurnRequest(body)) {
@@ -182,6 +183,7 @@ export async function postTurn(
       ...(body.surface === "web" || body.ephemeral || body.approval ? { tenant: tenantOf(ctx) } : {}),
       ...(reserveEphemeral ? { reserveEphemeral: true } : {}),
       ...(stopPinnedChat ? { stopPinnedChat: true } : {}),
+      ...(existingSessionId ? { existingSessionId } : {}),
     },
   );
   if (result.status === "queued") return sendJson(res, 202, result);

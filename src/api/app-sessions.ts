@@ -1663,7 +1663,6 @@ export function createSessionMethods(
           threadRef,
           session ? undefined : personIds(principalId),
         );
-        if (session) await deps.sessions.markEphemeralExpired(tenant, session.id);
         for (const run of active) {
           if (run.status === "pending" && (await deps.runs.withdraw(run.id, { purgeSignals: true }))) continue;
           if (!run.request.ephemeral) await deps.signals?.send(run.id, { kind: "abort" });

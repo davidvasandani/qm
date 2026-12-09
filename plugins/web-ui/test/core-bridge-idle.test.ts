@@ -18,10 +18,14 @@ import {
 
 test("live reattachment returns while a later draft-recovery batch is waiting", async () => {
   const late = Promise.withResolvers<Response>();
-  const ids = Array.from({ length: 121 }, (_, i) => String(i));
+  const ids = Array.from({ length: 241 }, (_, i) => String(i));
+  const batches: string[][] = [];
   globalThis.fetch = (async (input) => {
     const params = new URL(String(input), "http://test").searchParams;
-    if (params.has("recoverOnly")) return late.promise;
+    if (params.has("recoverOnly")) {
+      batches.push(params.getAll("recover"));
+      return late.promise;
+    }
     return Response.json({
       runId: "active-run",
       run: { status: "running" },
@@ -30,9 +34,16 @@ test("live reattachment returns while a later draft-recovery batch is waiting", 
   }) as typeof fetch;
   const lookup = await activeRunForThread("web:me:thread", ids);
   assert.equal(lookup.runId, "active-run");
-  const recovery = { settled: [ids.at(-1)], missing: [], drafts: [] };
+  assert.deepEqual(batches, []);
+  const recovery = { settled: [ids[120]], missing: [], drafts: [] };
+  const reads = lookup.laterRecovery?.[Symbol.asyncIterator]();
+  assert.ok(reads);
+  const first = reads.next();
+  assert.deepEqual(batches, [ids.slice(120, 240)]);
   late.resolve(Response.json({ recovery }));
-  assert.deepEqual(await lookup.laterRecovery?.[0], recovery);
+  assert.deepEqual(await first, { value: recovery, done: false });
+  await reads.return?.();
+  assert.deepEqual(batches, [ids.slice(120, 240)]);
 });
 
 const MODEL = { id: "m", api: "anthropic", provider: "anthropic" } as unknown as Model<Api>;

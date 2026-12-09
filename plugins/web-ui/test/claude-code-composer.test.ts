@@ -1415,6 +1415,36 @@ test("a confirmed 403 restores a retained browser draft without waiting for a re
   }
 });
 
+test("a Hidden Chat can send to a core without the reservation route", async () => {
+  let submitted: { ephemeral?: boolean; ephemeralReservation?: boolean } | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path === "/api/ephemeral") return Response.json({ error: "not_found" }, { status: 404 });
+      if (path === "/api/turn") {
+        submitted = JSON.parse(String(init?.body));
+        return Response.json({ status: "silent" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    conversation.newTemporaryChat();
+    await settle(() => !!conversation.state.host?.querySelector("textarea"));
+    await conversation.composer.submit("A legacy Hidden Chat send");
+    assert.equal(submitted?.ephemeral, true);
+    assert.equal(submitted?.ephemeralReservation, undefined);
+  } finally {
+    await h.close();
+  }
+});
+
 test("a refused Hidden Chat reservation restores the draft in memory", async () => {
   const text = "Retry my private draft";
   const h = await harness({

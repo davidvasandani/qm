@@ -1452,12 +1452,14 @@ export function createChatSurface(
     active: Partial<Pick<Awaited<ReturnType<typeof activeRunForThread>>, "queued" | "recovery" | "laterRecovery">>,
   ): void {
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
-    for (const pending of active.laterRecovery ?? []) {
-      void pending
-        .then((recovery) => {
+    if (active.laterRecovery) {
+      const batches = active.laterRecovery;
+      void (async () => {
+        for await (const recovery of batches) {
+          if (agent !== chatState.agent || threadRef !== chatState.threadRef) break;
           if (recovery) reconcileQueuedRuns(agent, threadRef, { recovery });
-        })
-        .catch((error: unknown) => reportHandledError("web:recover_queued_batch", error));
+        }
+      })().catch((error: unknown) => reportHandledError("web:recover_queued_batch", error));
     }
     if (chatState.ephemeral) {
       if (discardedHiddenAgents.has(agent)) return;
