@@ -1,5 +1,6 @@
 import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
 import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
+import { NOTIFY_SESSION_AVAILABLE } from "../runs/run-watch.ts";
 import { rosterIds } from "../directory/person.ts";
 import { type PgPool, type PoolClient, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
@@ -273,7 +274,8 @@ export function createSessionItems(deps: {
         const appended = await insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat);
         if (appended.length && writer.claudeCodeReplySaved && writer.turnId && writer.runLeaseToken)
           await client.query(
-            "UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text WHERE id = $1",
+            `UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text
+              WHERE id = $1 RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
             [writer.turnId],
           );
         return appended;

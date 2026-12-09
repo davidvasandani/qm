@@ -993,6 +993,13 @@ try {
       routeChanged: true,
     },
   ]);
+  const malformedRecovery = new URLSearchParams({ threadRef: sharedThread, recoverOnly: "1" });
+  for (let i = 0; i < 120; i++) malformedRecovery.append("recover", i.toString(16).padStart(36, "-"));
+  malformedRecovery.append("recover", strictRefusal.id);
+  const recoveredFromBatch = await fetch(`${url}/api/runs/active?${malformedRecovery}`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  }).then(async (response) => (await response.json()) as { recovery: QueuedRunRecovery });
+  assert.deepEqual(recoveredFromBatch.recovery.settled, [strictRefusal.id]);
   const beforeResponse = await recoveredOnReload("alice", `send:${strictSendKey}`);
   assert.deepEqual(beforeResponse.recovery.settled, [`send:${strictSendKey}`]);
   assert.equal(beforeResponse.recovery.drafts[0]?.text, "private queued follow-up");
@@ -1842,6 +1849,15 @@ try {
         const observationRun = waitFor(observationResponse);
         try {
           await observing.promise;
+          const claimProbe = createPgPool(config.databaseUrl!);
+          try {
+            const [slot] = await claimProbe
+              .forTenant(testTenant)
+              .q("SELECT qm_claude_code_slot_available($1, true) AS available", [testTenant.id]);
+            assert.equal(slot?.available, true);
+          } finally {
+            await claimProbe.close();
+          }
           const visible = await built.app.getRun(observingRunId, "alice");
           if (large) {
             assert.ok((visible?.partialStartOffset ?? 0) > 0);

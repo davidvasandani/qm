@@ -1,5 +1,6 @@
 import { fromJSONSchema, z, ZodObject } from "zod";
 import type { ClientToolDeclaration, SurfaceBriefing, TurnRequest } from "../../types.ts";
+import { uuidSchema } from "../../util/ids.ts";
 import { promptText } from "../../util/text.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { samePerson } from "../../directory/person.ts";
@@ -290,7 +291,11 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   const threadRef = url.searchParams.get("threadRef") ?? "";
   if (!threadRef) return sendJson(res, 400, { error: "bad_request", message: "threadRef required" });
   const ids = [
-    ...new Set(url.searchParams.getAll("recover").filter((id) => /^(?:send:)?[a-f0-9-]{36}$/i.test(id))),
+    ...new Set(
+      url.searchParams
+        .getAll("recover")
+        .filter((id) => uuidSchema.safeParse(id.startsWith("send:") ? id.slice(5) : id).success),
+    ),
   ].slice(0, 120);
   const recovery =
     ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
