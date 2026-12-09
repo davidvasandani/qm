@@ -330,14 +330,15 @@ export async function turnModelRefusal(
   let pickerModels: string[];
   try {
     const resolved = resolveRuntimeChoice(deps.config, org, scope, fallback, requested, hydrate, purpose);
-    const checkedProviders = resolved.then(async (choice) =>
-      resolveModel(choice.modelId)?.provider === "anthropic" &&
-      (!providers || !modelServiceable(choice.modelId, providers))
-        ? (await deps.modelCredentials?.classifyPendingAnthropic?.())
-          ? { ...providers, anthropic: true }
-          : providers
-        : providers,
-    );
+    const checkedProviders = resolved.then(async (choice) => {
+      if (
+        resolveModel(choice.modelId)?.provider !== "anthropic" ||
+        (providers && modelServiceable(choice.modelId, providers))
+      )
+        return providers;
+      const anthropic = await deps.modelCredentials?.classifyPendingAnthropic?.();
+      return anthropic ? { ...providers, anthropic } : providers;
+    });
     const modelCredentials = deps.modelCredentials && {
       ...deps.modelCredentials,
       availability: async () => providers!,
