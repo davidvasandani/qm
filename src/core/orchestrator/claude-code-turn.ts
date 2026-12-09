@@ -175,6 +175,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     let historyUnavailable = false;
     let historyReadLimited = false;
     let historyScreenLimited = false;
+    let historyContextLimited = false;
     let historyFlagged = false;
     let historyDeferred = false;
     const screenChars = MAX_SCREEN_CHARS;
@@ -230,8 +231,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             return screened.allowed;
           },
           enforceScreen ? screenChars : Infinity,
-          () => {
-            historyScreenLimited = true;
+          (limit) => {
+            if (limit === "screen") historyScreenLimited = true;
+            else historyContextLimited = true;
           },
         ),
       signal,
@@ -353,7 +355,9 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget)
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, () => {
+                historyContextLimited = true;
+              })
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;
@@ -377,6 +381,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
       historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
+      historyContextLimited && "QM omitted some earlier messages to fit Claude Code’s context limit.",
       historyReadLimited &&
         "QM omitted some earlier messages because they did not fit within the transcript byte limit.",
     ]

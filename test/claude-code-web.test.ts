@@ -1551,6 +1551,15 @@ try {
   const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
   assert.equal(subscription.result?.status, "ok");
   assert.equal(screeningCalls, callsBeforeObservation);
+  assert.ok(subscription.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: subscription.result.sessionId },
+    { kind: "AgentMessage", text: "界".repeat(200_000) },
+  );
+  const contextLimited = await post("alice", { threadRef: subscription.request.conversation.threadRef }).then(waitFor);
+  assert.equal(contextLimited.result?.status, "ok");
+  assert.match(contextLimited.result?.reply ?? "", /omitted some earlier messages to fit Claude Code’s context limit/);
+
   if (built.decisions) {
     const by = { actorId: "alice" };
     const [rule] = await built.decisions.rules(testTenant, "turn_end");

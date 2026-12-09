@@ -423,7 +423,7 @@ export async function claudeCodePrompt(
   maxTokens: number,
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
   historyScreenChars = Infinity,
-  onHistorySizeLimit?: () => void,
+  onHistoryLimit?: (limit: "screen" | "context") => void,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
@@ -437,21 +437,32 @@ export async function claudeCodePrompt(
     if (Number.isFinite(historyScreenChars)) {
       screenChars += claudeCodeHistoryEntryChars(message, candidates.length > 0);
       if (screenChars > historyScreenChars) {
-        onHistorySizeLimit?.();
+        onHistoryLimit?.("screen");
         break;
       }
     }
     tokens += countTokens(`${message},`);
-    if (tokens > maxTokens) break;
+    if (tokens > maxTokens) {
+      onHistoryLimit?.("context");
+      break;
+    }
     candidates.push(message);
   }
   const chronological = candidates.reverse();
   const fits = (start: number) => countTokens(envelope(chronological.slice(start))) <= maxTokens;
-  const prior = fits(0) ? chronological : chronological.slice(fittingHistoryStart(chronological.length, fits));
+  const start = fits(0) ? 0 : fittingHistoryStart(chronological.length, fits);
+  if (start) onHistoryLimit?.("context");
+  const prior = chronological.slice(start);
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
-export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdict: ReplyVerdict, maxTokens: number) {
+export function claudeCodeRevisionPrompt(
+  prepared: string,
+  draft: string,
+  verdict: ReplyVerdict,
+  maxTokens: number,
+  onHistoryLimit?: () => void,
+) {
   const revision = JSON.stringify({
     role: "user",
     text:
@@ -470,6 +481,7 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;
+  onHistoryLimit?.();
   return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }
 
