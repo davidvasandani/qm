@@ -74,7 +74,6 @@ test("account API binds choice to the signed-in person, preserves connections, f
     const enabled = await request("personal");
     assert.equal(enabled.status, 200);
     assert.deepEqual(await enabled.json(), {
-      legacyClaudeOAuth: true,
       individualModelAuth: true,
       required: false,
       account: "personal",

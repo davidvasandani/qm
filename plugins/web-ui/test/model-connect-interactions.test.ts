@@ -130,26 +130,6 @@ test("AI access", async (t) => {
     assert.equal(pick("company").getAttribute("aria-checked"), "true");
   });
 
-  await t.test(
-    "older cores default to subscription sign-in while an explicit opt-out shows only API access",
-    async () => {
-      await mount({});
-      pick("anthropic").click();
-      await tick();
-      assert.ok(writes.some(({ name }) => name === "claude/start"));
-      assert.ok(doc.querySelector(".mc-alt"));
-      await mount({
-        respond: async (path, init) =>
-          path.endsWith("/status") ? Response.json({ ...status(), legacyClaudeOAuth: false }) : server(path, init),
-      });
-      pick("anthropic").click();
-      await tick();
-      assert.ok(doc.querySelector(".mc-field input"));
-      assert.equal(doc.querySelector(".mc-alt"), null);
-      assert.deepEqual(writes, []);
-    },
-  );
-
   await t.test("connecting with an API key makes that account the active one", async () => {
     await mount({});
     let changed = 0;

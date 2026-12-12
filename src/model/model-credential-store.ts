@@ -1,5 +1,3 @@
-import { legacyClaudeOAuthEnabled } from "../config.ts";
-import { isClaudeSubscriptionToken, usableAnthropicKey } from "./claude-subscription.ts";
 import { validateHeaderValue } from "node:http";
 import { deriveConnectorKey } from "../connectors/connector-client-store.ts";
 import {
@@ -7,8 +5,6 @@ import {
   deleteReplacedSecrets,
   type SecretStoreFactory,
 } from "../credentials/secret-store.ts";
-import { VaultError } from "../credentials/vault-secret-store.ts";
-import { errMessage } from "../util/errors.ts";
 import type { DurableMap } from "../persistence/durable-map.ts";
 import type { ModelProviderAvailability } from "./pi-models.ts";
 import { MODEL_PROVIDERS, type ModelProvider } from "./provider-endpoints.ts";
@@ -17,7 +13,6 @@ import { validateCustomProviderSpec, type CustomProviderSpec } from "./custom-pr
 export interface StoredModelCredential {
   provider: ModelProvider;
   secretEnc?: string;
-  legacyClaudeSubscription?: boolean;
   disabled?: boolean;
   updatedAt: number;
   updatedBy: string;
@@ -39,21 +34,12 @@ export interface ModelCredentialStore {
   availability(): Promise<ModelProviderAvailability>;
 }
 
-function credentialReadFailure(error: unknown): string {
-  if (error instanceof VaultError) return `Vault HTTP ${error.status}`;
-  const detail = errMessage(error);
-  if (/VAULT_ADDR is not set|Vault token auth needs/.test(detail)) return "Vault is not configured";
-  if (/malformed encrypted secret|authenticate data/.test(detail)) return "encrypted credential could not be decoded";
-  if (error instanceof TypeError && detail === "fetch failed") return "credential backend connection failed";
-  return "credential backend read failed";
-}
-
 export function createModelCredentialStore(input: {
   backing: DurableMap<StoredModelCredential>;
   keyMaterial: string | Buffer;
   secrets?: SecretStoreFactory;
   fallback?: Partial<Record<ModelProvider, string>>;
-}): ModelCredentialStore & { backfillLegacyAnthropicCredential(): Promise<boolean> } {
+}): ModelCredentialStore {
   const secrets = (input.secrets ?? createEncryptedSecretStore)(
     deriveConnectorKey(input.keyMaterial, "model-credentials"),
   );
@@ -62,45 +48,11 @@ export function createModelCredentialStore(input: {
     return input.backing.get(provider);
   }
 
-  async function resolve(provider: ModelProvider, saved: StoredModelCredential | null): Promise<string | null> {
-    if (saved?.disabled) return null;
-    const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
-    const secretEnc = saved?.secretEnc;
-    if (filterLegacy && secretEnc && saved?.legacyClaudeSubscription !== false) return null;
-    const key = secretEnc ? await secrets.get(secretEnc) : input.fallback?.[provider]?.trim();
-    return (filterLegacy ? usableAnthropicKey(key ?? undefined, false) : key) || null;
-  }
-
-  async function classify(saved: StoredModelCredential | null): Promise<boolean> {
-    if (!saved?.secretEnc || saved.disabled || saved.legacyClaudeSubscription !== undefined) return false;
-    try {
-      const legacyClaudeSubscription = isClaudeSubscriptionToken(await secrets.get(saved.secretEnc));
-      await input.backing.update("anthropic", (current) =>
-        current.secretEnc === saved.secretEnc && current.legacyClaudeSubscription === undefined
-          ? { ...current, legacyClaudeSubscription }
-          : current,
-      );
-      return true;
-    } catch (error) {
-      console.warn("[model] Could not classify the stored Anthropic credential", {
-        reason: credentialReadFailure(error),
-      });
-      return false;
-    }
-  }
-
-  async function classifiedRecord(provider: ModelProvider): Promise<StoredModelCredential | null> {
-    const saved = await record(provider);
-    if (provider === "anthropic" && !legacyClaudeOAuthEnabled() && (await classify(saved))) return record(provider);
-    return saved;
-  }
-
   return {
-    async backfillLegacyAnthropicCredential() {
-      return classify(await record("anthropic"));
-    },
     async resolve(provider) {
-      return resolve(provider, await classifiedRecord(provider));
+      const saved = await record(provider);
+      if (saved?.disabled) return null;
+      return saved?.secretEnc ? secrets.get(saved.secretEnc) : input.fallback?.[provider]?.trim() || null;
     },
 
     async set(provider, apiKey, updatedBy) {
@@ -113,7 +65,6 @@ export function createModelCredentialStore(input: {
       await input.backing.put(provider, {
         provider,
         secretEnc,
-        ...(provider === "anthropic" ? { legacyClaudeSubscription: isClaudeSubscriptionToken(secret) } : {}),
         disabled: false,
         updatedAt: Date.now(),
         updatedBy: actor,
@@ -135,23 +86,16 @@ export function createModelCredentialStore(input: {
     async statuses() {
       return Promise.all(
         MODEL_PROVIDERS.map(async (provider): Promise<ModelCredentialStatus> => {
-          const saved = await classifiedRecord(provider);
-          const filterLegacy = provider === "anthropic" && !legacyClaudeOAuthEnabled();
-          let configured: boolean | undefined;
-          if (filterLegacy) {
-            configured = saved
-              ? saved.disabled !== true && saved.legacyClaudeSubscription === false
-              : Boolean(usableAnthropicKey(input.fallback?.anthropic?.trim(), false));
-          }
+          const saved = await record(provider);
           if (saved)
             return {
               provider,
-              configured: configured ?? !saved.disabled,
+              configured: !saved.disabled,
               source: "admin",
               updatedAt: saved.updatedAt,
               updatedBy: saved.updatedBy,
             };
-          return (configured ?? !!input.fallback?.[provider]?.trim())
+          return input.fallback?.[provider]?.trim()
             ? { provider, configured: true, source: "environment" }
             : { provider, configured: false, source: "absent" };
         }),

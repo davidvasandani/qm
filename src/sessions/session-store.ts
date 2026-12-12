@@ -488,7 +488,7 @@ export interface SessionStore {
     sessionId: string,
     beforeSeq: number | undefined,
     limit: number,
-    byteBudget: number,
+    byteBudget: number | undefined,
   ): Promise<Array<{ seq: number; role: "user" | "assistant"; text: string | null; bytes: number }>>;
   getItems(sessionId: string, opts?: GetItemsOptions): Promise<Item[]>;
   turnRoomSources(tenant: Tenant, sessionId: string, turnId: string): Promise<ScopeId[]>;

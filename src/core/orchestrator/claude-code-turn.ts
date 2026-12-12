@@ -1,3 +1,4 @@
+import { startSignalPoll } from "../../runs/run-signal-store.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
@@ -23,7 +24,7 @@ import {
   type ResolvedSecurityPolicy,
   type SecurityScreenVerdict,
 } from "../../security/security-posture.ts";
-import { claudeCodeDisplayReply, type Item } from "../../sessions/items.ts";
+import { claudeCodeDisplayReply, isAgentReply, isUserItem, type Item } from "../../sessions/items.ts";
 import { ChatRouteConflict, sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
 import type { ScopeId, Session, TurnResult } from "../../types.ts";
@@ -64,6 +65,115 @@ interface ClaudeCodeTurn {
   ) => Promise<SecurityScreenVerdict | undefined>;
   titleSession: (session: Session) => Promise<void>;
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
+}
+
+export async function recoverClaudeCodeTurn({
+  deps,
+  session,
+  tenantId,
+  scopeId,
+  actorId,
+  input,
+}: {
+  deps: Pick<OrchestratorDeps, "advisoryLock" | "sessions">;
+  session: Session | null;
+  tenantId: Tenant["id"];
+  scopeId: ScopeId;
+  actorId: string;
+  input: OrchestratorInput;
+}): Promise<{ priorUser?: Item; result?: TurnResult }> {
+  if (!session || !input.runId) return {};
+  const items = await deps.sessions.getItems(session.id, { turnId: input.runId });
+  const priorUser = items.find(isUserItem);
+  return { priorUser, result: await savedClaudeCodeResult() };
+
+  async function savedClaudeCodeResult(): Promise<TurnResult | undefined> {
+    const priorClaudeReply = items.find(isAgentReply);
+    if (session && items.some((item) => item.kind === "Stop"))
+      return { status: "silent", sessionId: session.id, stopped: true };
+    if (session && priorClaudeReply?.text) {
+      const recoverySignal = AbortSignal.any(
+        [input.cancel, input.shutdown].filter((value): value is AbortSignal => !!value),
+      );
+      try {
+        const recovered = await withPrivateClaudeCodeSession(
+          deps,
+          tenantId,
+          session.id,
+          scopeId,
+          actorId,
+          recoverySignal,
+          async (): Promise<TurnResult> => ({
+            status: "ok",
+            sessionId: session.id,
+            reply: claudeCodeDisplayReply(priorClaudeReply),
+            sourceUserSeq: priorUser?.seq,
+            sourceAssistantEntrySeq: priorClaudeReply.seq,
+          }),
+        );
+        return (
+          recovered ?? {
+            status: "refused",
+            sessionId: session.id,
+            reason: "Claude Code requires a private personal chat.",
+          }
+        );
+      } catch (error) {
+        if (input.shutdown?.aborted) return { status: "queued", sessionId: session.id };
+        if (input.cancel?.aborted) return { status: "silent", sessionId: session.id, stopped: true };
+        throw error;
+      }
+    }
+  }
+}
+
+export function startClaudeCodeCancellation(
+  deps: Pick<OrchestratorDeps, "signals" | "defaultTurnWallClockMs" | "runMaxAgeMs">,
+  input: OrchestratorInput,
+  priorUser: Item | undefined,
+) {
+  const claudeStop = input.runId ? new AbortController() : undefined;
+  const stopPolling =
+    claudeStop && input.runId
+      ? startSignalPoll(
+          deps.signals,
+          input.runId,
+          {
+            onSteer: async () => false,
+            onAbort: async () => claudeStop.abort(),
+          },
+          { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
+        )
+      : undefined;
+  const claudeCancel = claudeStop
+    ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
+    : input.cancel;
+  const wallClockMs =
+    input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
+  const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
+  const deadline = AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))));
+  const claudeSignal = AbortSignal.any(
+    [claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value),
+  );
+  const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
+    if (input.shutdown?.aborted) return { status: "queued", sessionId };
+    if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
+    return {
+      status: "refused",
+      sessionId,
+      ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
+      reason: deadline.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal.reason),
+    };
+  };
+  return {
+    signal: claudeSignal,
+    cancel: claudeCancel,
+    deadline,
+    result: cancelledClaudeTurn,
+    async [Symbol.asyncDispose]() {
+      await stopPolling?.();
+    },
+  };
 }
 
 export function withPrivateClaudeCodeSession<T>(
@@ -138,7 +248,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const standingGuidance = await guidance();
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
-    let historyReadLimited = false;
     let historyScreenLimited = false;
     let historyFlagged = false;
     let historyDeferred = false;
@@ -146,9 +255,17 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const prepared = await withAbort(
       () =>
         claudeCodePrompt(
-          claudeCodeHistory(deps.sessions, tenant, session.id, priorUser?.seq, signal, () => {
-            historyReadLimited = true;
-          }),
+          claudeCodeHistory(
+            deps.sessions,
+            tenant,
+            session.id,
+            priorUser?.seq,
+            signal,
+            enforceScreen ? screenChars : Infinity,
+            () => {
+              historyScreenLimited = true;
+            },
+          ),
           input.text,
           promptBudget,
           async (messages) => {
@@ -310,8 +427,6 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
       historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
-      historyReadLimited &&
-        "QM omitted some earlier messages because they did not fit within the transcript byte limit.",
     ]
       .filter(Boolean)
       .join("\n\n");

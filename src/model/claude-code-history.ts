@@ -2,7 +2,6 @@ import type { Tenant } from "../tenants/context.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 
 const PAGE_SIZE = 128;
-const HISTORY_BYTE_BUDGET = 1024 * 1024;
 
 export async function* claudeCodeHistory(
   sessions: Pick<SessionStore, "claudeCodeHistoryPage">,
@@ -10,18 +9,21 @@ export async function* claudeCodeHistory(
   sessionId: string,
   beforeSeq?: number,
   signal?: AbortSignal,
-  onSizeLimit?: () => void,
+  screenChars = Infinity,
+  onScreenLimit?: () => void,
 ) {
-  let byteBudget = HISTORY_BYTE_BUDGET;
+  let byteBudget = Number.isFinite(screenChars) ? screenChars * 3 : undefined;
   for (;;) {
     signal?.throwIfAborted();
     const page = await sessions.claudeCodeHistoryPage(tenant, sessionId, beforeSeq, PAGE_SIZE, byteBudget);
     for (const message of page) {
-      if (message.bytes > byteBudget) {
-        onSizeLimit?.();
-        return;
+      if (byteBudget !== undefined) {
+        if (message.bytes > byteBudget) {
+          onScreenLimit?.();
+          return;
+        }
+        byteBudget -= message.bytes;
       }
-      byteBudget -= message.bytes;
       yield { role: message.role, text: message.text };
     }
     if (page.length < PAGE_SIZE) return;

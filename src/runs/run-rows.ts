@@ -10,6 +10,7 @@ export function rowToRun(r: Record<string, unknown>): Run {
     sessionId: r.session_id as string,
     status: r.status as Run["status"],
     request,
+    executionClass: r.execution_class as Run["executionClass"],
     ...(request.claudeCodeReplySaved === true ? { claudeCodeReplySaved: true as const } : {}),
     result: r.result != null ? (JSON.parse(r.result as string) as TurnResult) : null,
     deliveryState: r.delivery_state != null ? (JSON.parse(r.delivery_state as string) as RunDeliveryState) : null,

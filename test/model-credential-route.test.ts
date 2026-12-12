@@ -15,7 +15,6 @@ import { createModelCredentialStore, type StoredModelCredential } from "../src/m
 import { getRequiredModel, modelServiceable, resolveModel } from "../src/model/pi-models.ts";
 import { MODEL_REGISTRY } from "../src/model/model-registry.ts";
 import { testMap } from "./support/test-database.ts";
-import { runtimeConfigBody } from "../src/api/runtime-config.ts";
 import { personalScope } from "../src/types.ts";
 
 const buildApp = (...args: Parameters<typeof buildProductionApp>) => stopAtEnd(buildProductionApp(...args));
@@ -615,105 +614,4 @@ test("company runtime reads exclude personal-only models without changing the re
   } finally {
     await srv.close();
   }
-});
-
-test("a missing historical Anthropic secret leaves OpenAI available with legacy OAuth disabled", async (t) => {
-  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
-  t.after(() => {
-    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
-  });
-  const backing = testMap<StoredModelCredential>();
-  await backing.put("anthropic", {
-    provider: "anthropic",
-    secretEnc: "vault:unavailable",
-    updatedAt: 1,
-    updatedBy: "admin",
-  });
-  const credentials = createModelCredentialStore({
-    backing,
-    keyMaterial: "shared-model-key",
-    fallback: { openai: "openai-test" },
-  });
-  await credentials.backfillLegacyAnthropicCredential();
-  assert.equal(await credentials.resolve("anthropic"), null);
-  assert.deepEqual(await credentials.availability(), { anthropic: false, openai: true, openrouter: false });
-  assert.equal(await credentials.resolve("openai"), "openai-test");
-});
-
-test("legacy credential classification backfills the marker after one secret read", async (t) => {
-  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "true";
-  t.after(() => {
-    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
-  });
-  const backing = testMap<StoredModelCredential>();
-  await backing.put("anthropic", { provider: "anthropic", secretEnc: "existing", updatedAt: 1, updatedBy: "admin" });
-  let reads = 0;
-  const credentials = createModelCredentialStore({
-    backing,
-    keyMaterial: "shared-model-key",
-    secrets: () => ({
-      async get() {
-        reads++;
-        return "sk-ant-oat-test";
-      },
-      async put() {
-        return "unused";
-      },
-      async delete() {},
-    }),
-  });
-  await credentials.backfillLegacyAnthropicCredential();
-  await credentials.backfillLegacyAnthropicCredential();
-  assert.equal((await backing.get("anthropic"))?.legacyClaudeSubscription, true);
-  assert.equal((await credentials.availability()).anthropic, true);
-  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
-  assert.equal(await credentials.resolve("anthropic"), null);
-  assert.equal((await credentials.availability()).anthropic, false);
-  assert.equal(reads, 1);
-});
-
-test("a metered Anthropic route becomes available after the credential upgrade", async (t) => {
-  const previous = process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-  process.env.ENABLE_LEGACY_CLAUDE_OAUTH = "false";
-  t.after(() => {
-    if (previous === undefined) delete process.env.ENABLE_LEGACY_CLAUDE_OAUTH;
-    else process.env.ENABLE_LEGACY_CLAUDE_OAUTH = previous;
-  });
-  const backing = testMap<StoredModelCredential>();
-  await backing.put("anthropic", { provider: "anthropic", secretEnc: "existing", updatedAt: 1, updatedBy: "admin" });
-  let reads = 0;
-  const credentials = createModelCredentialStore({
-    backing,
-    keyMaterial: "shared-model-key",
-    fallback: { openai: "openai-test" },
-    secrets: () => ({
-      async get() {
-        reads++;
-        if (reads === 1) throw new TypeError("fetch failed");
-        return "sk-ant-api-test";
-      },
-      async put() {
-        return "unused";
-      },
-      async delete() {},
-    }),
-  });
-  assert.equal(await credentials.resolve("anthropic"), null);
-  assert.equal(reads, 1);
-  assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
-  assert.equal(await credentials.backfillLegacyAnthropicCredential(), false);
-  const { built, close } = start();
-  t.after(close);
-  const picker = await runtimeConfigBody(
-    { deps: { config: built.config, modelCredentials: credentials, baseModelDefault: "gpt-5.6-sol" } },
-    personalScope("alice"),
-  );
-  assert.equal(picker.effective.modelId, "gpt-5.6-sol");
-  assert.ok(picker.models.some((model) => resolveModel(model)?.provider === "anthropic"));
-  assert.deepEqual(await credentials.availability(), { anthropic: true, openai: true, openrouter: false });
-  assert.equal(reads, 2);
 });

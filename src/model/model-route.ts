@@ -1,6 +1,5 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { modelGatewayRequest, type ModelGatewayTransportConfig } from "./provider-endpoints.ts";
-import { usableAnthropicKey } from "./claude-subscription.ts";
 import { isGatewayModelId } from "./gateway-models.ts";
 import type { ProviderKeys } from "./model-runtime.ts";
 import {
@@ -62,7 +61,7 @@ export interface ModelRouteOptions {
   openaiApiKey?: string;
   openrouterApiKey?: string;
   modelGateway?: ModelGatewayTransportConfig;
-  resolveProviderKeys?: (provider: string) => Promise<ProviderKeys>;
+  resolveProviderKeys?: () => Promise<ProviderKeys>;
   ownProviders?: () => Promise<ReadonlySet<string>>;
 }
 
@@ -103,11 +102,10 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
         ...(opts.openaiApiKey ? { openai: opts.openaiApiKey } : {}),
         ...(opts.openrouterApiKey ? { openrouter: opts.openrouterApiKey } : {}),
       };
-  const companyKeys = async (provider: string): Promise<ProviderKeys> => {
-    const keys = { ...staticKeys, ...(await opts.resolveProviderKeys?.(provider)) };
-    if (!usableAnthropicKey(keys.anthropic)) delete keys.anthropic;
-    return keys;
-  };
+  const companyKeys = async (): Promise<ProviderKeys> => ({
+    ...staticKeys,
+    ...(await opts.resolveProviderKeys?.()),
+  });
   const companyServedId = (id: string) => (opts.companyModelId ? opts.companyModelId(id) : id);
   const servedId = (id: string, personalKeys?: ProviderKeys) =>
     personalKeys ? personalModelId(id, personalKeys) : companyServedId(id);
@@ -120,7 +118,7 @@ export function createModelRoutes(opts: ModelRouteOptions = {}): ModelRoutes {
     const model = getRequiredModel(personalKeys ? modelId : companyServedId(modelId), !personalKeys);
     const [keys, gateway] = personalKeys
       ? [personalKeys, undefined]
-      : await Promise.all([companyKeys(String(model.provider)), companyGateway(model)]);
+      : await Promise.all([companyKeys(), companyGateway(model)]);
     return {
       modelId,
       model,

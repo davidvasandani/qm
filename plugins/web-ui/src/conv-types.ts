@@ -161,7 +161,7 @@ export interface ComposerSurface {
   composerApprovalPanel(
     approvals: PendingApproval[],
     resolve?: (decision: ApprovalDecision) => void | Promise<void>,
-    docked?: boolean,
+    mode?: "docked" | "decline-only",
   ): TemplateResult;
   submit(instruction?: string): Promise<void>;
   stageGeneratedDraft(text: string): void;

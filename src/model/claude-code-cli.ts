@@ -1,12 +1,14 @@
 import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
 import type { ReplyVerdict } from "../agent/agent.ts";
+import { COMPACT_KEEP_PERCENT } from "../agent/context-compaction.ts";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 
 import { withAbort } from "../util/async.ts";
-import { hashId } from "../util/crypto.ts";
 import { countTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
@@ -52,7 +54,9 @@ const CLAUDE_CODE_SUPERVISOR = `
 `;
 
 function validatedErrorCode(code: unknown): string | undefined {
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? code : undefined;
+  return typeof code === "string" && (Object.hasOwn(constants.errno, code) || Object.hasOwn(constants.signals, code))
+    ? code
+    : undefined;
 }
 
 function cliSetupFailure(error: unknown): never {
@@ -73,7 +77,6 @@ async function invoke(
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-")).catch(cliSetupFailure);
   const auth = args[0] === "auth";
-  const outputLimit = 4 * 1024 * 1024;
   try {
     if (guidance?.trim()) {
       const guidanceFile = join(cwd, "standing-guidance.txt");
@@ -82,7 +85,7 @@ async function invoke(
     }
     let stopLaunched: ((reason: unknown) => void) | undefined;
     let pendingDispatch: Promise<void> | undefined;
-    const response = new Promise<string>((resolve, reject) => {
+    const response = new Promise<{ authOutput: string; result?: CliResult }>((resolve, reject) => {
       const launch = () => {
         signal?.throwIfAborted();
         const processGroup = process.platform !== "win32";
@@ -121,11 +124,10 @@ async function invoke(
         }
         signal?.addEventListener("abort", abort, { once: true });
         if (timer) timer.unref();
-        let output = "";
-        let line = "";
-        let lineBytes = 0;
-        let oversize = false;
-        let stderr = "";
+        let authOutput = "";
+        let result: CliResult | undefined;
+        const stderrHash = createHash("sha256");
+        let stderrBytes = 0;
         let spawnError: NodeJS.ErrnoException | undefined;
         let cliSpawnError: string | undefined;
         let cliSignal: string | undefined;
@@ -134,28 +136,22 @@ async function invoke(
           cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
           cliSignal ??= validatedErrorCode(diagnostic?.signal);
         });
-        function recordLine(part: string, end: boolean) {
-          lineBytes += Buffer.byteLength(part);
-          if (lineBytes <= outputLimit) line += part;
-          if (!end) return;
-          if (lineBytes > outputLimit) oversize = true;
-          else if (terminalResult(line)) output = line;
-          line = "";
-          lineBytes = 0;
+        if (auth) {
+          stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+            authOutput += chunk;
+          });
+        } else {
+          const lines = createInterface({ input: stdout!, crlfDelay: Infinity });
+          lines.on("line", (line) => {
+            result = terminalResult(line) ?? result;
+          });
+          lines.on("error", (error: NodeJS.ErrnoException) => {
+            spawnError ??= error;
+          });
         }
-        stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-          if (auth) {
-            if (output.length + chunk.length <= outputLimit) output += chunk;
-            else oversize = true;
-            return;
-          }
-          const parts = chunk.split("\n");
-          const tail = parts.pop()!;
-          for (const part of parts) recordLine(part, true);
-          recordLine(tail, false);
-        });
-        stderrStream!.setEncoding("utf8").on("data", (chunk: string) => {
-          stderr += chunk.slice(0, Math.max(0, 4096 - stderr.length));
+        stderrStream!.on("data", (chunk: Buffer) => {
+          stderrBytes += chunk.length;
+          stderrHash.update(chunk);
         });
         child.on("error", (error: NodeJS.ErrnoException) => {
           spawnError = error;
@@ -164,31 +160,21 @@ async function invoke(
           stopLaunched = undefined;
           cleanup();
           if (stopped) return;
-          if (!auth && lineBytes) recordLine("", true);
-          if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && output))) {
-            const spawnCode = spawnError?.code ?? cliSpawnError;
-            const diagnostic =
-              (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
-              resultDiagnostic(terminalResult(output)) ??
-              cliDiagnostic(stderr);
+          if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && authOutput))) {
+            const spawnCode = validatedErrorCode(spawnError?.code) ?? cliSpawnError;
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
               code: spawnCode ?? code,
               signal: cliSignal ?? killedBy,
-              ...(diagnostic === "unsupported CLI option" ? { rejectedOption: rejectedCliOption(stderr, args) } : {}),
-              diagnostic: diagnostic ?? (output && !auth ? "CLI returned an error result" : "unclassified CLI failure"),
-              ...(!diagnostic && stderr
-                ? {
-                    redactedDiagnostic: redactedCliDiagnostic(stderr),
-                    diagnosticId: hashId([stderr.slice(0, 1024)], 16),
-                  }
-                : {}),
+              diagnostic:
+                (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
+                resultDiagnostic(result) ??
+                "unclassified CLI failure",
+              ...(stderrBytes ? { stderrBytes, diagnosticId: stderrHash.digest("hex").slice(0, 16) } : {}),
             });
             return reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
           }
-          if (oversize && (auth || !output))
-            return reject(new ClaudeCodeError("Claude Code exceeded QM’s 4 MiB response limit."));
-          resolve(output);
+          resolve({ authOutput, result });
         });
         stdin!.on("error", () => undefined);
         stdin!.end(prompt);
@@ -213,30 +199,6 @@ async function invoke(
   }
 }
 
-const OPERATOR_DIAGNOSTIC_WORDS = new Set(
-  (
-    "abort aborted authentication binary certificate command configuration connect connection credentials " +
-    "decrypt directory discover dns download endpoint error exception exec executable exit expired failed " +
-    "fetch filesystem format handshake hook installation invalid io json key library local managed mcp " +
-    "missing module network node oauth open parse path permission plugin policy profile quota read " +
-    "refused rejected revoked sandbox settings shell signal socket spawn token timeout tls transport " +
-    "unavailable unsupported version wrapper write"
-  ).split(" "),
-);
-
-function redactedCliDiagnostic(stderr: string): string {
-  const words =
-    stderr
-      .slice(0, 1024)
-      .toLowerCase()
-      .match(/[a-z][a-z0-9_-]*/g) ?? [];
-  const diagnostic = words.map((word) => (OPERATOR_DIAGNOSTIC_WORDS.has(word) ? word : "[redacted]"));
-  return diagnostic
-    .filter((word, i) => word !== "[redacted]" || diagnostic[i - 1] !== word)
-    .slice(0, 24)
-    .join(" ");
-}
-
 const SPAWN_DIAGNOSTICS = new Map([
   ["ENOENT", "CLI executable or input file missing"],
   ["EACCES", "CLI local access denied"],
@@ -244,59 +206,27 @@ const SPAWN_DIAGNOSTICS = new Map([
   ["EISDIR", "CLI wrapper or input file could not be opened"],
 ]);
 
-function rejectedCliOption(stderr: string, args: readonly string[]): string | undefined {
-  const option = /(?:unknown|unrecognized) option\s+['"`]?(-{1,2}[a-z][a-z0-9-]*)/i.exec(stderr.slice(0, 1024))?.[1];
-  return option && args.includes(option) ? option : undefined;
-}
+type CliResult = { type?: string; subtype?: string; is_error?: boolean; result?: string };
 
-function cliDiagnostic(stderr: string): string | undefined {
-  const message = stderr.slice(0, 1024).toLowerCase();
-  const includes = (...parts: string[]) => parts.some((part) => message.includes(part));
-  if (message.includes("unknown option") || message.includes("unrecognized option")) return "unsupported CLI option";
-  if (message.includes("not logged in") || message.includes("authentication") || message.includes("unauthorized"))
-    return "CLI authentication failed";
-  if (message.includes("rate limit") || message.includes("quota") || message.includes("usage limit"))
-    return "CLI usage limit reached";
-  if (message.includes("overloaded") || message.includes("service unavailable")) return "CLI service unavailable";
-  if (
-    includes(
-      "invalid configuration",
-      "invalid settings",
-      "failed to parse",
-      "malformed configuration",
-      "malformed settings",
-    )
-  )
-    return "CLI settings could not be parsed";
-  if (includes("permission denied", "access denied", "eacces")) return "CLI local access denied";
-  if (includes("cannot open", "cannot read", "eisdir")) return "CLI wrapper or input file could not be opened";
-  if (includes("command not found", "module not found", "err_module_not_found", "cannot find module"))
-    return "CLI installation or dependency missing";
-  if (includes("no such file or directory", "enoent")) return "CLI executable or input file missing";
-  if (message.includes("connection") || message.includes("network")) return "CLI connection failed";
-  return undefined;
-}
-
-type CliResult = { type?: string; subtype?: string; is_error?: boolean; result?: string; errors?: unknown };
-
-function terminalResult(stdout: string): CliResult | undefined {
-  for (const line of stdout.trim().split("\n").reverse()) {
-    try {
-      const event = JSON.parse(line) as CliResult | null;
-      if (event?.type === "result") return event;
-    } catch {
-      continue;
-    }
+function terminalResult(line: string): CliResult | undefined {
+  try {
+    const event = JSON.parse(line) as CliResult | null;
+    return event?.type === "result" ? event : undefined;
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 function resultDiagnostic(result: CliResult | undefined): string | undefined {
-  if (!result) return undefined;
-  if (result.subtype === "error_max_budget_usd" || result.subtype === "error_max_turns")
-    return "CLI usage limit reached";
-  const message = Array.isArray(result.errors) ? result.errors.find((text) => typeof text === "string") : result.result;
-  return typeof message === "string" ? cliDiagnostic(message) : undefined;
+  switch (result?.subtype) {
+    case "error_max_budget_usd":
+    case "error_max_turns":
+      return "CLI usage limit reached";
+    case "error_during_execution":
+      return "CLI execution failed";
+    default:
+      return result?.is_error ? "CLI returned an error result" : undefined;
+  }
 }
 
 const authChecks = new Map<string, Promise<void>>();
@@ -321,8 +251,8 @@ export function checkClaudeCodeAuth(config: Config): Promise<void> {
 }
 
 async function probeClaudeCodeAuth(config: Config) {
-  const stdout = await invoke(config, ["auth", "status"], 10_000);
-  const status = parseCliJson(stdout);
+  const { authOutput } = await invoke(config, ["auth", "status"], 10_000);
+  const status = parseCliJson(authOutput);
   if (typeof status?.loggedIn !== "boolean") {
     console.warn("[claude-code] auth status returned an invalid response");
     throw new ClaudeCodeError("Claude Code on this server returned an invalid response.");
@@ -368,8 +298,10 @@ export async function claudeCodePrompt(
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
-  let tokens = countTokens(required);
-  if (tokens > maxTokens) return null;
+  const currentTokens = countTokens(required);
+  if (currentTokens > maxTokens) return null;
+  const historyBudget = Math.min(maxTokens - currentTokens, (maxTokens * COMPACT_KEEP_PERCENT.default) / 100);
+  let historyTokens = 0;
   const candidates: string[] = [];
   let screenChars = claudeCodeHistoryPayload([], current).length;
   for await (const item of history) {
@@ -381,8 +313,8 @@ export async function claudeCodePrompt(
         break;
       }
     }
-    tokens += countTokens(`${message},`);
-    if (tokens > maxTokens) break;
+    historyTokens += countTokens(`${message},`);
+    if (historyTokens > historyBudget) break;
     candidates.push(message);
   }
   const chronological = candidates.reverse();
@@ -429,7 +361,7 @@ export async function runClaudeCode(
   },
 ) {
   if (!authChecked) await withAbort(() => checkClaudeCodeAuth(config), signal);
-  const stdout = await invoke(
+  const { result } = await invoke(
     config,
     [
       "--print",
@@ -456,7 +388,6 @@ export async function runClaudeCode(
     dispatch,
     guidance,
   );
-  const result = terminalResult(stdout);
   if (
     result?.subtype === "success" &&
     result.is_error === false &&

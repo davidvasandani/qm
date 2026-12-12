@@ -1,11 +1,14 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
-import { startSignalPoll } from "../runs/run-signal-store.ts";
 import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { handleClaudeCodeTurn, withPrivateClaudeCodeSession } from "./orchestrator/claude-code-turn.ts";
-import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../config.ts";
+import {
+  handleClaudeCodeTurn,
+  recoverClaudeCodeTurn,
+  startClaudeCodeCancellation,
+  withPrivateClaudeCodeSession,
+} from "./orchestrator/claude-code-turn.ts";
+import { claudeCodeForTenant } from "../config.ts";
 import {
   allowsClaudeCode,
-  claudeCodeApprovalDigest,
   isPersonalClaudeCodeSession,
   isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
@@ -13,7 +16,6 @@ import {
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
-  claudeCodeDisplayReply,
   isAgentReply,
   isOverheard,
   isShownReply,
@@ -158,6 +160,7 @@ import {
   approvalView,
   createApprovalDecisions,
   createApprovalLedger,
+  inspectApprovalReplay,
   newApprovalRecord,
   resolveLiveApproval,
   supersedeEarlierApprovals,
@@ -217,7 +220,6 @@ import { ownPrivateConversation, personKey, rosterIds, samePerson } from "../dir
 import { carriesPersonAuthority } from "../api/artifact-share.ts";
 import { sleep, withAbort } from "../util/async.ts";
 import { hashId } from "../util/crypto.ts";
-import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
 import { LRUCache } from "lru-cache";
 import type { Orchestrator, OrchestratorDeps, OrchestratorInput } from "./orchestrator/types.ts";
@@ -292,7 +294,6 @@ import {
   createSkillScreen,
   createToolResultScreen,
   screenInboundInput,
-  screenedFields,
   type SecurityScreenContext,
 } from "./orchestrator/security-screen.ts";
 import { createTurnSandboxes } from "./orchestrator/sandboxes.ts";
@@ -705,47 +706,15 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reason: "Start a new chat for this request. This chat uses Claude Code.",
         };
       const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
-      const priorClaudeItems =
-        wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat && input.runId
-          ? await deps.sessions.getItems(storedSession.id, { turnId: input.runId })
-          : [];
-      const priorClaudeUser = priorClaudeItems.find(isUserItem);
-      const priorClaudeReply = priorClaudeItems.find(isAgentReply);
-      if (storedSession && priorClaudeItems.some((item) => item.kind === "Stop"))
-        return { status: "silent", sessionId: storedSession.id, stopped: true };
-      if (storedSession && priorClaudeReply?.text) {
-        const recoverySignal = AbortSignal.any(
-          [input.cancel, input.shutdown].filter((value): value is AbortSignal => !!value),
-        );
-        try {
-          const recovered = await withPrivateClaudeCodeSession(
-            deps,
-            tenant.id,
-            storedSession.id,
-            scopeId,
-            actor.id,
-            recoverySignal,
-            async (): Promise<TurnResult> => ({
-              status: "ok",
-              sessionId: storedSession.id,
-              reply: claudeCodeDisplayReply(priorClaudeReply),
-              sourceUserSeq: priorClaudeUser?.seq,
-              sourceAssistantEntrySeq: priorClaudeReply.seq,
-            }),
-          );
-          return (
-            recovered ?? {
-              status: "refused",
-              sessionId: storedSession.id,
-              reason: "Claude Code requires a private personal chat.",
-            }
-          );
-        } catch (error) {
-          if (input.shutdown?.aborted) return { status: "queued", sessionId: storedSession.id };
-          if (input.cancel?.aborted) return { status: "silent", sessionId: storedSession.id, stopped: true };
-          throw error;
-        }
-      }
+      const { priorUser: priorClaudeUser, result: savedClaudeResult } = await recoverClaudeCodeTurn({
+        deps,
+        session: wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat ? storedSession : null,
+        tenantId: tenant.id,
+        scopeId,
+        actorId: actor.id,
+        input,
+      });
+      if (savedClaudeResult) return savedClaudeResult;
       if (wantsClaudeCode && !claudeCodeDeclined && storedSession && isSharedScope(storedSession.scopeId))
         return {
           status: "refused",
@@ -998,52 +967,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const people = [
         ...new Set([...shownPeople.map((p) => p.name), ...unscreenedCredentials.map((c) => c.label)]),
       ].sort();
-      const approvalSession = input.approval ? storedSession : null;
-      const recoveredClaudeApproval = !!(
-        claudeCode &&
-        approvalSession &&
-        !approvalRecord &&
-        input.runId &&
-        (input.attempt ?? 1) > 1 &&
-        input.approval?.approved &&
-        (await deps.sessions.getItems(approvalSession.id, { turnId: input.runId })).some(
-          (item) =>
-            item.kind === "ElicitationResponse" &&
-            item.approved === true &&
-            item.elicitId === input.approval?.requestId &&
-            item.body.command === "security-screen" &&
-            item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
-            samePerson(item.author, actor.id),
-        )
-      );
-      const heldPeople = new Set(approvalRecord?.people);
-      const approvalReplaysFlaggedRequest =
-        !!approvalRecord?.request &&
-        canonicalJson(screenedFields(approvalRecord.request, approvalRecord.homeChannel, [])) ===
-          canonicalJson(screenedFields(input, homeChannel?.channelName, []));
-      const approvalReplaysOwnRequest =
-        !!approvalSession && approvalRecord?.sessionId === approvalSession.id && approvalReplaysFlaggedRequest;
-      const heldInputAllowedBy =
-        approvalReplaysOwnRequest &&
-        input.approval?.approved === true &&
-        (approvalRecord?.kind === "input" || samePerson(approvalRecord?.allowedInputBy, actor.id))
-          ? actor.id
-          : undefined;
-      const replaysHeldInput =
-        recoveredClaudeApproval ||
-        (((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
-          people.every((name) => heldPeople.has(name)));
-      if (
-        claudeCode &&
-        input.approval &&
-        (input.approval.also?.length ||
-          (!recoveredClaudeApproval &&
-            (!replaysHeldInput ||
-              approvalRecord?.kind !== "input" ||
-              approvalRecord.request?.model !== CLAUDE_CODE_MODEL)))
-      )
+      const {
+        recoveredClaudeApproval,
+        heldPeople,
+        heldInputAllowedBy,
+        replaysHeldInput,
+        releasedAttachments,
+        unavailable,
+      } = await inspectApprovalReplay({
+        input,
+        session: storedSession,
+        approvalRecord,
+        isClaudeCode: Boolean(claudeCode),
+        sessions: deps.sessions,
+        actorId: actor.id,
+        homeChannelName: homeChannel?.channelName,
+        people,
+      });
+      if (unavailable)
         return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
-      const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
       const screenInbound =
         securityPolicy.screening !== "off" && !replaysHeldInput && input.approval?.approved !== false;
       const screenSession: { id?: string } = {};
@@ -1059,42 +1001,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reportFailure("orchestrator: persist security screen request snapshot", err);
         }
       };
-      const claudeStop = claudeCode && input.runId ? new AbortController() : undefined;
-      const stopPolling =
-        claudeStop && input.runId
-          ? startSignalPoll(
-              deps.signals,
-              input.runId,
-              {
-                onSteer: async () => false,
-                onAbort: async () => claudeStop.abort(),
-              },
-              { onError: swallowAs("orchestrator: Claude Code run signals", undefined) },
-            )
-          : undefined;
-      await using _claudeSignalsCleanup = stopPolling ? { [Symbol.asyncDispose]: stopPolling } : undefined;
-      const claudeCancel = claudeStop
-        ? AbortSignal.any(input.cancel ? [input.cancel, claudeStop.signal] : [claudeStop.signal])
-        : input.cancel;
-      const wallClockMs =
-        input.turnWallClockMs && input.turnWallClockMs > 0 ? input.turnWallClockMs : deps.defaultTurnWallClockMs;
-      const claudeTimeLimit = wallClockMs > 0 ? wallClockMs : (deps.runMaxAgeMs ?? CONFIG_DEFAULTS.runMaxAgeMs);
-      const deadline = claudeCode
-        ? AbortSignal.timeout(Math.min(2_147_483_647, Math.max(1, Math.ceil(claudeTimeLimit))))
-        : undefined;
-      const claudeSignal = claudeCode
-        ? AbortSignal.any([claudeCancel, input.shutdown, deadline].filter((value): value is AbortSignal => !!value))
-        : undefined;
-      const cancelledClaudeTurn = (sessionId?: string): TurnResult => {
-        if (input.shutdown?.aborted) return { status: "queued", sessionId };
-        if (claudeCancel?.aborted) return { status: "silent", sessionId, stopped: true };
-        return {
-          status: "refused",
-          sessionId,
-          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
-          reason: deadline?.aborted ? "Claude Code reached this turn's time limit." : errMessage(claudeSignal?.reason),
-        };
-      };
+      const claudeCancellation = claudeCode ? startClaudeCodeCancellation(deps, input, priorClaudeUser) : undefined;
+      await using _claudeSignalsCleanup = claudeCancellation;
+      const claudeSignal = claudeCancellation?.signal;
+      const cancelledClaudeTurn = (sessionId?: string) => claudeCancellation!.result(sessionId);
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,
@@ -1297,10 +1207,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (claudeCode && claudeSignal) {
         return await handleClaudeCodeTurn({
           deps,
-          input: { ...input, cancel: claudeCancel },
+          input: { ...input, cancel: claudeCancellation?.cancel },
           claudeCode,
           signal: claudeSignal,
-          deadline,
+          deadline: claudeCancellation?.deadline,
           tenant,
           actorId: actor.id,
           scopeId,

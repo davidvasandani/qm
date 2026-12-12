@@ -1,7 +1,7 @@
 import { isTenantId } from "./tenants/context.ts";
 import { isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
-import { isClaudeSubscriptionToken, usableAnthropicKey } from "./model/claude-subscription.ts";
+import { isClaudeSubscriptionToken } from "./model/claude-subscription.ts";
 import { isDnsLabel } from "../plugins/chassis/src/dns-label.ts";
 import {
   deploymentBrokerCredentialsFromEnv,
@@ -198,9 +198,7 @@ export function configuredModel(config: Config): string | undefined {
 
 export function providerKeysPresent(config: Config): ModelProviderAvailability {
   return {
-    anthropic: Boolean(
-      usableAnthropicKey(config.anthropicApiKey) || (legacyClaudeOAuthEnabled() && config.claudeAuthCredential),
-    ),
+    anthropic: Boolean(config.anthropicApiKey || config.claudeAuthCredential),
     openai: Boolean(config.openaiApiKey),
     openrouter: Boolean(config.openrouterApiKey),
     ...(config.codexAuthCredential ? { codexOAuth: true } : {}),
@@ -212,10 +210,7 @@ export function baseModelProviders(config: Config): ModelProviderAvailability | 
 }
 
 export function companySubscriptionAuth(config: Config): ModelProvider | undefined {
-  if (
-    legacyClaudeOAuthEnabled() &&
-    (config.anthropicApiKey ? isClaudeSubscriptionToken(config.anthropicApiKey) : config.claudeAuthCredential)
-  )
+  if (config.anthropicApiKey ? isClaudeSubscriptionToken(config.anthropicApiKey) : config.claudeAuthCredential)
     return "anthropic";
   if (config.codexAuthCredential) return "openai";
   return undefined;
@@ -464,18 +459,6 @@ export function claudeCodeForTenant(tenant: string) {
   return config?.tenant === tenant ? config : undefined;
 }
 
-export function legacyClaudeOAuthSetting(env = process.env): boolean | undefined {
-  return env.ENABLE_LEGACY_CLAUDE_OAUTH === undefined ? undefined : env.ENABLE_LEGACY_CLAUDE_OAUTH === "true";
-}
-
-export function legacyClaudeOAuthEnabled(env = process.env): boolean {
-  return legacyClaudeOAuthSetting(env) ?? true;
-}
-
-export function anthropicApiKeyFromEnvironment(env = process.env, allowSubscription = legacyClaudeOAuthEnabled(env)) {
-  return usableAnthropicKey(env.ANTHROPIC_API_KEY, allowSubscription);
-}
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   claudeCodeConfig(env);
   const s3Endpoint = env.AWS_ENDPOINT_URL_S3?.trim();
@@ -523,10 +506,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env.SWARM_DEFAULTS === undefined ? undefined : JSON.parse(env.SWARM_DEFAULTS),
   );
   const codexAuthCredential = env.CODEX_AUTH_CREDENTIAL?.trim() || undefined;
-  const anthropicApiKey = anthropicApiKeyFromEnvironment(env);
-  const claudeAuthCredential = legacyClaudeOAuthEnabled(env)
-    ? env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined
-    : undefined;
+  const claudeAuthCredential = env.CLAUDE_AUTH_CREDENTIAL?.trim() || undefined;
   const publicApiUrl = env.PUBLIC_API_URL ?? env.AGENT_API_URL;
   const publicUrl = env.PUBLIC_WEB_URL || publicApiUrl;
   const deploy = deploySettings(env, publicUrl);
@@ -666,7 +646,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(claudeAuthCredential ? { claudeAuthCredential } : {}),
     ...(env.PI_TITLE_MODEL ? { titleModelId: env.PI_TITLE_MODEL } : {}),
     ...(env.PI_JUDGE_MODEL ? { judgeModelId: env.PI_JUDGE_MODEL } : {}),
-    ...(anthropicApiKey ? { anthropicApiKey } : {}),
+    ...(env.ANTHROPIC_API_KEY ? { anthropicApiKey: env.ANTHROPIC_API_KEY } : {}),
     ...(env.OPENAI_API_KEY ? { openaiApiKey: env.OPENAI_API_KEY } : {}),
     ...(env.OPENROUTER_API_KEY ? { openrouterApiKey: env.OPENROUTER_API_KEY } : {}),
     ...(modelProvider ? { modelProvider } : {}),

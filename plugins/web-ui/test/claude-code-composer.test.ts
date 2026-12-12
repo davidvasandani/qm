@@ -53,6 +53,11 @@ for (const regularModels of [false, true]) {
       const input = composer.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
       assert.ok(input);
       assert.match(composer.state.host!.textContent ?? "", /Claude Code/);
+      composer.composer.setQueuedRuns(composer.state.threadRef!, [{ runId: "queued-1", text: "Follow-up" }]);
+      composer.drawActiveChat();
+      const queued = composer.state.host!.querySelector('[aria-label="Queued messages"]');
+      assert.match(queued?.textContent ?? "", /Queued/);
+      assert.doesNotMatch(queued?.textContent ?? "", /Steer/);
       assert.doesNotMatch(composer.state.host!.textContent ?? "", /Could not load runtime settings/);
       assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".composer-attach")?.disabled, true);
       const paste = new window.Event("paste", { bubbles: true, cancelable: true });
@@ -446,6 +451,7 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     path: "/",
     listSessions: [session],
     session,
+    approvals: () => [{ requestId: "approval-1", command: "Review input" }],
     api(path) {
       if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
       return undefined;
@@ -459,6 +465,13 @@ test("a saved Claude Code chat remains pinned when its profile is disabled", asy
     await settle(() => host?.textContent?.includes("Claude Code is unavailable") === true);
     assert.match(host?.textContent ?? "", /Claude Code is unavailable/);
     assert.equal(host?.querySelector("textarea"), null);
+    const card = () => host?.querySelector('[aria-label="Approval"]');
+    await settle(() => !!card());
+    assert.match(card()?.textContent ?? "", /Review input/);
+    assert.deepEqual(
+      [...(card()?.querySelectorAll("button") ?? [])].map((button) => button.textContent?.trim()),
+      ["Decline"],
+    );
     assert.ok(!h.requests.some((path) => path.startsWith("/api/turn?")));
   } finally {
     await h.close();

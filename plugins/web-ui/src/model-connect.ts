@@ -18,7 +18,6 @@ interface Status {
   account: Source | "personal";
   individualModelAuth: boolean;
   required: boolean;
-  legacyClaudeOAuth?: boolean;
   connections: { provider: Provider; kind: "apikey" | "oauth" }[];
 }
 
@@ -233,11 +232,7 @@ class ModelConnect extends LitElement {
     if (this.working || this.entering) return;
     if (id !== "company" && !this.kindOf(id)) {
       if (this.open === id) this.close();
-      else
-        void this.connectWith(
-          id,
-          id === "anthropic" && this.status?.legacyClaudeOAuth === false ? "apikey" : "subscription",
-        );
+      else void this.connectWith(id, "subscription");
       return;
     }
     if (this.status?.account !== id) void this.use(id);
@@ -548,18 +543,14 @@ class ModelConnect extends LitElement {
     else body = this.chatgptSteps(flow.kind === "chatgpt" ? flow : null);
     return html`<div class="mc-panel">
       ${body} ${error}
-      ${
-        p.id === "anthropic" && this.status?.legacyClaudeOAuth === false
-          ? nothing
-          : html`<button
-              class="settings-theme-link mc-alt"
-              type="button"
-              ?disabled=${this.working !== null}
-              @click=${() => void this.connectWith(p.id, viaKey ? "subscription" : "apikey")}
-            >
-              ${viaKey ? `Sign in with ${p.app} instead` : "Use an API key instead"}
-            </button>`
-      }
+      <button
+        class="settings-theme-link mc-alt"
+        type="button"
+        ?disabled=${this.working !== null}
+        @click=${() => void this.connectWith(p.id, viaKey ? "subscription" : "apikey")}
+      >
+        ${viaKey ? `Sign in with ${p.app} instead` : "Use an API key instead"}
+      </button>
     </div>`;
   }
 

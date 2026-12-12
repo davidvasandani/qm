@@ -105,7 +105,7 @@ export function createPostgresRunStore(
         `WITH picked AS (
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
-             AND CASE WHEN qm_run_uses_claude_code(candidate.request)
+             AND CASE WHEN candidate.execution_class = 'claude-code'
                THEN candidate.tenant_id=$6::uuid AND qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
@@ -171,7 +171,7 @@ export function createPostgresRunStore(
       const { rows } = await q(
         `SELECT DISTINCT candidate.session_id FROM runs candidate WHERE candidate.session_id = ANY($1::text[])
            AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}
-           AND (NOT qm_run_uses_claude_code(candidate.request) OR
+           AND (candidate.execution_class <> 'claude-code' OR
              (candidate.tenant_id=$4::uuid AND qm_claude_code_slot_available(candidate.tenant_id, true)))`,
         [sessionIds, createdBefore, Date.now(), claudeCodeTenant],
       );

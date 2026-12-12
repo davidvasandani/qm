@@ -967,7 +967,7 @@ try {
   assert.equal(shortFollowUp.result?.status, "ok");
   assert.match(
     shortFollowUp.result.reply ?? "",
-    /omitted some earlier messages because they did not fit within the transcript byte limit/,
+    /omitted some earlier messages because they did not fit within one screening request/,
   );
   assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
   const savedAnswer = await built.sessions.getItem(
@@ -975,7 +975,7 @@ try {
     shortFollowUp.result.sourceAssistantEntrySeq!,
   );
   assert.equal(savedAnswer?.text, "reply from CLI");
-  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /transcript byte limit/);
+  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /screening request/);
 
   const slowHistoryThread = claimThread();
   const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
@@ -1259,7 +1259,7 @@ test(
   },
 );
 
-test("an unrecognized CLI result retains redacted stderr in the operator log", async (t) => {
+test("a CLI failure records its structured result and a stderr fingerprint", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "qm-claude-diagnostic-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const bin = join(home, "claude");
@@ -1284,7 +1284,8 @@ process.exitCode = 1;
   const failure = warning.mock.calls.find(({ arguments: [message] }) => message === "[claude-code] process failed");
   assert.ok(failure);
   const diagnostic = JSON.stringify(failure.arguments[1]);
-  assert.match(diagnostic, /redactedDiagnostic/);
+  assert.match(diagnostic, /CLI execution failed/);
+  assert.match(diagnostic, /diagnosticId/);
   assert.doesNotMatch(diagnostic, /opaque-secret-value/);
 });
 

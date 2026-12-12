@@ -49,37 +49,21 @@ export function tenantListeners<A extends unknown[]>(label: string): TenantListe
 
 const tenantLoads = new Set<() => Promise<void>>();
 
-export function onTenantLoad(
-  load: () => Promise<unknown>,
-  refreshMs?: number,
-  options?: { afterLoad?: () => Promise<unknown> },
-): () => void {
-  const afterLoad = options?.afterLoad;
-  const runs = perTenant<{ run?: Promise<void>; at?: number; refreshing?: boolean; background?: Promise<void> }>(
-    () => ({}),
-  );
+export function onTenantLoad(load: () => Promise<unknown>, refreshMs?: number): () => void {
+  const runs = perTenant<{ run?: Promise<void>; at?: number; refreshing?: boolean }>(() => ({}));
   const memoized = (): Promise<void> => {
     const state = runs();
-    const loadAndSchedule = () =>
-      load().then(() => {
-        state.at = Date.now();
-        if (!afterLoad || state.background) return;
-        state.background = Promise.resolve()
-          .then(afterLoad)
-          .then(() => undefined)
-          .catch((error: unknown) => swallow("background tenant load", error))
-          .finally(() => (state.background = undefined));
-      });
     if (state.run) {
       if (refreshMs !== undefined && !state.refreshing && Date.now() - (state.at ?? Infinity) >= refreshMs) {
         state.refreshing = true;
-        void loadAndSchedule()
+        void load()
+          .then(() => (state.at = Date.now()))
           .catch((e: unknown) => swallow("tenant load refresh", e))
           .finally(() => (state.refreshing = false));
       }
       return state.run;
     }
-    const run = loadAndSchedule();
+    const run = load().then(() => void (state.at = Date.now()));
     state.run = run;
     run.catch(() => state.run === run && (state.run = undefined));
     return run;

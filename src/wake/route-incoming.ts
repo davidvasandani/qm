@@ -68,6 +68,10 @@ export function stopsLiveWork(message: Pick<Incoming, "origin" | "text" | "selfH
 }
 
 export function liveTurnOf(run: Run, handlesThisMessage = false): Extract<LiveTurn, { kind: "run" }> {
+  const interactive =
+    run.executionClass === undefined
+      ? !isClaudeCodeModel(run.request.model)
+      : run.executionClass === "regular" && !run.claudeCodeReplySaved;
   return {
     kind: "run",
     origin: run.request.origin.kind,
@@ -75,7 +79,7 @@ export function liveTurnOf(run: Run, handlesThisMessage = false): Extract<LiveTu
     modelAccount: run.request.modelAccount ?? "company",
     dedupKey: run.dedupKey ?? null,
     handlesThisMessage,
-    ...(isClaudeCodeModel(run.request.model) ? { steerable: false as const } : {}),
+    ...(!interactive ? { steerable: false as const } : {}),
     ...(run.request.botActor ? { bot: true } : {}),
   };
 }

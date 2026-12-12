@@ -759,27 +759,28 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "checking" && !fireArmed())
       return html`<div class="composer-wrap">
         ${header}
-        <p role="status">${composerState.error || "Loading chat model…"}</p>
-        ${composerState.error ? html`<button type="button" @click=${ctx.chat.refreshClaudeCodeRoute}>Retry</button>` : nothing}
+        ${
+          composerState.error
+            ? html`<div class="composer-error" role="status">
+                ${composerState.error}
+                <button class="btn compact" type="button" @click=${() => void ctx.chat.refreshClaudeCodeRoute(true)}>
+                  Retry
+                </button>
+              </div>`
+            : html`<div class="composer-note" role="status">Loading chat model…</div>`
+        }
       </div>`;
-    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "unavailable")
+    if (!options.prepareSubmit && ctx.chat.state.claudeCodeRoute === "unavailable") {
+      const approvals = ctx.chat.activePendingApprovals();
       return html`<div class="composer-wrap">
         ${header}
-        <p role="status">Claude Code is unavailable for this chat.</p>
-        <button type="button" @click=${openRegularChat}>Start regular chat</button>
-        ${ctx.chat
-          .activePendingApprovals()
-          .map(
-            (approval) =>
-              html`<button
-                type="button"
-                ?disabled=${ctx.chat.state.resolvingApprovals.has(approval.requestId)}
-                @click=${() => ctx.chat.resolveCommandApproval({ requestId: approval.requestId, approved: false })}
-              >
-                Decline ${approval.summary || "approval"}
-              </button>`,
-          )}
+        ${approvals.length ? composerApprovalPanel(approvals, ctx.chat.resolveCommandApproval, "decline-only") : nothing}
+        <div class="composer-error" role="status">
+          Claude Code is unavailable for this chat.
+          <button class="btn compact" type="button" @click=${openRegularChat}>Start regular chat</button>
+        </div>
       </div>`;
+    }
     if (needsPersonalModelAccount())
       return html`<div class="composer-wrap">
         ${header}<qm-model-connect gate @model-connect-ready=${() => ctx.chat.drawActiveChat(agent)}></qm-model-connect>
@@ -854,8 +855,8 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         : undefined;
     const runtimeControls =
       selectedModel === claudeCodeOption
-        ? html`<span>${claudeCodeOption.label}</span>
-            <button type="button" @click=${openRegularChat}>
+        ? html`<span class="menu-label">${claudeCodeOption.label}</span>
+            <button class="btn compact" type="button" @click=${openRegularChat}>
               ${ctx.chat.state.sessionId ? "Start regular chat" : "Use regular chat"}
             </button>`
         : modelPicker.render(agent, selectedModel, inputBlocked, routed);
@@ -887,7 +888,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
             : nothing
         }
         ${attachmentStrip(agent)}
-        ${approvalPauses.length ? composerApprovalPanel(approvalPauses, ctx.chat.resolveCommandApproval, docked.length > 0) : nothing}
+        ${approvalPauses.length ? composerApprovalPanel(approvalPauses, ctx.chat.resolveCommandApproval, docked.length ? "docked" : undefined) : nothing}
         ${!approvalPauses.length && receipt ? approvalReceipt(receipt) : nothing}
         ${composerInput({
           value: composerState.draft,
@@ -1105,9 +1106,14 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     if (agent && canSteer(agent)) ctx.chat.drawActiveChat(agent);
   });
 
+  function steeringSupported(): boolean {
+    const runtime = ctx.chat.turnRuntime();
+    if (runtime) return runtime.modelId !== claudeCodeOption.model.id;
+    return ctx.chat.state.claudeCodeRoute !== "claude-code" || fireArmed();
+  }
+
   function canSteer(agent: Agent): boolean {
-    if (ctx.chat.state.claudeCodeRoute === "claude-code") return false;
-    return agent.state.isStreaming && !ctx.chat.isStopping() && ctx.chat.hasLiveRun();
+    return steeringSupported() && agent.state.isStreaming && !ctx.chat.isStopping() && ctx.chat.hasLiveRun();
   }
 
   function queuedStrip(agent: Agent): TemplateResult | typeof nothing {
@@ -1173,15 +1179,19 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
                   <span class="queued-text" dir="auto" ${tip(q.text || "Files, no text")}
                     >${q.text || (q.hasAttachments ? "(files)" : "")}</span
                   >
-                  <button
-                    type="button"
-                    class="queued-steer"
-                    ?disabled=${!steerable}
-                    ${tip(steerTip())}
-                    @click=${() => void steerQueued(agent, q)}
-                  >
-                    ${icon(CornerDownRight, 13)}<span>Steer</span>
-                  </button>
+                  ${
+                    steeringSupported()
+                      ? html`<button
+                          type="button"
+                          class="queued-steer"
+                          ?disabled=${!steerable}
+                          ${tip(steerTip())}
+                          @click=${() => void steerQueued(agent, q)}
+                        >
+                          ${icon(CornerDownRight, 13)}<span>Steer</span>
+                        </button>`
+                      : nothing
+                  }
                   <button
                     type="button"
                     class="queued-steer"
@@ -1279,8 +1289,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
   function composerApprovalPanel(
     approvals: PendingApproval[],
     resolve: (decision: ApprovalDecision) => void | Promise<void> = ctx.chat.resolveCommandApproval,
-    docked = false,
+    mode?: "docked" | "decline-only",
   ): TemplateResult {
+    const docked = mode === "docked";
     const resolving = ctx.chat.state.resolvingApprovals;
     const busy = resolving.size > 0;
     const decide = (decision: ApprovalDecision): void => {
@@ -1295,10 +1306,13 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         typing: docked && !!composerState.draft.trim() && declinedByReply(approvals).length > 0,
         busy,
         decide,
-        approveAll: () => {
-          if (docked) showReceipt("approved", approvals);
-          void decideEach(approvals, true, resolve);
-        },
+        approveAll:
+          mode === "decline-only"
+            ? undefined
+            : () => {
+                if (docked) showReceipt("approved", approvals);
+                void decideEach(approvals, true, resolve);
+              },
         declineAll: () => {
           if (docked) showReceipt("declined", approvals);
           void decideEach(approvals, false, resolve);

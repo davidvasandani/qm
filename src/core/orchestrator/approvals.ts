@@ -1,3 +1,4 @@
+import { screenedFields } from "./security-screen.ts";
 import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
 import { claudeCodeApprovalDigest } from "../../model/claude-code-scope.ts";
 import type { ApprovedToolCall, SteeredApproval } from "../../agent/agent.ts";
@@ -25,6 +26,79 @@ import { approvalCardId, approvedCallId } from "../approval-id.ts";
 import { canonicalJson } from "../../../cli/src/canonical-json.ts";
 import { redactCommandSecrets } from "../../sandbox/exec-process-session.ts";
 import { isSensitiveKey, redactSecrets } from "../../../plugins/chassis/src/redact-secrets.ts";
+
+export async function inspectApprovalReplay({
+  input,
+  session,
+  approvalRecord,
+  isClaudeCode,
+  sessions,
+  actorId,
+  homeChannelName,
+  people,
+}: {
+  input: OrchestratorInput;
+  session: Session | null;
+  approvalRecord: PendingApprovalRecord | null | undefined;
+  isClaudeCode: boolean;
+  sessions: OrchestratorDeps["sessions"];
+  actorId: string;
+  homeChannelName?: string;
+  people: string[];
+}) {
+  const approvalSession = input.approval ? session : null;
+  const recoveredClaudeApproval = !!(
+    isClaudeCode &&
+    approvalSession &&
+    !approvalRecord &&
+    input.runId &&
+    (input.attempt ?? 1) > 1 &&
+    input.approval?.approved &&
+    (await sessions.getItems(approvalSession.id, { turnId: input.runId })).some(
+      (item) =>
+        item.kind === "ElicitationResponse" &&
+        item.approved === true &&
+        item.elicitId === input.approval?.requestId &&
+        item.body.command === "security-screen" &&
+        item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
+        samePerson(item.author, actorId),
+    )
+  );
+  const heldPeople = new Set(approvalRecord?.people);
+  const approvalReplaysFlaggedRequest =
+    !!approvalRecord?.request &&
+    canonicalJson(screenedFields(approvalRecord.request, approvalRecord.homeChannel, [])) ===
+      canonicalJson(screenedFields(input, homeChannelName, []));
+  const approvalReplaysOwnRequest =
+    !!approvalSession && approvalRecord?.sessionId === approvalSession.id && approvalReplaysFlaggedRequest;
+  const heldInputAllowedBy =
+    approvalReplaysOwnRequest &&
+    input.approval?.approved === true &&
+    (approvalRecord?.kind === "input" || samePerson(approvalRecord?.allowedInputBy, actorId))
+      ? actorId
+      : undefined;
+  const replaysHeldInput =
+    recoveredClaudeApproval ||
+    (((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
+      people.every((name) => heldPeople.has(name)));
+  const unavailable =
+    isClaudeCode &&
+    input.approval &&
+    (input.approval.also?.length ||
+      (!recoveredClaudeApproval &&
+        (!replaysHeldInput ||
+          approvalRecord?.kind !== "input" ||
+          approvalRecord.request?.model !== CLAUDE_CODE_MODEL)));
+  const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
+  return {
+    recoveredClaudeApproval,
+    heldPeople,
+    heldInputAllowedBy,
+    replaysHeldInput,
+    releasedAttachments,
+    unavailable,
+  };
+}
 
 function grantModesWithin(
   allowed: ApprovalGrantModes,

@@ -96,8 +96,6 @@ import {
   baseModelProviders,
   companySubscriptionAuth,
   claudeCodeConfig,
-  legacyClaudeOAuthEnabled,
-  legacyClaudeOAuthSetting,
   configuredModel,
   providerKeysPresent,
   type Config,
@@ -699,7 +697,7 @@ export function buildApp(
       return {
         ...direct,
         ...(directProviderAvailability.codexOAuth ? { codexOAuth: true } : {}),
-        ...(config.claudeAuthCredential && legacyClaudeOAuthEnabled() ? { anthropic: true } : {}),
+        ...(config.claudeAuthCredential ? { anthropic: true } : {}),
         modelIds: new Set(Object.keys(gatewayTransport?.models ?? {})),
       };
     },
@@ -1428,12 +1426,6 @@ export function buildApp(
       reportFailure(context, e);
       throw e;
     };
-  const upgradeLegacyCredential = async () => {
-    const upgraded = await directModelCredentials
-      .backfillLegacyAnthropicCredential()
-      .catch(swallowAs("tenant load: classify stored Anthropic credentials", false));
-    if (upgraded) await refreshModels().catch(reported("tenant load: refresh classified model credentials"));
-  };
   const stopTenantLoad = onTenantLoad(() =>
     Promise.all([
       configStore.hydrate?.().catch(reported("tenant load: hydrate configuration")),
@@ -1444,7 +1436,6 @@ export function buildApp(
   const stopSettingsLoad = onTenantLoad(
     () => loadTenantSettings(pgArtifactMap.pool).catch(reported("tenant load: hydrate tenant settings")),
     TENANT_SETTINGS_REFRESH_MS,
-    legacyClaudeOAuthSetting() === undefined ? undefined : { afterLoad: upgradeLegacyCredential },
   );
   const refreshModels = async () => {
     await gatewayCatalog?.refresh();
@@ -1457,10 +1448,10 @@ export function buildApp(
     const key = model.provider === "openai" ? await modelCredentials.resolve("openai") : null;
     return createMemoryEmbedder(model, key, await modelRoutes.companyGateway(model), overrides.modelCredentialFetch);
   };
-  const resolveModelProviderKeys = async (provider: string) => {
+  const resolveModelProviderKeys = async () => {
     await refreshModels();
     const [anthropic, openai, openrouter, enabledCustom] = await Promise.all([
-      provider === "anthropic" || legacyClaudeOAuthEnabled() ? modelCredentials.resolve("anthropic") : null,
+      modelCredentials.resolve("anthropic"),
       modelCredentials.resolve("openai"),
       modelCredentials.resolve("openrouter"),
       customProviders.enabled(),
@@ -1500,7 +1491,7 @@ export function buildApp(
     }
   };
   const companyClaudeAuthEnv =
-    legacyClaudeOAuthEnabled() && config.claudeAuthCredential && keychain
+    config.claudeAuthCredential && keychain
       ? keychainEnvCredential(keychain, config.claudeAuthCredential, [
           "CLAUDE_CODE_OAUTH_TOKEN",
           "ANTHROPIC_AUTH_TOKEN",
@@ -1516,10 +1507,10 @@ export function buildApp(
       );
     return token ? { anthropic: token } : {};
   };
-  const resolveCompanyProviderKeys = async (provider: string): Promise<ProviderKeys> => {
+  const resolveCompanyProviderKeys = async (): Promise<ProviderKeys> => {
     const [claude, metered, chatgpt] = await Promise.all([
       resolveCompanyClaudeKeys(),
-      resolveModelProviderKeys(provider),
+      resolveModelProviderKeys(),
       resolveCompanySubscriptionKeys(),
     ]);
     return { ...claude, ...metered, ...chatgpt };

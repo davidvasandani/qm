@@ -166,10 +166,10 @@ CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETU
           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
       )
       (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-        WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
+        WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
       UNION ALL
       (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-        WHERE candidate.tenant_id=$2 AND qm_run_uses_claude_code(candidate.request)
+        WHERE candidate.tenant_id=$2 AND candidate.execution_class = 'claude-code'
           AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
       LIMIT 1
     $_$;
@@ -962,7 +962,7 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
         SELECT pending.tenant_id, pending.id, pending.claim_priority, pending.created_at, pending.seq
         FROM runs pending
         WHERE pending.tenant_id=$5 AND $5=ANY(serving_ids)
-          AND pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+          AND pending.status='pending' AND pending.execution_class = 'claude-code'
           AND pending.retry_after <= $3 AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(pending, $3, false))
           AND qm_claude_code_slot_available($5, true)
         ORDER BY pending.claim_priority, pending.created_at, pending.seq LIMIT 1
@@ -978,7 +978,7 @@ CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, l
           WITH picked AS (
             SELECT candidate.tenant_id, candidate.id FROM runs candidate
             WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
-              AND candidate.retry_after <= $3 AND qm_run_uses_claude_code(candidate.request)
+              AND candidate.retry_after <= $3 AND candidate.execution_class = 'claude-code'
               AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
             FOR UPDATE SKIP LOCKED
           )
@@ -1338,10 +1338,10 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, cla
          AND candidate.claim_priority=0 AND candidate.created_at <= $1
     )
     (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE NOT qm_run_uses_claude_code(candidate.request) LIMIT 1)
+      WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
     UNION ALL
     (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE candidate.tenant_id=$3 AND qm_run_uses_claude_code(candidate.request)
+      WHERE candidate.tenant_id=$3 AND candidate.execution_class = 'claude-code'
         AND (SELECT qm_claude_code_slot_available($3, true)) LIMIT 1)
     LIMIT 1 $_$;
 
@@ -1416,7 +1416,7 @@ CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, 
     AS $_$
       WITH expired AS (
         SELECT pending.tenant_id, pending.id FROM runs pending
-        WHERE pending.status='pending' AND qm_run_uses_claude_code(pending.request)
+        WHERE pending.status='pending' AND pending.execution_class = 'claude-code'
           AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
         ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
         FOR UPDATE SKIP LOCKED LIMIT 100
@@ -1570,7 +1570,7 @@ CREATE FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, no
       WITH picked AS (
         SELECT candidate.tenant_id, candidate.id FROM runs candidate
         WHERE candidate.status='pending' AND candidate.retry_after <= $3
-          AND NOT qm_run_uses_claude_code(candidate.request)
+          AND candidate.execution_class <> 'claude-code'
           AND candidate.tenant_id = ANY($5)
           AND ($6 IS NULL OR (candidate.claim_priority, candidate.created_at, candidate.seq) < ($6, $7, $8))
           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
@@ -1589,9 +1589,13 @@ CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, uses_claude_co
       SELECT NOT uses_claude_code
         OR NOT EXISTS (
           SELECT 1 FROM runs active WHERE active.tenant_id=tenant AND active.status='running'
-            AND qm_run_uses_claude_code(active.request)
+            AND active.execution_class = 'claude-code'
         )
     $$;
+
+CREATE FUNCTION public.qm_is_claude_code_model(model text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$ SELECT ($1 IN ('claude-code', 'claude-code:auto')) IS TRUE $_$;
 
 CREATE FUNCTION public.qm_move_exact_personal_scopes() RETURNS TABLE(scope_table text, scope_tenant uuid, moved_rows bigint, dropped_rows bigint)
     LANGUAGE plpgsql
@@ -1803,6 +1807,22 @@ BEGIN
   DELETE FROM personal_scope_tally;
 END $_$;
 
+CREATE FUNCTION public.qm_run_execution_class(request text) RETURNS text
+    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    DECLARE
+      payload jsonb;
+    BEGIN
+      IF NOT pg_input_is_valid(request, 'jsonb') OR request IS NULL THEN RETURN 'regular'; END IF;
+      payload := request::jsonb;
+      IF NOT qm_is_claude_code_model(payload->>'model') THEN RETURN 'regular'; END IF;
+      IF payload#>>'{approval,approved}' = 'false' THEN RETURN 'claude-code-decline'; END IF;
+      IF payload->>'claudeCodeReplySaved' = 'true' THEN RETURN 'regular'; END IF;
+      RETURN 'claude-code';
+    END
+    $$;
+
 SET LOCAL default_tablespace = '';
 
 SET LOCAL default_table_access_method = heap;
@@ -1833,7 +1853,8 @@ CREATE TABLE public.runs (
     preemptions integer DEFAULT 0 NOT NULL,
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
     handbacks integer DEFAULT 0 NOT NULL,
-    bot_limited boolean DEFAULT false NOT NULL
+    bot_limited boolean DEFAULT false NOT NULL,
+    execution_class text GENERATED ALWAYS AS (public.qm_run_execution_class(request)) STORED NOT NULL
 );
 
 CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean) RETURNS SETOF integer
@@ -1841,10 +1862,10 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
     AS $_$
     SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
       AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending' AND CASE
-        WHEN public.qm_run_declines_claude_code(($1).request) THEN
-          public.qm_run_declines_claude_code(sibling.request)
+        WHEN ($1).execution_class = 'claude-code-decline' THEN
+          sibling.execution_class = 'claude-code-decline'
           AND (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
-        WHEN public.qm_run_declines_claude_code(sibling.request) THEN sibling.retry_after <= $2
+        WHEN sibling.execution_class = 'claude-code-decline' THEN sibling.retry_after <= $2
         ELSE (sibling.retry_after > $2 OR (CASE
           WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
             THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
@@ -1853,13 +1874,6 @@ CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind
         END))
       END))
     OFFSET 0
-    $_$;
-
-CREATE FUNCTION public.qm_run_declines_claude_code(request text) RETURNS boolean
-    LANGUAGE sql IMMUTABLE
-    AS $_$
-      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
-        AND $1::jsonb#>>'{approval,approved}' = 'false', false) ELSE false END
     $_$;
 
 CREATE FUNCTION public.qm_run_is_parked(candidate public.runs) RETURNS boolean
@@ -1887,18 +1901,14 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
       SELECT ($1).turn_user_seq IS NOT NULL OR EXISTS (
         SELECT 1 FROM items
         WHERE items.tenant_id = ($1).tenant_id
-          AND items.turn_id = CASE WHEN ($1).id ~ '^[0-9a-fA-F-]{36}$' THEN ($1).id::uuid END
+          AND items.turn_id = CASE WHEN pg_input_is_valid(($1).id, 'uuid') THEN ($1).id::uuid END
           AND items.kind IN ('UserMessage', 'SteeringMessage')
       )
     $_$;
 
 CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    AS $$
-      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
-        AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
-        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
-    $$;
+    AS $$ SELECT public.qm_run_execution_class(request) = 'claude-code' $$;
 
 CREATE FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
@@ -4559,11 +4569,11 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
-CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND public.qm_run_uses_claude_code(request));
+CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (execution_class = 'claude-code'::text));
 
-CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (NOT public.qm_run_uses_claude_code(request)));
+CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (execution_class <> 'claude-code'::text));
 
-CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND public.qm_run_uses_claude_code(request));
+CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND (execution_class = 'claude-code'::text));
 
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
@@ -4677,7 +4687,7 @@ CREATE TRIGGER app_hosts_sync AFTER INSERT OR UPDATE OF json ON public.deploymen
 
 CREATE TRIGGER app_hosts_sync AFTER UPDATE OF settings ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.qm_sync_tenant_app_hosts();
 
-CREATE TRIGGER approvals_pin_standard_web_chat_route AFTER INSERT OR UPDATE OF json ON public.approvals FOR EACH ROW WHEN ((((new.json ->> 'kind'::text) = 'input'::text) AND (COALESCE((new.json #>> '{request,model}'::text[]), ''::text) <> ALL (ARRAY['claude-code'::text, 'claude-code:auto'::text])))) EXECUTE FUNCTION public.pin_standard_web_chat_approval_route();
+CREATE TRIGGER approvals_pin_standard_web_chat_route AFTER INSERT OR UPDATE OF json ON public.approvals FOR EACH ROW WHEN ((((new.json ->> 'kind'::text) = 'input'::text) AND (NOT public.qm_is_claude_code_model((new.json #>> '{request,model}'::text[]))))) EXECUTE FUNCTION public.pin_standard_web_chat_approval_route();
 
 CREATE TRIGGER blobs_immutable BEFORE DELETE OR UPDATE ON public.blobs FOR EACH ROW EXECUTE FUNCTION public.forbid_mutation();
 
@@ -5940,3 +5950,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', '78bfafba21d7159247c48b369306de5f632dc915af56d70d28b245b3229e3469');
