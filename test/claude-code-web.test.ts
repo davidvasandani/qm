@@ -522,6 +522,20 @@ try {
       expectedChatRoute: "claude-code",
     });
     assert.equal(queuedStrictBeforeShare.status, 202);
+    const { runId: legacyRunId } = (await queuedStrictBeforeShare.clone().json()) as { runId: string };
+    const legacyRun = await built.runs.get(legacyRunId);
+    assert.ok(legacyRun);
+    const legacyStore = createPgPool(config.databaseUrl!);
+    try {
+      await legacyStore
+        .forTenant(testTenant)
+        .q("UPDATE runs SET request = $2 WHERE id = $1", [
+          legacyRunId,
+          JSON.stringify({ ...legacyRun.request, text: legacyRun.request.text + "\u0000" }),
+        ]);
+    } finally {
+      await legacyStore.close();
+    }
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
