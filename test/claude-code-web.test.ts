@@ -159,6 +159,7 @@ try {
       },
       body: JSON.stringify({ text: "hello", ...body }),
     });
+  assert.equal((await post("alice", { model: "claude-\u0000code" })).status, 400);
   assert.equal((await post("bob", { model: "claude-code" })).status, 403);
   assert.equal((await post("alice", { model: "claude-code", scopeId: "channel:shared" })).status, 403);
   const sourcePost = async (path: string, payload: object) => {

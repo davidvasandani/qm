@@ -1,3 +1,4 @@
+import { pgTextSafe } from "../../util/text.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { appEditSlug } from "../../../plugins/chassis/src/app-edit.ts";
 import { LIVE_EDIT_PUBLISH_DELAY_MS } from "../../deploy/live-edits.ts";
@@ -269,6 +270,8 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     typeof p.desktopClientId === "string" && p.desktopClientId.length === 36 ? p.desktopClientId : undefined;
   const surfaceBriefing = isObj(p.surfaceBriefing) && !Array.isArray(p.surfaceBriefing) ? p.surfaceBriefing : undefined;
   const timezone = trimmed(p.timezone, 64);
+  if (typeof p.model === "string" && p.model !== pgTextSafe(p.model))
+    return sendJson(ctx.res, 400, { error: "invalid_model", message: "Choose a valid model." });
   const turn = {
     ...(await webTurnBase(ctx, user, resolved.conversation, threadRef, text)),
     ...(typeof p.model === "string" && p.model ? { model: p.model } : {}),
