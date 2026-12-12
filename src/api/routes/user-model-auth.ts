@@ -1,3 +1,7 @@
+import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
+import { checkClaudeCodeAuth, ClaudeCodeSignInError } from "../../model/claude-code-cli.ts";
+import { claudeCodeForTenant } from "../../config.ts";
+import { samePerson } from "../../directory/person.ts";
 import type { ModelProvider } from "../../model/provider-endpoints.ts";
 import {
   completeClaudeLogin,
@@ -8,7 +12,7 @@ import {
 import { errMessage } from "../../util/errors.ts";
 import { sendJson } from "../http.ts";
 import { validateProviderApiKey } from "./admin/model-providers.ts";
-import { withActor, type ApiCtx, type Route } from "./route.ts";
+import { withActor, tenantOf, usesBrowserSession, type ApiCtx, type Route } from "./route.ts";
 import { audit } from "./shared.ts";
 
 function caller(ctx: ApiCtx): string | null {
@@ -44,6 +48,24 @@ async function getStatus(ctx: ApiCtx): Promise<void> {
   const principal = caller(ctx);
   if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
   return sendJson(ctx.res, 200, await modelAuthStatus(ctx.deps, principal));
+}
+
+async function getClaudeCodeStatus(ctx: ApiCtx): Promise<void> {
+  const principal = caller(ctx);
+  if (!principal) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  const cli = claudeCodeForTenant(tenantOf(ctx).id);
+  const claudeCode =
+    !ctx.actor?.imp &&
+    cli &&
+    usesBrowserSession(ctx.req, { browser: true }) &&
+    clientSurfaceOf(ctx.req.headers) === "browser" &&
+    samePerson(cli.owner, principal)
+      ? await checkClaudeCodeAuth(cli).then(
+          () => "ready" as const,
+          (error: unknown) => (error instanceof ClaudeCodeSignInError ? "sign_in_required" : "unavailable"),
+        )
+      : undefined;
+  return sendJson(ctx.res, 200, claudeCode ? { claudeCode } : {});
 }
 
 async function setAccount(ctx: ApiCtx): Promise<void> {
@@ -198,6 +220,14 @@ export const userModelAuthRoutes: ReadonlyArray<Route<ApiCtx>> = [
     actor: "query.principalId",
     auth: "source",
     handle: getStatus,
+  },
+  {
+    method: "GET",
+    path: "/v1/user-model-auth/claude-code",
+    browser: true,
+    actor: "query.principalId",
+    auth: "source",
+    handle: getClaudeCodeStatus,
   },
   ...withActor("body.principalId", [
     { method: "POST", path: "/v1/user-model-auth/account", browser: "self", auth: "source", handle: setAccount },

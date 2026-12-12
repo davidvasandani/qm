@@ -1,3 +1,4 @@
+import type { QueuedRunRecovery } from "../runs/run-store.ts";
 import type { ReviewStore } from "../auto-pilot/review.ts";
 import type { PersonaHandover } from "../personas/persona-handover.ts";
 import type { Tenant } from "../tenants/context.ts";
@@ -350,7 +351,7 @@ export interface App {
   swarms?: SwarmService;
   personas?: PersonaService;
   personaHandover?: PersonaHandover;
-  turn(req: TurnRequest, replay?: { signalDedupKey: string }): Promise<TurnResult>;
+  turn(req: TurnRequest, options?: { signalDedupKey?: string; ownerClaudeCode?: boolean }): Promise<TurnResult>;
   getApproval(
     requestId: string,
     viewer?: string,
@@ -404,6 +405,7 @@ export interface App {
     threadRef: string,
     viewer?: string,
   ): Promise<{ runId: string; queued?: Array<{ runId: string; text: string; hasAttachments?: boolean }> } | null>;
+  queuedRunRecovery(tenant: Tenant, threadRef: string, viewer: string, ids: string[]): Promise<QueuedRunRecovery>;
   editQueuedRun(
     runId: string,
     text: string,
@@ -415,6 +417,7 @@ export interface App {
     runId: string,
     signal: RunSignal & { tree?: boolean; remark?: boolean },
     viewer?: string,
+    clientSurface?: TurnRequest["clientSurface"],
   ): Promise<{ accepted: boolean; reason?: string; why?: string; queuedRunId?: string; replayed?: boolean }>;
   replayOrphanedRunSignals(runId: string): Promise<void>;
   steerRun(run: Run, signal: RunSignal): Promise<SteerResult>;
@@ -1080,8 +1083,8 @@ export class SoulUpdateDeniedError extends Error {
 }
 
 export class SideChatAnchorError extends Error {
-  constructor() {
-    super("sideChat needs a nonempty quote and an entrySeq inside the forked range");
+  constructor(message = "sideChat needs a nonempty quote and an entrySeq inside the forked range") {
+    super(message);
     this.name = "SideChatAnchorError";
   }
 }

@@ -18,6 +18,7 @@ import {
   personalRuntimeAccess,
   requestedRuntimeError,
   type RuntimeDeps,
+  turnModelRefusal,
 } from "./api/runtime-config.ts";
 import { currentModelRequestContext } from "./model/request-context.ts";
 import { slackApprovalCard, slackApprovalCardRoute } from "./slack/approval-cards.ts";
@@ -94,6 +95,7 @@ import { join, resolve } from "node:path";
 import {
   baseModelProviders,
   companySubscriptionAuth,
+  claudeCodeConfig,
   configuredModel,
   providerKeysPresent,
   type Config,
@@ -1621,7 +1623,10 @@ export function buildApp(
 
   const leaseTtlMs = config.leaseTtlMs;
   const maxAttempts = config.maxAttempts;
-  const runStore = createPostgresRunStore(databaseUrl, { maxClaims: config.maxClaims });
+  const runStore = createPostgresRunStore(databaseUrl, {
+    maxClaims: config.maxClaims,
+    claudeCodeTenant: claudeCodeConfig()?.tenant,
+  });
   const blockingApprovalSessions = async (sessionIds: readonly string[]): Promise<Set<string>> => {
     if (!sessionIds.length) return new Set();
     const wanted = new Set(sessionIds);
@@ -1912,9 +1917,9 @@ export function buildApp(
   });
   const sharedChats = createSharedChats({
     sessions,
+    runs,
     files,
     acl,
-    runs,
     get approvals() {
       return approvals;
     },
@@ -2266,6 +2271,8 @@ export function buildApp(
     ...(apns ? { push: apns.send } : {}),
   });
   const orchestratorDeps: OrchestratorDeps = {
+    validateClaudeCodeFallback: (request, actorId, individual) =>
+      turnModelRefusal(appDeps, request, actorId, individual, undefined),
     advisoryLock,
     admittedWork,
     sessionStateBus,
@@ -2278,6 +2285,7 @@ export function buildApp(
     resolution,
     config: configStore,
     defaultTurnWallClockMs: config.turnWallClockMs,
+    runMaxAgeMs: config.runMaxAgeMs,
     userModelCredentials,
     brandingDefault: config.brandingDefault,
     surfaces,

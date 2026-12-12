@@ -1,7 +1,8 @@
+import type { RehomedRequest, Run } from "../runs/run-store.ts";
 import { createHash } from "node:crypto";
 import type { TenantLookup } from "../tenants/lookup.ts";
 import type { Tenant } from "../tenants/context.ts";
-import type { ScopeId, Session, SessionType, SpawnMeta } from "../types.ts";
+import type { PendingApprovalRecord, ScopeId, Session, SessionType, SpawnMeta } from "../types.ts";
 import type { GoalRecord } from "../agent/goal.ts";
 import type { Meeting, NewMeeting } from "./session-meetings.ts";
 import { isUserItem, placedSeq, ROOM_SOURCES_FIELD, type Item, type NewItem } from "./items.ts";
@@ -33,10 +34,22 @@ interface ContextWindow {
   totalItems: number;
 }
 
+export class ChatRouteConflict extends Error {
+  constructor(message = "Start a regular chat to use a persona.") {
+    super(message);
+  }
+}
+
+export function sessionPrivacyLockKey(tenantId: string, sessionId: string): string {
+  return `session-privacy:${tenantId}:${sessionId}`;
+}
+
 export interface SessionWriter {
   sessionId: string;
   turnId?: string;
   runLeaseToken?: string;
+  claudeCodeChat?: true;
+  claudeCodeReplySaved?: true;
 }
 
 export interface StoreOptions {
@@ -199,6 +212,7 @@ export interface DistinctScope {
 }
 
 export interface ParticipantPageQuery {
+  excludeClaudeCode?: boolean;
   limit: number;
   before?: { activity: number; id: string };
   archived?: boolean;
@@ -466,7 +480,16 @@ export interface SessionStore {
   append(writer: SessionWriter, item: NewItem): Promise<Item>;
   appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]>;
   appendEdit(writer: SessionWriter, edit: NewItem<"Retraction">, replaces: number): Promise<Item | null>;
+  saveHeldInput(writer: SessionWriter, claudeCode: boolean, id: string, record: PendingApprovalRecord): Promise<void>;
+  consumeApprovalAndAppend(writer: SessionWriter, item: NewItem<"ElicitationResponse">): Promise<Item | null>;
   appendCopies(writer: SessionWriter, items: readonly Item[]): Promise<Item[]>;
+  claudeCodeHistoryPage(
+    tenant: Tenant,
+    sessionId: string,
+    beforeSeq: number | undefined,
+    limit: number,
+    byteBudget: number | undefined,
+  ): Promise<Array<{ seq: number; role: "user" | "assistant"; text: string | null; bytes: number }>>;
   getItems(sessionId: string, opts?: GetItemsOptions): Promise<Item[]>;
   turnRoomSources(tenant: Tenant, sessionId: string, turnId: string): Promise<ScopeId[]>;
   appendDelivery(writer: SessionWriter, item: NewItem): Promise<boolean>;
@@ -564,6 +587,7 @@ export interface SessionStore {
   personHasAuthoredTurns(tenant: Tenant, principalIds: readonly string[]): Promise<boolean>;
 
   personHasSentWebMessage(tenant: Tenant, principalIds: readonly string[]): Promise<boolean>;
+  hasPinnedClaudeCodeChat(tenant: Tenant, scope: ScopeId): Promise<boolean>;
 
   sessionsByThreadRefs(threadRefs: readonly string[]): Promise<SessionRef[]>;
 
@@ -597,7 +621,8 @@ export interface SessionStore {
     memberIds: readonly string[],
     scopeId: ScopeId,
     spawnMeta: ReadonlyMap<string, SpawnMeta>,
-  ): Promise<void>;
+    requests?: ReadonlyMap<string, RehomedRequest>,
+  ): Promise<Run[]>;
 
   unshareChat(tenant: Tenant, sessionIds: readonly string[], memberId: string): Promise<void>;
 

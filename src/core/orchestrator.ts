@@ -1,3 +1,11 @@
+import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
+import {
+  handleClaudeCodeTurn,
+  admitClaudeCodeRoute,
+  startClaudeCodeCancellation,
+  withPrivateClaudeCodeSession,
+} from "./orchestrator/claude-code-turn.ts";
+import { isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
@@ -112,7 +120,7 @@ import { turnDeliveryProvenance } from "../delivery/delivery-store.ts";
 import type { DirectoryStore, DirectoryMember } from "../directory/directory-store.ts";
 import { resolveEnvironmentId } from "../environments/environment-store.ts";
 import type { SessionWriter } from "../sessions/session-store.ts";
-import { contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
+import { ChatRouteConflict, contextSummary, isWebThread, sessionOrigin } from "../sessions/session-store.ts";
 import {
   recordPromptBody,
   type PromptSnapshot,
@@ -145,6 +153,7 @@ import {
   approvalView,
   createApprovalDecisions,
   createApprovalLedger,
+  inspectApprovalReplay,
   newApprovalRecord,
   resolveLiveApproval,
   supersedeEarlierApprovals,
@@ -202,9 +211,8 @@ import {
 } from "./turn-error.ts";
 import { ownPrivateConversation, personKey, rosterIds, samePerson } from "../directory/person.ts";
 import { carriesPersonAuthority } from "../api/artifact-share.ts";
-import { sleep } from "../util/async.ts";
+import { sleep, withAbort } from "../util/async.ts";
 import { hashId } from "../util/crypto.ts";
-import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
 import { LRUCache } from "lru-cache";
 import type { Orchestrator, OrchestratorDeps, OrchestratorInput } from "./orchestrator/types.ts";
@@ -279,7 +287,6 @@ import {
   createSkillScreen,
   createToolResultScreen,
   screenInboundInput,
-  screenedFields,
   type SecurityScreenContext,
 } from "./orchestrator/security-screen.ts";
 import { createTurnSandboxes } from "./orchestrator/sandboxes.ts";
@@ -518,6 +525,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const fallbackEntry = items.find((item) => isUserItem(item) && !isOverheard(item));
       const title = await titles.generateAndStore(session.id, session.scopeId, transcript, {
         ...(personal ? { principalId } : {}),
+        ...(isPinnedPrivateClaudeCodeChat(session, session.scopeId) ? { generate: false } : {}),
         ...(fallbackEntry ? { fallbackText: visibleTitleEntryText(fallbackEntry) } : {}),
       });
       return { title: title ?? (personal ? null : (session.title ?? null)) };
@@ -525,7 +533,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
 
     async suggestNextPrompt(tenant, sessionId, principalId) {
       const session = await deps.sessions.get(sessionId);
-      if (!session) return { suggestion: null };
+      if (!session || (session.claudeCodeChat && session.type === "dm")) return { suggestion: null };
       Object.assign(currentModelRequestContext(), {
         sessionId,
         actorId: principalId,
@@ -561,7 +569,6 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         throw new NonRetryableTurnError("swarm service unavailable");
       const swarmBinding = await deps.swarms?.binding(tenant, input);
       const swarmEntryProvenance = input.swarm ? { origin: "automation", swarm: input.swarm } : {};
-      await deps.refreshModels?.();
       input = await scopeTeamsToTurn(tenant, input, deps, external);
       const webSession = isWebThread(input.conversation.threadRef)
         ? await deps.sessions.getByThread(input.conversation.threadRef)
@@ -657,14 +664,42 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const sharedRefusal = admitSharedChat(conversation, storedSession);
       if (sharedRefusal) return sharedRefusal;
-      if (!(await managedRosterIsCurrent())) return rosterChanged();
+      if (!(await managedRosterIsCurrent())) {
+        const refusal = rosterChanged();
+        return input.claudeCodeFallbackModel !== undefined
+          ? { ...refusal, refusalKind: "claude_code_route_changed" }
+          : refusal;
+      }
       const surface = input.surface ? deps.surfaces.get(input.surface) : undefined;
       const capabilities = turnCapabilities(surface, input);
       const liveReplies = capabilities?.liveReplies === true;
-      const admissionRefusal = await admitAudienceAndBudget(tenant, deps, conversation, actor, surface, external);
-      if (admissionRefusal) return admissionRefusal;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
+      const route = await admitClaudeCodeRoute({
+        deps,
+        input,
+        storedSession,
+        tenantId: tenant.id,
+        actorId: actor.id,
+        scopeId,
+        conversation,
+        external,
+        sessionTurn,
+      });
+      if ("result" in route) return route.result;
+      const { approvalRecord, claudeCode, claudeCodeDeclined, priorClaudeUser, usesRegularFallback } = route;
+      if (!claudeCode && !claudeCodeDeclined) await deps.refreshModels?.();
+      const admissionRefusal = await admitAudienceAndBudget(
+        tenant,
+        deps,
+        conversation,
+        actor,
+        surface,
+        external,
+        !claudeCode && !claudeCodeDeclined,
+      );
+      if (admissionRefusal) return admissionRefusal;
+      input = route.input;
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;
@@ -687,8 +722,28 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const modelAccount = ownWorkTurn
         ? (delegatedAccount ?? input.modelAccount ?? (await deps.config.getModelAccountDurable(actor.id)) ?? "company")
         : "company";
-      if (modelAccount !== (input.modelAccount ?? "company") && input.runId && input.runLeaseToken)
-        await deps.runs?.rehome(tenant, input.runId, input.runLeaseToken, { modelAccount });
+      if (usesRegularFallback) {
+        const refusal = await deps.validateClaudeCodeFallback?.(
+          replayableRequest(input),
+          actor.id,
+          modelAccount !== "company",
+        );
+        if (refusal)
+          return {
+            status: "refused",
+            ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+            reason: refusal,
+          };
+      }
+      if (
+        (usesRegularFallback || modelAccount !== (input.modelAccount ?? "company")) &&
+        input.runId &&
+        input.runLeaseToken
+      )
+        await deps.runs?.rehome(tenant, input.runId, input.runLeaseToken, {
+          modelAccount,
+          ...(usesRegularFallback ? { model: input.model ?? null } : {}),
+        });
       const ownScopeBotWork = isOwnScopeBotWork({ actorId: actor.id, scopeId, botActor: input.botActor });
       const resolution = await deps.resolution.resolve(tenant, conversation, actor, external, ownScopeBotWork);
       const automationDestination = input.origin.kind === "automation" ? input.origin.destination : undefined;
@@ -700,13 +755,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           : undefined;
       const audit = (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) =>
         deps.auditLog.record(tenant, { at: Date.now(), principalId: actor.id, scopeLabel: scopeId, ...event });
-      const { spendLimit, refusal: spendRefusal } = await checkSpendLimit(tenant, spendLimits, deps, scopeId, audit);
+      const { spendLimit, refusal: spendRefusal } = await checkSpendLimit(
+        tenant,
+        claudeCode || claudeCodeDeclined ? undefined : spendLimits,
+        deps,
+        scopeId,
+        audit,
+      );
       if (spendRefusal) return spendRefusal;
       const botRequester = input.botActor === true;
       const noApprover = botRequester || isSystemActor(actor.id);
       const issueApproval = async (
         requestId: string,
         fields: Omit<PendingApprovalRecord, "createdAt" | "request" | "homeChannel">,
+        persist?: ApprovalPersistence,
       ): Promise<PendingApproval> => {
         const record = newApprovalRecord(
           {
@@ -722,7 +784,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           resolution.approvalGrantModes,
         );
         await supersedeEarlierApprovals(pending, requestId, record);
-        await pending.put(requestId, record);
+        await pending.put(requestId, record, persist);
         return approvalView(requestId, record);
       };
       Object.assign(currentModelRequestContext(), { actorId: actor.id, scopeId });
@@ -785,7 +847,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       };
       const thread = threadPersona(storedSession, input.surface === "slack" ? input.surfaceOrigin : undefined);
       const personaRead =
-        external || !deps.personas
+        claudeCode || external || !deps.personas
           ? Promise.resolve(null)
           : deps.personas.forTurn(input.personaId ?? thread.kept, actor.id, scopeId);
       const [rosterMembers, rosterItem, screeningState, keychainView, boundPersona, boundGrants] = await Promise.all([
@@ -795,7 +857,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
             )
           : undefined,
         hasRoster && storedSession ? deps.sessions.latestRosterItem(storedSession.id) : undefined,
-        storedSession && securityPolicy.screening !== "off"
+        !claudeCode && storedSession && securityPolicy.screening !== "off"
           ? deps.sessions.screeningState(tenant, storedSession.id, conversation.kind !== "dm")
           : { speakers: [], screened: undefined },
         strictReadOnly ? undefined : conversationKeychain(deps, actor, conversation, scopeId, external),
@@ -830,25 +892,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const people = [
         ...new Set([...shownPeople.map((p) => p.name), ...unscreenedCredentials.map((c) => c.label)]),
       ].sort();
-      const approvalSession = input.approval ? storedSession : null;
-      const approvalRecord = input.approval ? await pending.get(input.approval.requestId) : undefined;
-      const heldPeople = new Set(approvalRecord?.people);
-      const approvalReplaysFlaggedRequest =
-        !!approvalRecord?.request &&
-        canonicalJson(screenedFields(approvalRecord.request, approvalRecord.homeChannel, [])) ===
-          canonicalJson(screenedFields(input, homeChannel?.channelName, []));
-      const approvalReplaysOwnRequest =
-        !!approvalSession && approvalRecord?.sessionId === approvalSession.id && approvalReplaysFlaggedRequest;
-      const heldInputAllowedBy =
-        approvalReplaysOwnRequest &&
-        input.approval?.approved === true &&
-        (approvalRecord?.kind === "input" || samePerson(approvalRecord?.allowedInputBy, actor.id))
-          ? actor.id
-          : undefined;
-      const replaysHeldInput =
-        ((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
-        people.every((name) => heldPeople.has(name));
-      const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
+      const {
+        recoveredClaudeApproval,
+        heldPeople,
+        heldInputAllowedBy,
+        replaysHeldInput,
+        releasedAttachments,
+        unavailable,
+      } = await inspectApprovalReplay({
+        input,
+        session: storedSession,
+        approvalRecord,
+        isClaudeCode: Boolean(claudeCode),
+        sessions: deps.sessions,
+        actorId: actor.id,
+        homeChannelName: homeChannel?.channelName,
+        people,
+      });
+      if (unavailable)
+        return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
       const screenInbound =
         securityPolicy.screening !== "off" && !replaysHeldInput && input.approval?.approved !== false;
       const screenSession: { id?: string } = {};
@@ -864,6 +926,10 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           reportFailure("orchestrator: persist security screen request snapshot", err);
         }
       };
+      const claudeCancellation = claudeCode ? startClaudeCodeCancellation(deps, input, priorClaudeUser) : undefined;
+      await using _claudeSignalsCleanup = claudeCancellation;
+      const claudeSignal = claudeCancellation?.signal;
+      const cancelledClaudeTurn = (sessionId?: string) => claudeCancellation!.result(sessionId);
       const classifyAs =
         (
           context: Omit<SecurityScreenContext, "mode" | "thread" | "runId" | "origin">,
@@ -872,29 +938,50 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         (chunk: string) =>
           classifySecurityData(tenant, chunk, actor.id, scopeId, record, {
             ...screenTrace,
+            signal: claudeSignal,
             origin: input.origin.kind,
             ...context,
           });
-      const { flaggedScreenedInput, inputUnscreened, screenedClean } = await screenInboundInput({
-        deps,
-        input,
-        actor,
-        conversation,
-        homeChannelName: homeChannel?.channelName,
-        people,
-        scopeId,
-        resolution,
-        screenInbound,
-        replaysHeldInput,
-        enforceScreen,
-        ambientTurn,
-        sessionTurn,
-        swarmBinding,
-        classifyAs,
-        recordScreenRequest,
-        audit,
-        approvalGrantsFor,
-      });
+      let inbound: Awaited<ReturnType<typeof screenInboundInput>>;
+      try {
+        inbound = await withAbort(
+          () =>
+            screenInboundInput({
+              deps,
+              input,
+              actor,
+              conversation,
+              homeChannelName: homeChannel?.channelName,
+              people,
+              scopeId,
+              resolution,
+              screenInbound,
+              replaysHeldInput,
+              enforceScreen,
+              failClosed: !!claudeCode,
+              ambientTurn,
+              sessionTurn,
+              swarmBinding,
+              classifyAs,
+              recordScreenRequest,
+              audit,
+              approvalGrantsFor,
+            }),
+          claudeSignal,
+        );
+      } catch (error) {
+        if (!claudeSignal?.aborted) throw error;
+        return cancelledClaudeTurn(storedSession?.id);
+      }
+      const { flaggedScreenedInput, inputUnscreened, inputTooLarge, screenedClean } = inbound;
+      if (claudeCode && enforceScreen && inputUnscreened)
+        return {
+          status: "refused",
+          ...(!priorClaudeUser ? { refusalKind: "claude_code_unsent" as const } : {}),
+          reason: inputTooLarge
+            ? "This message is too long for QM to screen. Shorten it and try again."
+            : "QM could not screen this chat message. Try again when screening is available.",
+        };
       const retainedSpeakers = [
         ...screeningState.speakers,
         ...(rosterMembers ?? []).map((m) => ({ id: m.principalId, name: m.displayName })),
@@ -910,6 +997,26 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const sessionMode = {
         ...(input.ephemeral ? { ephemeral: true as const } : {}),
         ...(input.fireAndForget ? { fireAndForget: true as const } : {}),
+      };
+      const applyClaudeCodeApprovals = (session: Session, writer: SessionWriter) => {
+        const turn: ApprovalDecisionTurn = {
+          deps,
+          input,
+          actor,
+          conversation,
+          session,
+          scopeId,
+          resolution,
+          writer,
+          audit,
+          withManagedRosterVersion,
+          mirrorRunActivity,
+          commandUses: new Map(),
+          approvedCalls: [],
+          turnEvents: [],
+          setReleasedToolOutput: () => undefined,
+        };
+        return applyTurnApprovals(turn, createApprovalDecisions(turn));
       };
       if (flaggedScreenedInput) {
         let type: SessionType = "channel";
@@ -937,24 +1044,127 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
               return unavailableApprovalRefusal(audit, session.id, "security-screen", heldReason, botRequester);
             const held = replayableRequest(input);
             const heldId = inputApprovalId(session.id, { ...held, origin: { ...held.origin, id: undefined } });
-            const approval = await issueApproval(heldId, {
+            if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
+            const routeWriter = {
               sessionId: session.id,
-              command: "security-screen",
-              summary: "Let through a message held by the security screen",
-              reason: heldReason,
-              ...(people.length ? { people } : {}),
-              blocksInput: true,
-              kind: "input",
-              classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
-              approvalKey: `security-screen:${input.surface ?? "unknown"}`,
-              ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
-            });
+              ...(input.runId ? { turnId: input.runId } : {}),
+              ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+            };
+            const holdInput = (claudeCodeRoute?: boolean) =>
+              issueApproval(
+                heldId,
+                {
+                  sessionId: session.id,
+                  command: "security-screen",
+                  summary: "Let through a message held by the security screen",
+                  reason: heldReason,
+                  ...(people.length ? { people } : {}),
+                  blocksInput: true,
+                  kind: "input",
+                  classifiedAttachments: flaggedScreenedInput.classifiedAttachments,
+                  approvalKey: `security-screen:${input.surface ?? "unknown"}`,
+                  ...(flaggedScreenedInput.onceOnly ? { grantModes: { session: false, always: false } } : {}),
+                },
+                claudeCodeRoute === undefined
+                  ? undefined
+                  : (id, record) => deps.sessions.saveHeldInput(routeWriter, claudeCodeRoute, id, record),
+              );
+            let approval: PendingApproval | null;
+            if (claudeCode && claudeSignal) {
+              approval = await withPrivateClaudeCodeSession(
+                deps,
+                tenant.id,
+                session.id,
+                scopeId,
+                actor.id,
+                claudeSignal,
+                async () => {
+                  if (input.declinePendingApprovals && !input.approval)
+                    await applyClaudeCodeApprovals(session, routeWriter);
+                  return holdInput(true);
+                },
+              );
+              if (!approval)
+                return {
+                  status: "refused",
+                  sessionId: session.id,
+                  ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+                  reason: "Claude Code requires a private personal chat.",
+                };
+            } else {
+              approval = await holdInput(
+                session.claudeCodeChat === undefined && input.surface === "web" && conversation.kind === "dm"
+                  ? false
+                  : undefined,
+              );
+            }
             return { status: "pending_approval", sessionId: session.id, pendingApprovals: [approval] };
           });
         } catch (err) {
           if (err instanceof ProjectRosterChanged) return rosterChanged(session.id);
+          if (err instanceof ChatRouteConflict)
+            return {
+              status: "refused",
+              sessionId: session.id,
+              refusalKind: "claude_code_route_changed",
+              reason: err.message,
+            };
+          if (claudeSignal?.aborted) return cancelledClaudeTurn(session.id);
           throw err;
         }
+      }
+      if (claudeCodeDeclined) {
+        if (!storedSession || approvalRecord?.kind !== "input")
+          return { status: "refused", reason: "This Claude Code screening approval is no longer available." };
+        const writer: SessionWriter = {
+          sessionId: storedSession.id,
+          ...(input.runId ? { turnId: input.runId } : {}),
+          ...(input.runLeaseToken ? { runLeaseToken: input.runLeaseToken } : {}),
+        };
+        return (
+          (await applyClaudeCodeApprovals(storedSession, writer)) ?? {
+            status: "refused",
+            sessionId: storedSession.id,
+            reason: "Approval declined.",
+          }
+        );
+      }
+      if (claudeCode && claudeSignal) {
+        return await handleClaudeCodeTurn({
+          deps,
+          input: { ...input, cancel: claudeCancellation?.cancel },
+          claudeCode,
+          signal: claudeSignal,
+          deadline: claudeCancellation?.deadline,
+          tenant,
+          actorId: actor.id,
+          scopeId,
+          threadRef: conversation.threadRef,
+          storedSession,
+          priorUser: priorClaudeUser,
+          sessionMode,
+          securityPolicy,
+          recoveredApproval: recoveredClaudeApproval,
+          guidance: turnGuidance(resolution.guidance, undefined),
+          bindScreenSession: async (id) => {
+            screenSession.id = id;
+            await Promise.all(pendingScreenRequests.splice(0).map((rec) => recordScreenRequest(rec)));
+          },
+          applyApprovals: applyClaudeCodeApprovals,
+          classifyHistory: (payload, sessionId, signal) =>
+            classifySecurityData(tenant, payload, actor.id, scopeId, undefined, {
+              ...screenTrace,
+              signal,
+              origin: input.origin.kind,
+              hook: "user_input",
+              surface: "web",
+              sessionId,
+            }),
+          titleSession: async (session) => {
+            await titles.titleFromFirstMessage(session, scopeId, input.text, { generate: false })?.written;
+          },
+          audit,
+        });
       }
       const notebookOnly =
         input.memoryNotebookOnly === true ||

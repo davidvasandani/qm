@@ -1,8 +1,10 @@
-import { isSystemActor, personaSlackAccount } from "../types.ts";
+import { claudeCodeRoute, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
+import { isSystemActor, personaSlackAccount, personalScope } from "../types.ts";
 import { AUTOMATION_SESSION_SURFACES } from "../../plugins/chassis/src/session-surfaces.ts";
 import { externalSlackRequestAllowed } from "../resolution/external-slack.ts";
 import { createPersonNames } from "../identity/person-names.ts";
 import { cleanDisplayName } from "../identity/user-store.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { turnModelRefusal } from "./runtime-config.ts";
 import type { Run } from "../runs/run-store.ts";
 import {
@@ -81,6 +83,7 @@ export function createTurnMethods(
   | "syncRunStream"
   | "activeRunForThread"
   | "withdrawRun"
+  | "queuedRunRecovery"
   | "editQueuedRun"
   | "signalRun"
   | "replayOrphanedRunSignals"
@@ -260,7 +263,10 @@ export function createTurnMethods(
   }
   const stopRun = (run: Run, tree: boolean, botRunsOnly = false) => stopThread(run.sessionId, run, tree, botRunsOnly);
   const methods: ReturnType<typeof createTurnMethods> = {
-    async turn(req: TurnRequest, replay?: { signalDedupKey: string }): Promise<TurnResult> {
+    async turn(req: TurnRequest, options = {}): Promise<TurnResult> {
+      const replay = options.signalDedupKey !== undefined;
+      if (isClaudeCodeModel(req.model) && !options.ownerClaudeCode)
+        return { status: "refused", reason: "Claude Code is reserved for the owner’s personal web chat." };
       const historicalSlack = Object.keys(deps.externalSlackPolicies ?? {}).length
         ? (await deps.sessions.getByThread(req.conversation.threadRef))?.surface === "slack"
         : false;
@@ -269,7 +275,7 @@ export function createTurnMethods(
           status: "refused",
           reason: "External Slack requests require their current authenticated source context.",
         };
-      await deps.refreshModels?.();
+      if (!options.ownerClaudeCode || !isClaudeCodeModel(req.model)) await deps.refreshModels?.();
       await deps.identity.refresh();
       const personNames = createPersonNames({ users: deps.users });
       const withStoredNames = async (people: Principal[]): Promise<Principal[]> => {
@@ -332,7 +338,8 @@ export function createTurnMethods(
         if (decision.approved && (decision.scope ?? "once") !== "once") return null;
         if (record.sessionId !== session.id || (await approvalResumable(session, actorId, record)) !== "ok")
           return null;
-        if (!live || live.status !== "running" || leaseLapsed(live, Date.now())) return null;
+        if (!live || live.status !== "running" || leaseLapsed(live, Date.now()) || liveTurnOf(live).steerable === false)
+          return null;
         const liveOrigin = live.request.origin;
         if (
           !samePerson(live.request.actor.id, actorId) ||
@@ -472,6 +479,9 @@ export function createTurnMethods(
         ...(req.attachments?.length ? { attachments: req.attachments } : {}),
         ...(req.inboundNotes?.length ? { inboundNotes: req.inboundNotes } : {}),
         ...((!individualAuth || req.surface === "web") && req.model ? { model: req.model } : {}),
+        ...(req.model === AUTOMATIC_CLAUDE_CODE_MODEL && req.claudeCodeFallbackModel
+          ? { claudeCodeFallbackModel: req.claudeCodeFallbackModel }
+          : {}),
         ...turnModelOptions({ ...req, automated }),
         ...(req.readOnly ? { readOnly: true } : {}),
         ...(privateRequest
@@ -574,7 +584,7 @@ export function createTurnMethods(
         if (req.approval) dedupKey = `${dedupKey}:approval:${req.approval.requestId}:${req.approval.approved}`;
       }
 
-      if (replay && !(req.approval && req.idempotencyKey)) dedupKey = replay.signalDedupKey;
+      if (replay && !(req.approval && req.idempotencyKey)) dedupKey = options.signalDedupKey;
 
       if (origin.kind === "human" && !isSessionTurn(input) && !req.approval) deps.reaperPoke?.();
 
@@ -888,6 +898,10 @@ export function createTurnMethods(
       return { runId: live.id, ...(queued.length ? { queued } : {}) };
     },
 
+    queuedRunRecovery(tenant, threadRef, viewer, ids) {
+      return deps.runs.queuedRunRecovery(tenant, threadRef, personIds(viewer), ids);
+    },
+
     async editQueuedRun(runId, text, expectedText, viewer) {
       const run = await deps.runs.get(runId);
       if (!run || (viewer && (!samePerson(run.request.actor.id, viewer) || !(await viewerMayUseRun(run, viewer)))))
@@ -907,7 +921,7 @@ export function createTurnMethods(
       return (await deps.runs.withdraw(runId)) ? { withdrawn: true } : { withdrawn: false, reason: "started" };
     },
 
-    async signalRun(runId, { remark, ...signal }, viewer) {
+    async signalRun(runId, { remark, ...signal }, viewer, clientSurface) {
       if (!deps.signals) return { accepted: false, reason: "signals_unavailable" };
       const run = await deps.runs.get(runId);
       if (!run) return { accepted: false, reason: "not_found" };
@@ -919,6 +933,8 @@ export function createTurnMethods(
         !signal.request
       )
         return { accepted: false, reason: "conversation_mismatch" };
+      if (signal.kind === "steer" && isClaudeCodeModel(signal.request?.model) && clientSurface !== "browser")
+        return { accepted: false, reason: "not_steerable" };
       const signalSteerReply = (steered: SteerResult) => {
         const delivery = classifySteerResult(steered);
         if (delivery === "steered") return { accepted: true };
@@ -1004,13 +1020,40 @@ export function createTurnMethods(
           return { accepted: false, reason: "queued_started" };
         }
         if (signal.queuedRunId || !request) return { accepted: false, reason: "not_steerable", why: route.reason };
-        const own = await methods.turn({
-          ...request,
-          text: signal.text ?? "",
-          ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),
-          midTurn: route.reason === "bot-turn" && !remark ? "steer" : "queue",
-          async: true,
-        });
+        const stored =
+          viewer && isClaudeCodeModel(run.request.model)
+            ? await deps.sessions.getByThread(run.request.conversation.threadRef)
+            : null;
+        if (
+          stored &&
+          viewer &&
+          clientSurface !== "browser" &&
+          isPinnedPrivateClaudeCodeChat(stored, personalScope(viewer))
+        )
+          return {
+            accepted: false,
+            reason: "not_steerable",
+            why: "Start a new chat for this request. This chat uses Claude Code.",
+          };
+        const claudeRoute =
+          viewer && clientSurface === "browser" && isClaudeCodeModel(run.request.model)
+            ? claudeCodeRoute(run.tenantId, viewer, { ...request, clientSurface }, stored)
+            : "regular";
+        if (claudeRoute === "unavailable") return { accepted: false, reason: "Claude Code is unavailable." };
+        if (claudeRoute === "incompatible") return { accepted: false, reason: "not_steerable" };
+        const ownerClaudeCode = claudeRoute === "configured";
+        const own = await methods.turn(
+          {
+            ...request,
+            ...(clientSurface ? { clientSurface } : {}),
+            text: signal.text ?? "",
+            ...(ownerClaudeCode ? { model: AUTOMATIC_CLAUDE_CODE_MODEL } : {}),
+            ...(signal.ts ? { idempotencyKey: `signal-turn:${runId}:${signal.ts}` } : {}),
+            midTurn: route.reason === "bot-turn" && !remark ? "steer" : "queue",
+            async: true,
+          },
+          { ownerClaudeCode },
+        );
         if (!own.runId) return { accepted: false, reason: own.reason ?? own.status };
         return own.steered ? { accepted: true } : { accepted: true, queuedRunId: own.runId };
       }

@@ -1,9 +1,13 @@
+import type { CoreAttachment } from "./core-bridge.ts";
+
 const DRAFTS_STORAGE_KEY = "web-ui:drafts";
+const QUEUED_RECOVERY_KEY = "web-ui:queued-run-recovery";
 const DRAFTS_CAP = 30;
 const DRAFT_MAX_CHARS = 20_000;
 const PERSIST_DEBOUNCE_MS = 400;
 
-let cache: Map<string, string> | null = null;
+type Draft = { text: string; regular?: true; generated?: true; attachments?: CoreAttachment[] };
+let cache: Map<string, Draft> | null = null;
 let cachedRaw: string | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -17,12 +21,46 @@ export function clearAllDrafts(): void {
   cachedRaw = null;
   try {
     localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    localStorage.removeItem(QUEUED_RECOVERY_KEY);
   } catch {
     void 0;
   }
 }
 
-function loadDrafts(): Map<string, string> {
+function queuedRecoveryEntries(): Array<[string, string]> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(QUEUED_RECOVERY_KEY) ?? "[]");
+    if (Array.isArray(saved))
+      return saved.filter(
+        (entry): entry is [string, string] =>
+          Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string",
+      );
+  } catch {
+    void 0;
+  }
+  return [];
+}
+
+export function queuedRecoveryIds(threadRef: string): string[] {
+  return queuedRecoveryEntries()
+    .filter(([thread]) => thread === threadRef)
+    .map(([, id]) => id);
+}
+
+export function updateQueuedRecovery(threadRef: string, add: readonly string[], remove: readonly string[] = []): void {
+  if (!add.length && !remove.length) return;
+  const entries = queuedRecoveryEntries();
+  const changed = new Set([...add, ...remove]);
+  const next = entries.filter(([thread, id]) => thread !== threadRef || !changed.has(id));
+  for (const id of add) next.push([threadRef, id]);
+  try {
+    localStorage.setItem(QUEUED_RECOVERY_KEY, JSON.stringify(next));
+  } catch {
+    void 0;
+  }
+}
+
+function loadDrafts(): Map<string, Draft> {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
@@ -35,10 +73,16 @@ function loadDrafts(): Map<string, string> {
   try {
     const parsed: unknown = JSON.parse(raw ?? "[]");
     if (Array.isArray(parsed)) {
-      const pairs = parsed.filter(
-        (p): p is [string, string] => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string",
-      );
-      cache = new Map(pairs.slice(-DRAFTS_CAP));
+      for (const entry of parsed.slice(-2 * DRAFTS_CAP)) {
+        if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "string") continue;
+        cache.set(entry[0], {
+          text: entry[1],
+          ...(entry[2] === true ? { regular: true } : {}),
+          ...(entry[3] === true ? { generated: true } : {}),
+          ...(Array.isArray(entry[4]) ? { attachments: entry[4] as CoreAttachment[] } : {}),
+        });
+      }
+      trimDrafts(cache);
     }
   } catch {
     void 0;
@@ -49,12 +93,45 @@ function loadDrafts(): Map<string, string> {
 function persistNow(): void {
   dropPendingPersist();
   if (!cache) return;
-  try {
-    const raw = JSON.stringify([...cache]);
+  const entries = [...cache];
+  const omitted = new Set<string>();
+  const save = () => {
+    const raw = JSON.stringify(
+      entries.map(([key, draft]) => [
+        key,
+        omitted.has(key) ? "" : draft.text,
+        draft.regular,
+        draft.generated,
+        draft.attachments,
+      ]),
+    );
     localStorage.setItem(DRAFTS_STORAGE_KEY, raw);
     cachedRaw = raw;
+  };
+  try {
+    save();
+    return;
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
+  }
+  let savedText = new Map<string, string>();
+  try {
+    savedText = new Map(JSON.parse(cachedRaw ?? "[]") as Array<[string, string]>);
   } catch {
     void 0;
+  }
+  const candidates = entries
+    .filter(([, draft]) => draft.generated && draft.text)
+    .map(([key, draft]) => ({ key, size: draft.text.length, saved: savedText.get(key) === draft.text }))
+    .sort((a, b) => Number(a.saved) - Number(b.saved) || b.size - a.size);
+  for (const { key } of candidates) {
+    omitted.add(key);
+    try {
+      save();
+      return;
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "QuotaExceededError") return;
+    }
   }
 }
 
@@ -85,17 +162,79 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 }
 
 export function storedDraft(key: string): string {
-  return loadDrafts().get(key) ?? "";
+  return loadDrafts().get(key)?.text ?? "";
 }
 
-export function saveDraft(key: string, text: string): void {
+export function storedDraftAttachments(key: string): CoreAttachment[] {
+  return loadDrafts().get(key)?.attachments ?? [];
+}
+
+export function isRegularDraft(key: string): boolean {
+  return loadDrafts().get(key)?.regular === true;
+}
+
+export function isGeneratedDraft(key: string): boolean {
+  return loadDrafts().get(key)?.generated === true;
+}
+
+export function markRegularDraft(key: string): void {
+  writeDraft(key, { ...loadDrafts().get(key), text: storedDraft(key), regular: true });
+}
+
+export function forgetRegularDraftRoute(key: string): void {
+  const previous = loadDrafts().get(key);
+  if (previous?.regular) writeDraft(key, { ...previous, regular: undefined });
+}
+
+export function saveDraft(
+  key: string,
+  text: string,
+  generated = false,
+  fullLength = false,
+  attachments?: CoreAttachment[],
+): void {
+  writeDraft(key, {
+    text: generated || fullLength || storedDraft(key).length > DRAFT_MAX_CHARS ? text : text.slice(0, DRAFT_MAX_CHARS),
+    ...(generated || isRegularDraft(key) ? { regular: true } : {}),
+    ...(generated && text.trim() ? { generated: true } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+  });
+}
+
+export function draftFullyPersisted(key: string, text: string, attachments?: CoreAttachment[]): boolean {
+  flushDrafts();
+  try {
+    const entries = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) ?? "[]") as Array<
+      [string, string, unknown, unknown, CoreAttachment[]?]
+    >;
+    return entries.some(
+      (entry) =>
+        entry[0] === key && entry[1] === text && JSON.stringify(entry[4] ?? []) === JSON.stringify(attachments ?? []),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeDraft(key: string, draft: Draft): void {
   const drafts = loadDrafts();
   drafts.delete(key);
-  if (text.trim()) {
-    drafts.set(key, text.slice(0, DRAFT_MAX_CHARS));
-    while (drafts.size > DRAFTS_CAP) drafts.delete(drafts.keys().next().value as string);
+  if (draft.text.trim() || draft.attachments?.length || draft.regular) {
+    drafts.set(key, draft);
+    trimDrafts(drafts);
   }
   schedulePersist();
+}
+
+function trimDrafts(drafts: Map<string, Draft>): void {
+  const withText: string[] = [];
+  const withoutText: string[] = [];
+  for (const [key, draft] of drafts) {
+    (draft.text.trim() || draft.attachments?.length ? withText : withoutText).push(key);
+  }
+  for (const group of [withText, withoutText]) {
+    for (const key of group.slice(0, Math.max(0, group.length - DRAFTS_CAP))) drafts.delete(key);
+  }
 }
 
 export function clearDraft(key: string): void {

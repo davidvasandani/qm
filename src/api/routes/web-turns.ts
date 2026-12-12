@@ -1,11 +1,20 @@
+import { pgTextSafe } from "../../util/text.ts";
 import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
 import { appEditSlug } from "../../../plugins/chassis/src/app-edit.ts";
 import { LIVE_EDIT_PUBLISH_DELAY_MS } from "../../deploy/live-edits.ts";
 
 const FAILURE_HEADER_LINES = 5;
 import { isSubagentThreadRef } from "../../sessions/session-syscalls.ts";
+import { isWebThread } from "../../sessions/session-store.ts";
 import { isSharedChat } from "../../sessions/shared-chat.ts";
-import type { TurnRequest } from "../../types.ts";
+import { personalScope, type Session, type TurnRequest } from "../../types.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
+import { claudeCodeForTenant } from "../../config.ts";
+import {
+  claudeCodeRoute,
+  isPersonalClaudeCodeSession,
+  isPinnedPrivateClaudeCodeChat,
+} from "../../model/claude-code-scope.ts";
 import type { Meeting } from "../../sessions/session-meetings.ts";
 import { refuseImpersonated, sendJson } from "../http.ts";
 import { inboxView } from "./inbox.ts";
@@ -14,7 +23,7 @@ import { inboxPreviewEnabled } from "./loops.ts";
 import { CLIENT_RESULT_MAX_BODY_BYTES, postRunSignal, postTurn } from "./turns.ts";
 import { isObj } from "./shared.ts";
 import { freshWebThread, ownsWebThread, samePerson } from "../../directory/person.ts";
-import { type ApiCtx, type Route, tenantOf } from "./route.ts";
+import { type ApiCtx, type Route, tenantOf, usesBrowserSession } from "./route.ts";
 
 type WebConversation = TurnRequest["conversation"];
 type Refusal = { error: string; message: string };
@@ -47,13 +56,15 @@ async function resolveWebConversation(
   threadRef: string,
   scope?: string,
   channelName?: string,
-): Promise<{ conversation: WebConversation } | Refusal> {
+): Promise<{ conversation: WebConversation; stored: Session | null } | Refusal> {
   const inbox = `web:${user}:inbox`;
   if (/^web:.+:inbox$/.test(threadRef) && threadRef !== inbox)
     return { error: "forbidden_thread", message: "this conversation can only be continued from its own context" };
-  const conversation: WebConversation | null = (await ctx.app.entersSharedChat(threadRef))
-    ? { kind: "group", channelRef: threadRef, threadRef }
-    : conversationForScope(threadRef, scope, channelName);
+  const stored = isWebThread(threadRef) ? await ctx.deps.sessions.getByThread(threadRef) : null;
+  const conversation: WebConversation | null =
+    stored && isSharedChat(stored)
+      ? { kind: "group", channelRef: threadRef, threadRef }
+      : conversationForScope(threadRef, scope, channelName);
   if (!conversation || (threadRef === inbox && conversation.kind !== "dm"))
     return {
       error: "forbidden_scope",
@@ -61,7 +72,7 @@ async function resolveWebConversation(
     };
   if (threadRef === inbox && !(await inboxPreviewEnabled(ctx.deps, user)))
     return { error: "feature_disabled", message: "inbox access is not enabled for this user" };
-  return { conversation };
+  return { conversation, stored };
 }
 
 interface InboxPreview {
@@ -160,7 +171,7 @@ export async function webTurnBase(
   };
 }
 
-function submitTurn(ctx: ApiCtx, turn: TurnRequest): Promise<void> {
+function submitTurn(ctx: ApiCtx, turn: TurnRequest, ownerClaudeCode = false): Promise<void> {
   const startedAt = performance.now();
   ctx.res.once("finish", () => {
     console.info("[web] turn response", {
@@ -168,7 +179,7 @@ function submitTurn(ctx: ApiCtx, turn: TurnRequest): Promise<void> {
       elapsedMs: Math.round(performance.now() - startedAt),
     });
   });
-  return postTurn({ ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) });
+  return postTurn({ ...ctx, body: turn, url: new URL("/v1/turns?async=1", ctx.url) }, ownerClaudeCode);
 }
 
 function attachmentsOf(raw: unknown): NonNullable<TurnRequest["attachments"]> {
@@ -210,19 +221,39 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
   const attachments = attachmentsOf(p.attachments);
   const approval = approvalOf(p.approval);
   if (approval && ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  if (approval) {
+    const record = await ctx.app.getApproval(approval.requestId, user);
+    if (isClaudeCodeModel(record?.request?.model)) {
+      if (record?.request?.conversation.threadRef !== threadRef)
+        return sendJson(ctx.res, 403, { error: "forbidden_thread" });
+      return webApproval(
+        {
+          ...ctx,
+          params: { ...ctx.params, requestId: approval.requestId },
+          body: { ...approval, idempotencyKey: p.idempotencyKey },
+        },
+        record,
+      );
+    }
+  }
   const proactiveOpener = p.proactiveOpener === true;
   if (!text.trim() && attachments.length === 0 && !approval && !proactiveOpener)
     return sendJson(ctx.res, 400, { error: "empty message" });
   const scope = typeof p.scopeId === "string" && p.scopeId ? p.scopeId : undefined;
   const resolved = await resolveWebConversation(ctx, user, threadRef, scope, trimmed(p.channelName, 200));
   if ("error" in resolved) return sendJson(ctx.res, 403, resolved);
+  if (
+    ctx.actor?.imp &&
+    resolved.stored?.claudeCodeChat &&
+    isPersonalClaudeCodeSession(resolved.stored, personalScope(user))
+  )
+    return refuseImpersonated(ctx.res);
   const privateConversation = ownsWebThread(threadRef, user) && resolved.conversation.kind === "dm";
   const ephemeral = p.ephemeral === true;
   if (ephemeral && (!privateConversation || ctx.actor?.imp))
     return sendJson(ctx.res, 403, { error: "forbidden", message: "ephemeral chats are only available in your own DM" });
   if (ephemeral) {
-    const existing = await ctx.deps.sessions.getByThread(threadRef);
-    if (existing && !existing.ephemeral) return sendJson(ctx.res, 409, { error: "not_ephemeral" });
+    if (resolved.stored && !resolved.stored.ephemeral) return sendJson(ctx.res, 409, { error: "not_ephemeral" });
   }
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
   const fireAndForget = p.fireAndForget === true;
@@ -232,16 +263,16 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
       ephemeral ||
       !freshWebThread(threadRef, user) ||
       ctx.actor?.imp ||
-      (await ctx.deps.sessions
-        .getByThread(threadRef)
-        .then((s) => s?.ephemeral || s?.sideChat || (s && isSharedChat(s)))))
+      (resolved.stored && (resolved.stored.ephemeral || resolved.stored.sideChat || isSharedChat(resolved.stored))))
   )
     return sendJson(ctx.res, 403, { error: "forbidden", message: "fire and forget is not available for this chat" });
   const desktopClientId =
     typeof p.desktopClientId === "string" && p.desktopClientId.length === 36 ? p.desktopClientId : undefined;
   const surfaceBriefing = isObj(p.surfaceBriefing) && !Array.isArray(p.surfaceBriefing) ? p.surfaceBriefing : undefined;
   const timezone = trimmed(p.timezone, 64);
-  return submitTurn(ctx, {
+  if (typeof p.model === "string" && p.model !== pgTextSafe(p.model))
+    return sendJson(ctx.res, 400, { error: "invalid_model", message: "Choose a valid model." });
+  const turn = {
     ...(await webTurnBase(ctx, user, resolved.conversation, threadRef, text)),
     ...(typeof p.model === "string" && p.model ? { model: p.model } : {}),
     ...(typeof p.thinkingLevel === "string" && p.thinkingLevel ? { thinkingLevel: p.thinkingLevel } : {}),
@@ -259,7 +290,96 @@ async function webTurn(ctx: ApiCtx): Promise<void> {
     ...(typeof p.desktopName === "string" ? { desktopName: p.desktopName } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(p.midTurn ? { midTurn: p.midTurn } : {}),
-  } as TurnRequest);
+  } as TurnRequest;
+  const browser = turn.clientSurface === "browser" && usesBrowserSession(ctx.req, { browser: "embed" });
+  const expectedChatRoute =
+    p.expectedChatRoute === "claude-code" || p.expectedChatRoute === "regular" ? p.expectedChatRoute : undefined;
+  const expectsClaudeCode = expectedChatRoute === "claude-code";
+  if (turn.model === AUTOMATIC_CLAUDE_CODE_MODEL || (!browser && (expectsClaudeCode || isClaudeCodeModel(turn.model))))
+    return sendJson(ctx.res, 403, {
+      error: "forbidden",
+      message: "Claude Code is reserved for the owner’s personal web chat.",
+    });
+  const claudeRoute = approval
+    ? "regular"
+    : claudeCodeRoute(
+        tenantOf(ctx).id,
+        user,
+        {
+          ...turn,
+          clientSurface: browser ? "browser" : undefined,
+          attachments: undefined,
+          regularChat: p.regularChat === true,
+        },
+        resolved.stored,
+      );
+  if (claudeRoute !== "regular" && ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  if (claudeRoute === "incompatible")
+    return sendJson(ctx.res, 400, {
+      error: "claude_code_incompatible",
+      message: "Start a new chat for this request. This chat uses Claude Code.",
+    });
+  if (claudeRoute === "unavailable")
+    return sendJson(ctx.res, 503, {
+      error: "claude_code_unavailable",
+      message: "Claude Code is unavailable for this chat.",
+    });
+  const ownerClaudeCode = claudeRoute === "configured";
+  if ((expectedChatRoute === "regular" && ownerClaudeCode) || (expectedChatRoute === "claude-code" && !ownerClaudeCode))
+    return sendJson(ctx.res, 409, {
+      error: "claude_code_route_changed",
+      message: "This chat’s model changed. Review the current model before sending again.",
+    });
+  if (ownerClaudeCode && attachments.length)
+    return sendJson(ctx.res, 400, { error: "text_only", message: "Claude Code personal chat supports text only." });
+  if (!ownerClaudeCode) return submitTurn(ctx, turn);
+  return submitTurn(
+    ctx,
+    {
+      ...turn,
+      model: expectsClaudeCode || turn.model === CLAUDE_CODE_MODEL ? CLAUDE_CODE_MODEL : AUTOMATIC_CLAUDE_CODE_MODEL,
+      ...(!expectsClaudeCode && turn.model && !isClaudeCodeModel(turn.model)
+        ? { claudeCodeFallbackModel: turn.model }
+        : {}),
+      midTurn: "queue",
+    },
+    true,
+  );
+}
+
+async function getWebTurnRoute(ctx: ApiCtx): Promise<void> {
+  const user = ctx.actor?.p;
+  if (!user) return sendJson(ctx.res, 401, { error: "unauthorized" });
+  if (ctx.actor?.imp) return refuseImpersonated(ctx.res);
+  const threadRef = webThreadRef(ctx.url.searchParams.get("threadRef"));
+  const scope = ctx.url.searchParams.get("scopeId");
+  if (
+    !threadRef ||
+    !isWebThread(threadRef) ||
+    (scope && scope !== personalScope(user)) ||
+    !usesBrowserSession(ctx.req, { browser: "embed" })
+  )
+    return sendJson(ctx.res, 200, { model: null });
+  const stored = await ctx.deps.sessions.getByThread(threadRef);
+  const route =
+    stored && isSharedChat(stored)
+      ? "regular"
+      : claudeCodeRoute(
+          tenantOf(ctx).id,
+          user,
+          {
+            surface: "web",
+            clientSurface: clientSurfaceOf(ctx.req.headers),
+            origin: { kind: "human" },
+            conversation: { kind: "dm", threadRef },
+          },
+          stored,
+        );
+  return sendJson(ctx.res, 200, {
+    model: route === "regular" ? null : CLAUDE_CODE_MODEL,
+    ...(stored && isPinnedPrivateClaudeCodeChat(stored, personalScope(user)) ? { pinned: true } : {}),
+    ...(route === "unavailable" || route === "incompatible" ? { available: false } : {}),
+  });
 }
 
 async function visibleApprovalThread(ctx: ApiCtx, user: string, threadRef: string, sessionId: unknown) {
@@ -273,7 +393,7 @@ async function visibleApprovalThread(ctx: ApiCtx, user: string, threadRef: strin
   return found.session.threadRef === threadRef;
 }
 
-async function webApproval(ctx: ApiCtx): Promise<void> {
+async function webApproval(ctx: ApiCtx, preloaded?: Awaited<ReturnType<ApiCtx["app"]["getApproval"]>>): Promise<void> {
   const { res } = ctx;
   const user = ctx.actor?.p;
   if (!user) return sendJson(res, 401, { error: "unauthorized" });
@@ -282,7 +402,7 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
   if (!requestId || requestId.includes("/")) return sendJson(res, 404, { error: "not_found" });
   const p = isObj(ctx.body) ? ctx.body : {};
   if (typeof p.approved !== "boolean") return sendJson(res, 400, { error: "bad_request" });
-  const record = await ctx.app.getApproval(requestId, user);
+  const record = preloaded ?? (await ctx.app.getApproval(requestId, user));
   if (!record) return sendJson(res, 404, { error: "not_found" });
   const request = record.request;
   const threadRef = typeof request?.conversation?.threadRef === "string" ? request.conversation.threadRef : "";
@@ -301,12 +421,27 @@ async function webApproval(ctx: ApiCtx): Promise<void> {
     return sendJson(res, 404, { error: "not_found" });
   const { idempotencyKey: _stored, ...replay } = request;
   const idempotencyKey = namespacedSendKey(user, p.idempotencyKey);
-  return submitTurn(ctx, {
-    ...replay,
-    approval: approvalOf({ ...p, requestId }),
-    clientSurface: clientSurfaceOf(ctx.req.headers),
-    ...(idempotencyKey ? { idempotencyKey } : {}),
-  });
+  const declinesHeldInput = p.approved === false && record.kind === "input";
+  if (
+    isClaudeCodeModel(request.model) &&
+    (!usesBrowserSession(ctx.req, { browser: "embed" }) ||
+      (!declinesHeldInput && clientSurfaceOf(ctx.req.headers) !== "browser"))
+  )
+    return sendJson(res, 403, {
+      error: "forbidden",
+      message: "Resolve this approval in its original Claude Code browser chat.",
+    });
+  const cli = declinesHeldInput ? undefined : claudeCodeForTenant(tenantOf(ctx).id);
+  return submitTurn(
+    ctx,
+    {
+      ...replay,
+      approval: approvalOf({ ...p, requestId }),
+      clientSurface: clientSurfaceOf(ctx.req.headers),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    },
+    declinesHeldInput || (!!cli && samePerson(cli.owner, user)),
+  );
 }
 
 async function webRunSignal(ctx: ApiCtx): Promise<void> {
@@ -324,18 +459,22 @@ async function webRunSignal(ctx: ApiCtx): Promise<void> {
     if ("error" in resolved) return sendJson(ctx.res, 403, resolved);
     request = await webTurnBase(ctx, user, resolved.conversation, threadRef, text);
   }
-  return postRunSignal({
-    ...ctx,
-    body: {
-      kind,
-      ...(kind === "client_result" ? { callId: p.callId, result: p.result } : {}),
-      ...(text !== undefined ? { text } : {}),
-      ...(request ? { request } : {}),
-      ...(typeof p.queuedRunId === "string" ? { queuedRunId: p.queuedRunId } : {}),
-      ...(kind === "abort" && p.tree === true ? { tree: true } : {}),
-      ...(kind === "steer" && p.remark === true ? { remark: true } : {}),
+  const client = clientSurfaceOf(ctx.req.headers);
+  return postRunSignal(
+    {
+      ...ctx,
+      body: {
+        kind,
+        ...(kind === "client_result" ? { callId: p.callId, result: p.result } : {}),
+        ...(text !== undefined ? { text } : {}),
+        ...(request ? { request } : {}),
+        ...(typeof p.queuedRunId === "string" ? { queuedRunId: p.queuedRunId } : {}),
+        ...(kind === "abort" && p.tree === true ? { tree: true } : {}),
+        ...(kind === "steer" && p.remark === true ? { remark: true } : {}),
+      },
     },
-  });
+    client !== "browser" || usesBrowserSession(ctx.req, { browser: "embed" }) ? client : undefined,
+  );
 }
 
 async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
@@ -349,6 +488,7 @@ async function webDeleteEphemeral(ctx: ApiCtx): Promise<void> {
 }
 
 export const webTurnRoutes: ReadonlyArray<Route<ApiCtx>> = [
+  { method: "GET", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: getWebTurnRoute },
   { method: "POST", path: "/v1/web/turn", browser: "embed", actor: "person", auth: "source", handle: webTurn },
   {
     method: "DELETE",

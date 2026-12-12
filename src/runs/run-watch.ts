@@ -18,6 +18,7 @@ export function createRunWatch(
   connectionString: string,
   pg: PgPool,
   getRun: (id: string) => Promise<Run | null>,
+  claudeCodeTenant: string | null,
 ): Pick<RunStore, "subscribeAvailable" | "watchSession" | "waitFor"> & { close(): Promise<void> } {
   const available = createPostgresNotifyBus<string>(connectionString, "qm_run_available", "run availability");
 
@@ -31,7 +32,7 @@ export function createRunWatch(
     availabilityTimer = setTimeout(
       () => {
         availabilityTimer = undefined;
-        availabilityProbe = claimRows(pg, "claim_available_runs", [Date.now()])
+        availabilityProbe = claimRows(pg, "claim_available_runs", [Date.now(), claudeCodeTenant])
           .then((rows) => {
             if (rows.length) for (const listener of availabilityListeners.keys()) listener();
           })

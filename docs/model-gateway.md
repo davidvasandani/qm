@@ -117,3 +117,24 @@ In the web picker, select Astra 6.2, Sol 6.2, Astra or Sol 6.1 and use the Ultra
 distinct active badge and the 6× cost before enabling it. Fast and Ultrafast are
 mutually exclusive, and both speeds share one preset per base model. The internal model
 IDs above preserve routing, authorization, pricing, and saved selections.
+
+## Claude Code personal browser chat
+
+A single-process deployment on a POSIX server can use the official Claude Code executable for its designated owner's private browser conversations. Configure these runtime variables together. QM serializes Claude Code replies across browser chats.
+
+During a rolling upgrade from a version without route pins, deploy the new core with Claude Code disabled. Enable the profile variables only after all older core workers have drained. Older workers cannot enforce a Claude Code pin when choosing a model.
+
+| Variable             | Value                                                                   |
+| -------------------- | ----------------------------------------------------------------------- |
+| `CLAUDE_CODE_BIN`    | Absolute path to the official `claude` executable                       |
+| `CLAUDE_CODE_HOME`   | Absolute path to a private, dedicated home owned by the QM service user |
+| `CLAUDE_CODE_OWNER`  | The owner's authenticated QM principal ID                               |
+| `CLAUDE_CODE_TENANT` | UUID of the tenant authorized to use the profile                        |
+
+The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The authenticated owner’s AI access settings and chat report profile failures. Service readiness remains independent of the CLI profile. Workers need the tenant’s configured profile to claim new Claude Code turns. Pending Claude Code turns expire at QM’s configured run age limit, including when the profile is removed. Active Claude Code turns use the configured turn deadline and fall back to the run age limit when that deadline is disabled. The CLI reads its own profile. QM stores chat messages in the normal session transcript. Claude Code uses the owner’s Anthropic subscription allowance. QM’s metered model spend limits do not apply to Claude Code turns.
+
+New personal browser conversations use this connection automatically. A conversation with existing messages keeps the route that started it. They support text only. Channels, shared threads, and background runs keep their regular routing. Desktop and mobile clients can start regular chats and view pinned personal Claude Code chats. Start a new regular chat to send from those clients. Explicit requests for Claude Code outside the owner's personal browser chat are refused. The UI shows the server profile's status under Settings → AI access.
+
+To provision an official setup token, point `CLAUDE_CODE_BIN` to a service-owned exec wrapper that reads the token directly from a configured absolute systemd credential path and passes it to the official CLI. For a unit named `qm.service` with a credential named `claude-setup`, the wrapper reads `/run/credentials/qm.service/claude-setup`. The wrapper receives a scrubbed environment, including no `CREDENTIALS_DIRECTORY`. Apply the wrapper to both `auth status` and chat commands. Keep the token out of QM's environment and storage. The CLI must report first-party subscription authentication.
+
+Claude Code turns follow QM's configured inbound screening policy. If enforcement is on, QM includes only the newest complete messages that fit with the follow-up in one screening request. If the screener is unavailable, QM refuses the turn. QM isolates flagged history within one screening timeout and the turn’s deadline. QM preserves the current message and retains complete recent history within the same default 40% retention policy as ordinary context compaction. When screening is enforced, the screening payload limit can shorten that window further. The official CLI runs without local session persistence, so each turn sends the retained history from Postgres again. Approval admits the held message once. If its combination with earlier messages is flagged, Claude Code receives the approved message alone.

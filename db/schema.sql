@@ -153,11 +153,12 @@ CREATE FUNCTION public.claim_auto_pilot_reviews_tenants() RETURNS TABLE(tenant_i
 CREATE FUNCTION public.claim_available_runs(now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT r.tenant_id, r.id FROM runs r WHERE r.status='pending' AND r.retry_after <= $1 AND r.tenant_id IN (SELECT qm_serving_tenants())
-         AND NOT EXISTS (
-           SELECT 1 FROM runs blocked WHERE blocked.tenant_id=r.tenant_id AND blocked.session_id=r.session_id
-             AND (blocked.status='running' OR (blocked.status='pending' AND blocked.retry_after > $1))
-         ) LIMIT 1 $_$;
+    AS $_$ SELECT * FROM claim_available_runs($1, NULL) $_$;
+
+CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$ SELECT * FROM claim_eligible_runs($1, $2, NULL) $_$;
 
 CREATE FUNCTION public.claim_aws_deploy_bodies() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -424,6 +425,26 @@ CREATE FUNCTION public.claim_egress_policies_tenants() RETURNS TABLE(tenant_id u
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$ SELECT DISTINCT tenant_id, 'egress_policies'::text FROM egress_policies WHERE true AND tenant_id IN (SELECT qm_serving_tenants()) $$;
+
+CREATE FUNCTION public.claim_eligible_runs(now bigint, claude_tenant uuid, person_created_before bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH eligible AS NOT MATERIALIZED (
+        SELECT candidate.* FROM runs candidate
+        WHERE candidate.status='pending' AND candidate.retry_after <= $1
+          AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
+          AND ($3 IS NULL OR (candidate.claim_priority=0 AND candidate.created_at <= $3))
+      )
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
+      UNION ALL
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE candidate.tenant_id=$2 AND candidate.execution_class = 'claude-code'
+          AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
+      LIMIT 1
+    $_$;
 
 CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -929,32 +950,56 @@ CREATE FUNCTION public.claim_render_scratch_bodies_tenants() RETURNS TABLE(tenan
 CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH picked AS (
-         SELECT candidate.tenant_id, candidate.id FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $3
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (sibling.status='running' OR (sibling.status='pending'
-        AND (sibling.retry_after > $3 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
-    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
-    OFFSET 0
-  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-         ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $4
-       )
-       UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
-         attempts=attempts+1, started_at=COALESCE(started_at,$3)
-       FROM picked WHERE runs.tenant_id = picked.tenant_id AND runs.id = picked.id RETURNING runs.tenant_id, runs.id $_$;
+    AS $_$ SELECT * FROM claim_runs($1, $2, $3, $4, NULL) $_$;
+
+CREATE FUNCTION public.claim_runs(lease_until bigint, worker text, now bigint, lim integer, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+    DECLARE
+      cli record;
+      claimed integer;
+      remaining integer := $4;
+      serving_ids uuid[];
+    BEGIN
+      IF remaining <= 0 THEN RETURN; END IF;
+      serving_ids := ARRAY(SELECT qm_serving_tenants());
+      FOR cli IN
+        SELECT pending.tenant_id, pending.id, pending.claim_priority, pending.created_at, pending.seq
+        FROM runs pending
+        WHERE pending.tenant_id=$5 AND $5=ANY(serving_ids)
+          AND pending.status='pending' AND pending.execution_class = 'claude-code'
+          AND pending.retry_after <= $3 AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(pending, $3, false))
+          AND qm_claude_code_slot_available($5, true)
+        ORDER BY pending.claim_priority, pending.created_at, pending.seq LIMIT 1
+      LOOP
+        RETURN QUERY SELECT * FROM qm_claim_regular_runs(
+          $1, $2, $3, remaining, serving_ids, cli.claim_priority, cli.created_at, cli.seq
+        );
+        GET DIAGNOSTICS claimed = ROW_COUNT;
+        remaining := remaining - claimed;
+        IF remaining <= 0 THEN RETURN; END IF;
+
+        RETURN QUERY
+          WITH picked AS (
+            SELECT candidate.tenant_id, candidate.id FROM runs candidate
+            WHERE candidate.tenant_id=cli.tenant_id AND candidate.id=cli.id AND candidate.status='pending'
+              AND candidate.retry_after <= $3 AND candidate.execution_class = 'claude-code'
+              AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
+            attempts=attempts+1, started_at=COALESCE(started_at,$3)
+          FROM picked WHERE runs.tenant_id=picked.tenant_id AND runs.id=picked.id
+            AND qm_try_claude_code_slot(picked.tenant_id)
+          RETURNING runs.tenant_id, runs.id;
+        IF FOUND THEN remaining := remaining - 1; END IF;
+        IF remaining <= 0 THEN RETURN; END IF;
+      END LOOP;
+
+      RETURN QUERY SELECT * FROM qm_claim_regular_runs($1, $2, $3, remaining, serving_ids);
+    END
+    $_$;
 
 CREATE FUNCTION public.claim_sandbox_defaults() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1287,27 +1332,12 @@ CREATE FUNCTION public.claim_todo_profiles_tenants() RETURNS TABLE(tenant_id uui
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ SELECT candidate.tenant_id, candidate.id FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (sibling.status='running' OR (sibling.status='pending'
-        AND (sibling.retry_after > $2 OR (CASE
-    WHEN (sibling.claim_priority > 0 AND sibling.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE AND (candidate.claim_priority > 0 AND candidate.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-      THEN (sibling.created_at, sibling.seq) < (candidate.created_at, candidate.seq)
-    ELSE ((CASE WHEN sibling.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=sibling.tenant_id AND ahead.session_id=sibling.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (sibling.created_at, sibling.seq)
-    ) THEN 1 ELSE 0 END), sibling.created_at, sibling.seq) < ((CASE WHEN candidate.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=candidate.tenant_id AND ahead.session_id=candidate.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND (ahead.claim_priority > 0 AND ahead.last_stop::jsonb->>'kind' = 'parked') IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (candidate.created_at, candidate.seq)
-    ) THEN 1 ELSE 0 END), candidate.created_at, candidate.seq) END))))
-    OFFSET 0
-  ) AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-         AND candidate.claim_priority=0 AND candidate.created_at <= $1 LIMIT 1 $_$;
+    AS $_$ SELECT * FROM claim_waiting_runs($1, $2, NULL) $_$;
+
+CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$ SELECT * FROM claim_eligible_runs($2, $3, $1) $_$;
 
 CREATE FUNCTION public.claim_web_activity() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1374,6 +1404,30 @@ CREATE FUNCTION public.expire_deliveries(bigint) RETURNS TABLE(tenant_id uuid, i
   AND created_at <= (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT - $1 FOR UPDATE SKIP LOCKED)
             RETURNING tenant_id, id::text $_$;
 
+CREATE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH expired AS (
+        SELECT pending.tenant_id, pending.id FROM runs pending
+        WHERE pending.status='pending' AND pending.execution_class = 'claude-code'
+          AND pending.created_at <= $1 AND pending.tenant_id IN (SELECT qm_serving_tenants())
+        ORDER BY pending.tenant_id, pending.claim_priority, pending.created_at, pending.seq
+        FOR UPDATE SKIP LOCKED LIMIT 100
+      ), settled AS (
+        UPDATE runs SET status='done', finished_at=$2,
+          result=CASE WHEN qm_run_saved_chat_input(runs) THEN
+            jsonb_build_object('status','refused','reason','Claude Code did not finish before the saved turn expired.')::text
+          ELSE
+            jsonb_build_object('status','refused','refusalKind','claude_code_expired','reason','Claude Code was unavailable before this queued turn expired.')::text
+          END
+        FROM expired WHERE runs.tenant_id=expired.tenant_id AND runs.id=expired.id
+        RETURNING runs.tenant_id, runs.id,
+          pg_notify('qm_run_available', to_json(encode(sha256(convert_to(runs.session_id, 'UTF8')), 'hex'))::text)
+      )
+      SELECT settled.tenant_id, settled.id FROM settled
+    $_$;
+
 CREATE FUNCTION public.fill_process_session_bot_actors() RETURNS void
     LANGUAGE plpgsql
     AS $$ BEGIN IF to_regclass('runs') IS NOT NULL THEN UPDATE process_sessions p SET bot_actor = CASE WHEN to_jsonb(r) ->> 'bot_limited' = 'true' OR r.request::jsonb ->> 'botActor' = 'true' THEN coalesce(r.request::jsonb -> 'actor' ->> 'id', '') ELSE '' END FROM runs r WHERE r.tenant_id = p.tenant_id AND r.id = p.run_id AND p.status = 'running' AND p.bot_actor IS NULL AND pg_input_is_valid(r.request, 'jsonb') AND p.tenant_id IN (SELECT qm_serving_tenants()); END IF; END $$;
@@ -1439,6 +1493,36 @@ CREATE FUNCTION public.pending_delivery_heads(text[]) RETURNS TABLE(tenant_id uu
              FROM deliveries
             WHERE delivered_at IS NULL AND expired_at IS NULL AND NOT shadow AND destination->>'type' = ANY($1) AND tenant_id IN (SELECT qm_serving_tenants()) $_$;
 
+CREATE FUNCTION public.pin_standard_web_chat_approval_route() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      UPDATE public.sessions SET claude_code_chat = false
+        WHERE tenant_id = NEW.tenant_id AND id = NEW.json->>'sessionId'
+          AND claude_code_chat IS NULL AND surface = 'web' AND type = 'dm';
+      RETURN NULL;
+    END;
+    $$;
+
+CREATE FUNCTION public.pin_standard_web_chat_route() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM public.items i
+        WHERE i.tenant_id = NEW.tenant_id AND i.session_id = NEW.id
+          AND i.seq >= COALESCE(OLD.messages, 0) AND i.seq < NEW.messages AND i.variant IS NULL
+          AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
+      ) THEN
+        UPDATE public.sessions SET claude_code_chat = false
+          WHERE tenant_id = NEW.tenant_id AND id = NEW.id AND claude_code_chat IS NULL;
+      END IF;
+      RETURN NULL;
+    END;
+    $$;
+
 CREATE FUNCTION public.qm_app_host_label(settings jsonb, name text) RETURNS text
     LANGUAGE sql IMMUTABLE
     SET search_path TO 'public', 'pg_temp'
@@ -1472,6 +1556,40 @@ BEGIN
   END IF;
   RETURN bound::uuid;
 END $$;
+
+CREATE FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer DEFAULT NULL::integer, before_created bigint DEFAULT NULL::bigint, before_seq bigint DEFAULT NULL::bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH picked AS (
+        SELECT candidate.tenant_id, candidate.id FROM runs candidate
+        WHERE candidate.status='pending' AND candidate.retry_after <= $3
+          AND candidate.execution_class <> 'claude-code'
+          AND candidate.tenant_id = ANY($5)
+          AND ($6 IS NULL OR (candidate.claim_priority, candidate.created_at, candidate.seq) < ($6, $7, $8))
+          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $3, false))
+        ORDER BY candidate.claim_priority, candidate.created_at, candidate.seq
+        FOR UPDATE SKIP LOCKED LIMIT $4
+      )
+      UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
+        attempts=attempts+1, started_at=COALESCE(started_at,$3)
+      FROM picked WHERE runs.tenant_id=picked.tenant_id AND runs.id=picked.id RETURNING runs.tenant_id, runs.id
+    $_$;
+
+CREATE FUNCTION public.qm_claude_code_slot_available(tenant uuid, uses_claude_code boolean) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+      SELECT NOT uses_claude_code
+        OR NOT EXISTS (
+          SELECT 1 FROM runs active WHERE active.tenant_id=tenant AND active.status='running'
+            AND active.execution_class = 'claude-code'
+        )
+    $$;
+
+CREATE FUNCTION public.qm_is_claude_code_model(model text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$ SELECT ($1 IN ('claude-code', 'claude-code:auto')) IS TRUE $_$;
 
 CREATE FUNCTION public.qm_move_exact_personal_scopes() RETURNS TABLE(scope_table text, scope_tenant uuid, moved_rows bigint, dropped_rows bigint)
     LANGUAGE plpgsql
@@ -1682,6 +1800,98 @@ BEGIN
                  FROM personal_scope_tally t GROUP BY 1, 2;
   DELETE FROM personal_scope_tally;
 END $_$;
+
+SET LOCAL default_tablespace = '';
+
+SET LOCAL default_table_access_method = heap;
+
+CREATE TABLE public.runs (
+    id text NOT NULL,
+    session_id text NOT NULL,
+    status text NOT NULL,
+    request text NOT NULL,
+    result text,
+    idempotency_key text,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 3 NOT NULL,
+    lease_token text,
+    lease_expires_at bigint,
+    worker_id text,
+    created_at bigint NOT NULL,
+    started_at bigint,
+    finished_at bigint,
+    delivery_state text,
+    error_attempts integer DEFAULT 0 NOT NULL,
+    seq bigint NOT NULL,
+    turn_user_seq bigint,
+    retry_after bigint DEFAULT 0 NOT NULL,
+    returned_at bigint,
+    last_stop text,
+    claim_priority smallint DEFAULT 2 NOT NULL,
+    preemptions integer DEFAULT 0 NOT NULL,
+    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
+    handbacks integer DEFAULT 0 NOT NULL,
+    bot_limited boolean DEFAULT false NOT NULL,
+    execution_class text DEFAULT 'regular'::text NOT NULL,
+    CONSTRAINT runs_execution_class_check CHECK ((execution_class = ANY (ARRAY['regular'::text, 'claude-code'::text, 'claude-code-decline'::text])))
+);
+
+CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean) RETURNS SETOF integer
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT 1 FROM public.runs sibling WHERE sibling.tenant_id=($1).tenant_id AND sibling.session_id=($1).session_id
+      AND ((NOT $3 AND sibling.status='running') OR (sibling.status='pending' AND CASE
+        WHEN ($1).execution_class = 'claude-code-decline' THEN
+          sibling.execution_class = 'claude-code-decline'
+          AND (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
+        WHEN sibling.execution_class = 'claude-code-decline' THEN sibling.retry_after <= $2
+        ELSE (sibling.retry_after > $2 OR (CASE
+          WHEN NOT public.qm_run_is_parked(sibling) AND NOT public.qm_run_is_parked($1)
+            THEN (sibling.created_at, sibling.seq) < (($1).created_at, ($1).seq)
+          ELSE ((SELECT rank FROM public.qm_run_order_rank(sibling)), sibling.created_at, sibling.seq)
+             < ((SELECT rank FROM public.qm_run_order_rank($1)), ($1).created_at, ($1).seq)
+        END))
+      END))
+    OFFSET 0
+    $_$;
+
+CREATE FUNCTION public.qm_run_is_parked(candidate public.runs) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $_$
+      SELECT (($1).claim_priority > 0 AND ($1).last_stop::jsonb->>'kind' = 'parked') IS TRUE
+    $_$;
+
+CREATE FUNCTION public.qm_run_order_rank(candidate public.runs) RETURNS TABLE(rank integer)
+    LANGUAGE sql STABLE
+    AS $_$
+      SELECT CASE WHEN ($1).claim_priority <> 0 THEN 1
+        WHEN EXISTS (
+          SELECT 1 FROM public.runs ahead
+          WHERE ahead.tenant_id=($1).tenant_id AND ahead.session_id=($1).session_id AND ahead.status='pending'
+            AND ahead.claim_priority > 0 AND NOT public.qm_run_is_parked(ahead)
+            AND (ahead.created_at, ahead.seq) < (($1).created_at, ($1).seq)
+        ) THEN 1 ELSE 0 END
+    $_$;
+
+CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT ($1).turn_user_seq IS NOT NULL OR EXISTS (
+        SELECT 1 FROM items
+        WHERE items.tenant_id = ($1).tenant_id
+          AND items.turn_id = CASE WHEN pg_input_is_valid(($1).id, 'uuid') THEN ($1).id::uuid END
+          AND items.kind IN ('UserMessage', 'SteeringMessage')
+      )
+    $_$;
+
+CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    AS $$
+      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
+        AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
+        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
+    $$;
 
 CREATE FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
@@ -1898,6 +2108,18 @@ CREATE FUNCTION public.qm_tenants_with_slack() RETURNS SETOF uuid
     SET search_path TO 'public', 'pg_temp'
     AS $$ BEGIN RETURN QUERY SELECT DISTINCT tenant_id FROM slack_installation WHERE json->>'disabled' IS DISTINCT FROM 'true' AND tenant_id IN (SELECT qm_serving_tenants()); END $$;
 
+CREATE FUNCTION public.qm_try_claude_code_slot(claim_tenant uuid) RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+    BEGIN
+      IF NOT pg_try_advisory_xact_lock(hashtextextended('qm:claude-code-claim:' || claim_tenant::text, 0)) THEN
+        RETURN false;
+      END IF;
+      RETURN qm_claude_code_slot_available(claim_tenant, true);
+    END
+    $$;
+
 CREATE FUNCTION public.session_bot_work(spawn_meta text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE
     AS $$
@@ -1932,10 +2154,6 @@ CREATE FUNCTION public.undelivered_delivery_tenants(text) RETURNS TABLE(tenant_i
     SET search_path TO 'public', 'pg_temp'
     AS $_$ SELECT DISTINCT tenant_id, $1 FROM deliveries
             WHERE delivered_at IS NULL AND expired_at IS NULL AND NOT shadow AND destination->>'type' = $1 AND tenant_id IN (SELECT qm_serving_tenants()) $_$;
-
-SET LOCAL default_tablespace = '';
-
-SET LOCAL default_table_access_method = heap;
 
 CREATE TABLE public.ack_emoji (
     id text NOT NULL,
@@ -3127,35 +3345,6 @@ CREATE SEQUENCE public.run_signals_id_seq
 
 ALTER SEQUENCE public.run_signals_id_seq OWNED BY public.run_signals.id;
 
-CREATE TABLE public.runs (
-    id text NOT NULL,
-    session_id text NOT NULL,
-    status text NOT NULL,
-    request text NOT NULL,
-    result text,
-    idempotency_key text,
-    attempts integer DEFAULT 0 NOT NULL,
-    max_attempts integer DEFAULT 3 NOT NULL,
-    lease_token text,
-    lease_expires_at bigint,
-    worker_id text,
-    created_at bigint NOT NULL,
-    started_at bigint,
-    finished_at bigint,
-    delivery_state text,
-    error_attempts integer DEFAULT 0 NOT NULL,
-    seq bigint NOT NULL,
-    turn_user_seq bigint,
-    retry_after bigint DEFAULT 0 NOT NULL,
-    returned_at bigint,
-    last_stop text,
-    claim_priority smallint DEFAULT 2 NOT NULL,
-    preemptions integer DEFAULT 0 NOT NULL,
-    tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
-    handbacks integer DEFAULT 0 NOT NULL,
-    bot_limited boolean DEFAULT false NOT NULL
-);
-
 CREATE SEQUENCE public.runs_seq_seq
     START WITH 1
     INCREMENT BY 1
@@ -3314,6 +3503,7 @@ CREATE TABLE public.sessions (
     bot_work boolean GENERATED ALWAYS AS (public.session_bot_work(spawn_meta)) STORED NOT NULL,
     ephemeral boolean DEFAULT false NOT NULL,
     fire_and_forget boolean DEFAULT false NOT NULL,
+    claude_code_chat boolean,
     CONSTRAINT sessions_fork_provenance_pair CHECK (((forked_from_session_id IS NULL) = (fork_boundary_seq IS NULL)))
 )
 WITH (fillfactor='70');
@@ -4362,6 +4552,12 @@ CREATE INDEX pinned_sessions_by_session ON public.pinned_sessions USING btree (t
 
 CREATE UNIQUE INDEX run_signals_by_dedupe_key ON public.run_signals USING btree (tenant_id, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
+CREATE INDEX runs_pending_claude_code_claim ON public.runs USING btree (tenant_id, claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (execution_class = 'claude-code'::text));
+
+CREATE INDEX runs_pending_regular_claim ON public.runs USING btree (claim_priority, created_at, seq) WHERE ((status = 'pending'::text) AND (execution_class <> 'claude-code'::text));
+
+CREATE UNIQUE INDEX runs_single_claude_code_claim ON public.runs USING btree (tenant_id) WHERE ((status = 'running'::text) AND (execution_class = 'claude-code'::text));
+
 CREATE INDEX secret_drops_inbound_id ON public.secret_drops USING btree (id);
 
 CREATE INDEX session_llm_requests_by_session ON public.session_llm_requests USING btree (session_id, created_at, step);
@@ -4399,6 +4595,8 @@ CREATE INDEX sessions_conversations_by_scope_activity ON public.sessions USING b
 CREATE INDEX sessions_other_background_by_scope_activity ON public.sessions USING btree (scope_id, COALESCE(last_activity, created_at) DESC, id DESC) WHERE (origin <> ALL (ARRAY['conversation'::text, 'cron'::text]));
 
 CREATE INDEX sessions_own_chats_by_user_activity ON public.sessions USING btree (tenant_id, COALESCE(last_user_activity, created_at) DESC, id DESC) WHERE ((parent_session_id IS NULL) AND (NOT ephemeral));
+
+CREATE INDEX sessions_pinned_claude_code ON public.sessions USING btree (tenant_id, scope_id) WHERE ((type = 'dm'::text) AND (claude_code_chat IS TRUE));
 
 CREATE INDEX sessions_side_chat_origin ON public.sessions USING btree (forked_from_session_id) WHERE (side_chat IS NOT NULL);
 
@@ -4472,6 +4670,8 @@ CREATE TRIGGER app_hosts_sync AFTER INSERT OR UPDATE OF json ON public.deploymen
 
 CREATE TRIGGER app_hosts_sync AFTER UPDATE OF settings ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.qm_sync_tenant_app_hosts();
 
+CREATE TRIGGER approvals_pin_standard_web_chat_route AFTER INSERT OR UPDATE OF json ON public.approvals FOR EACH ROW WHEN ((((new.json ->> 'kind'::text) = 'input'::text) AND (NOT public.qm_is_claude_code_model((new.json #>> '{request,model}'::text[]))))) EXECUTE FUNCTION public.pin_standard_web_chat_approval_route();
+
 CREATE TRIGGER blobs_immutable BEFORE DELETE OR UPDATE ON public.blobs FOR EACH ROW EXECUTE FUNCTION public.forbid_mutation();
 
 CREATE TRIGGER blobs_no_truncate BEFORE TRUNCATE ON public.blobs FOR EACH STATEMENT EXECUTE FUNCTION public.forbid_mutation();
@@ -4485,6 +4685,8 @@ CREATE TRIGGER items_no_truncate BEFORE TRUNCATE ON public.items FOR EACH STATEM
 CREATE TRIGGER memory_facts_text_hash BEFORE INSERT OR UPDATE OF text ON public.memory_facts FOR EACH ROW EXECUTE FUNCTION public.memory_facts_text_hash();
 
 CREATE TRIGGER session_llm_requests_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF created_at, session_id, model, usage_json ON public.session_llm_requests FOR EACH ROW EXECUTE FUNCTION public.invalidate_request_spend();
+
+CREATE TRIGGER sessions_pin_standard_web_chat_route AFTER UPDATE OF messages ON public.sessions FOR EACH ROW WHEN (((new.claude_code_chat IS NULL) AND (new.type = 'dm'::text) AND (new.surface = 'web'::text) AND (new.messages > COALESCE(old.messages, 0)))) EXECUTE FUNCTION public.pin_standard_web_chat_route();
 
 CREATE TRIGGER sessions_spend_dirty AFTER INSERT OR DELETE OR UPDATE OF id, scope_id, origin, thread_ref, parent_session_id ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.invalidate_session_spend();
 
@@ -5675,6 +5877,12 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON FUNCTION public.claim_eligible_runs(now bigint, claude_tenant uuid, person_created_before bigint) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_self_serve_tenant(issuer text, org text, brand text) FROM PUBLIC;
@@ -5714,3 +5922,17 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0031-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-channel-messages-memory-claimed', '7239e496c803c4bf9c6df78a89339bbe0c36525d9d3dc24e1c8c7e7a5d4ffd66');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', 'b4fedfb1e71279df48ed359a619d3f01343fc32aa9afd6649eaf23b29215fc96');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '3f50555df77620230e0e4f9f40c2f73cadcf2aa3ea1ec155fac78c8a3e956a7f');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '7748e9b8dcb3e59388af299de0eb050f3ac9d34948e00afacb1c3e513cb803fa');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '0b35939b090c76b9d402cd8d5d1971e90b0a9cd04716fcbaa3acaacf13ca25e1');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', '7734d3dcbf11e022f30ef857d4d50566c71f1747d4f7db1a037bbe2f4607005c');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', 'be93bc9bf2f1d039c79fb395ede97c60b74ea0b0b7d71a6b828d581c0bc35444');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-pin-routes-during-rolling-upgrade', '98c4c272a507943986ac791933fd71ce3057bcc84412cef1fe4cdc2cbd4251e8');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', 'ba64759c2ed2c7514602276451429368c037bc2104e4726bc57dd4a7be2096ee');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-backfill-standard-web-chat-routes', 'a9d72f9f5b6b6708ad74f486caf8abf266b7524523a2b37562e9f5a3555ea6b2');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', '51f58fa60108516e3487b6cc1a713acbc9ac2d4c8b08d9f7cfaf419f24e8eb79');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', 'a9aef125e031dde26cc039a8e50f8ee96471188a55bdde753796ac583c27e0f9');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', 'b38f83038111ccc9a26df9eb3133a3c4312e6295f38a2706e7bfb681f3631e4f');

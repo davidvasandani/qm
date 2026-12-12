@@ -1,3 +1,4 @@
+import type { ApprovalPersistence } from "../../surfaces/approval-store.ts";
 import type { AutoPilotTurn } from "../../auto-pilot/service.ts";
 import type { PersonaService } from "../../personas/persona-service.ts";
 import type { UiStateStore } from "../../surfaces/ui-state.ts";
@@ -113,9 +114,11 @@ export interface OrchestratorDeps {
   resolution: ResolutionService;
   config: ScopedConfigStore;
   defaultTurnWallClockMs: number;
+  runMaxAgeMs?: number;
   userModelCredentials?: UserModelCredentialStore;
   brandingDefault?: OrgBranding;
   surfaces: SurfaceRegistry;
+  validateClaudeCodeFallback?: (request: TurnRequest, actorId: string, individual: boolean) => Promise<string | null>;
   resolveSessionRuntime?: (route: SessionRoute) => Promise<RuntimeChoice>;
   sessions: SessionStore;
   sessionStateBus?: SessionStateBus;
@@ -155,7 +158,9 @@ export interface OrchestratorDeps {
   skills?: SkillStore;
   skillBundles?: SkillBundleStore;
   skillsReady?: () => Promise<void>;
-  approvals: DurableMap<PendingApprovalRecord>;
+  approvals: DurableMap<PendingApprovalRecord> & {
+    put(id: string, record: PendingApprovalRecord, persist?: ApprovalPersistence): Promise<void>;
+  };
   approvalGrants: DurableMap<CommandApprovalGrant>;
   promptSnapshots: DurableMap<PromptSnapshot>;
   errors: ErrorLog;

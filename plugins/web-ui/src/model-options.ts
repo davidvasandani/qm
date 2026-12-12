@@ -20,6 +20,25 @@ export interface ModelOption {
   displayProvider?: string;
 }
 
+export const claudeCodeOption: ModelOption = {
+  value: "claude-code",
+  label: "Claude Code",
+  buttonLabel: "Claude Code",
+  groupLabel: "Anthropic",
+  model: {
+    id: "claude-code",
+    name: "Claude Code",
+    api: "anthropic-messages",
+    provider: "anthropic",
+    baseUrl: "",
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 120_000,
+    maxTokens: 120_000,
+  },
+};
+
 const PROVIDER_LABELS: Record<string, string> = {
   "qm:gateway": "Gateway",
   anthropic: "Anthropic",

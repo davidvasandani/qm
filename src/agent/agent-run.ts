@@ -793,6 +793,10 @@ export function createAgent(opts?: AgentOptions): Agent {
             `[pi] provider ${failure.code} — retrying on fallback model ${fromId} -> ${fallback.modelId} session=${turn.session.id}: ${failure.message}`,
           );
           try {
+            const provider = String(fallback.model.provider);
+            const fallbackKey = fallback.keys[provider];
+            if (fallback.billing !== "model_gateway" && fallbackKey && fallbackKey !== route.keys[provider])
+              await entry.agentSession.modelRuntime.setRuntimeApiKey(provider, fallbackKey, { allowNetwork: false });
             const wantFast = wantsFastMode(fallback.runtime.fastMode ?? turn.runtime?.fastMode, fallback.modelId);
             await entry.agentSession.setModel(
               withRequestHeaders(fallback.model, fallback.billing !== "model_gateway", wantFast),

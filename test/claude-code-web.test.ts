@@ -1,0 +1,1464 @@
+import "./support/auto-fake-sprites.ts";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { access, chmod, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { signRequest } from "../src/auth/source-auth.ts";
+import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
+import type { QueuedRunRecovery } from "../src/runs/run-store.ts";
+import { TEST_TENANT } from "./support/test-tenant-id.ts";
+import { personalScope } from "../src/types.ts";
+import { test } from "node:test";
+import {
+  claudeCodeHistoryPayload,
+  claudeCodePrompt,
+  claudeCodeRevisionPrompt,
+  claudeCodeHistoryWindow,
+  screenClaudeCodeHistory,
+} from "../src/model/claude-code-history.ts";
+import { claudeCodeApprovalDigest } from "../src/model/claude-code-scope.ts";
+import { sharedChatScope } from "../src/sessions/shared-chat.ts";
+import { createPgPool } from "../src/persistence/pg-pool.ts";
+import { testTenant } from "./support/test-tenant.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel, runClaudeCode } from "../src/model/claude-code-cli.ts";
+import { countTokens } from "../src/util/tokens.ts";
+import { webMeConfig } from "../src/api/routes/web-me.ts";
+import { createServer } from "../src/api/server.ts";
+import { browserSessionCookie, browserSessionDeps } from "./support/browser-session.ts";
+import { buildApp } from "./support/build-app.ts";
+import { createMockAgent } from "./support/mock-agent.ts";
+import { testConfig } from "./support/test-config.ts";
+
+test("the authenticated owner’s browser DM uses Claude Code and refuses without a profile", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "qm-claude-test-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, "claude");
+  await writeFile(
+    bin,
+    `#!${process.execPath}
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdirSync } from "node:fs";
+assert.equal(process.env.HOME, ${JSON.stringify(home)});
+assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
+assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+const args = process.argv.slice(2);
+const guidanceIndex = args.indexOf("--append-system-prompt-file");
+assert.deepEqual(readdirSync(process.cwd()), guidanceIndex === -1 ? [] : ["standing-guidance.txt"]);
+if (args[0] === "auth") {
+  appendFileSync(process.env.HOME + "/auth-checks", "check\\n");
+  while (existsSync(process.env.HOME + "/pause-auth")) await new Promise(resolve => setTimeout(resolve, 20));
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const loggedIn = !existsSync(process.env.HOME + "/signed-out");
+  const authMethod = readFileSync(process.env.HOME + "/auth-method", "utf8");
+  console.log(JSON.stringify({ loggedIn, authMethod, apiProvider: "firstParty" }));
+  process.exit(loggedIn ? 0 : 1);
+}
+assert.equal(args[args.indexOf("--tools") + 1], "");
+assert.equal(args[args.indexOf("--setting-sources") + 1], "");
+assert.ok(args.includes("--strict-mcp-config"));
+assert.ok(args.includes("--disable-slash-commands"));
+assert.ok(args.includes("--no-session-persistence"));
+let stdin = "";
+for await (const chunk of process.stdin) stdin += chunk;
+const messages = JSON.parse(stdin);
+const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
+const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
+if (existsSync(process.env.HOME + "/expect-guidance")) {
+  assert.ok(guidanceIndex >= 0);
+  assert.ok(readFileSync(args[guidanceIndex + 1], "utf8").includes("Answer precisely."));
+  assert.ok(!messages.some(message => message.role === "system"));
+}
+appendFileSync(process.env.HOME + "/message-counts", String(messages.length) + "\\n");
+assert.ok(revising || continuing || messages.at(-1).text.startsWith("long follow-up ") || ["hello", "!security-risk", "!current-pair", "!revision-check"].includes(messages.at(-1).text));
+if (messages.at(-1).text === "!security-risk") assert.equal(messages.length, 1);
+if (messages.at(-1).text === "!revision-check") {
+  assert.ok(messages.some(message => message.text === "edited reply"));
+  assert.ok(!messages.some(message => message.text === "superseded reply"));
+}
+if (messages.at(-1).text === "!current-pair") assert.ok(!messages.some(message => message.text === "!history-pair"));
+assert.ok(!messages.some(message => message.text === "exclude this historical !security-risk"));
+assert.ok(!messages.slice(0, -1).some(message => message.text === "!security-risk"));
+
+const lock = process.env.HOME + "/chat-active";
+mkdirSync(lock);
+try {
+  if (existsSync(process.env.HOME + "/hold-output")) {
+    spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
+  }
+  while (existsSync(process.env.HOME + "/pause-chat")) await new Promise(resolve => setTimeout(resolve, 20));
+  await new Promise(resolve => setTimeout(resolve, 250));
+  if (existsSync(process.env.HOME + "/verbose-chat")) {
+    for (let i = 0; i < 20; i++) console.log(JSON.stringify({ type: "progress", text: "x".repeat(256 * 1024) }));
+  }
+  console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:revising ? "revised reply from CLI" : continuing ? "continued reply from CLI" : "reply from CLI"}));
+} finally {
+  rmdirSync(lock);
+}
+`,
+  );
+  await chmod(bin, 0o700);
+  const authMethod = join(home, "auth-method");
+  await writeFile(authMethod, "claude.ai");
+  const env = {
+    CLAUDE_CODE_BIN: bin,
+    CLAUDE_CODE_HOME: home,
+    CLAUDE_CODE_OWNER: "alice",
+    CLAUDE_CODE_TENANT: TEST_TENANT,
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    });
+  }
+  const signingSecret = "claude-code-web-signing-secret-0123456";
+  let claimRuns = true;
+  let checks = 0;
+  const config = testConfig({
+    anthropicApiKey: undefined,
+    signingSecret,
+    turnWallClockMs: 8_000,
+    budgetUsdPerWindow: 1_000,
+  });
+  const built = buildApp(config, {
+    agent: { ...createMockAgent(), generateTitle: async () => "Shared conversation summary" },
+    canClaimRuns: () => claimRuns,
+    decisionBackend: {
+      async choose() {
+        const retry = checks++ === 0;
+        return { "cli-reply-check": { revise: retry ? 1 : 0, keep: retry ? 0 : 1 } };
+      },
+    },
+  });
+  built.runtime.start();
+  const server = createServer(built.app, {
+    ...built,
+    ...browserSessionDeps,
+    web: { events: {} as never, me: webMeConfig({}), shell: { release: async () => undefined } as never },
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (user: string, body = {}, path = "/api/turn", client?: "desktop") =>
+    fetch(`${url}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: browserSessionDeps.portalUrl,
+        cookie: browserSessionCookie(user),
+        ...(client ? { "x-qm-client": client } : {}),
+      },
+      body: JSON.stringify({ text: "hello", ...body }),
+    });
+  assert.equal((await post("alice", { model: "claude-\u0000code" })).status, 400);
+  assert.equal((await post("bob", { model: "claude-code" })).status, 403);
+  assert.equal((await post("alice", { model: "claude-code", scopeId: "channel:shared" })).status, 403);
+  const sourcePost = async (path: string, payload: object) => {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify(payload);
+    return fetch(`${url}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-timestamp": String(timestamp),
+        "x-signature": signRequest(signingSecret, timestamp, `POST\n${path}\n${body}`),
+        [PORTAL_IDENTITY_HEADER]: await mintPortalIdentity({ p: "alice", exp: Date.now() + 60_000 }, signingSecret),
+      },
+      body,
+    });
+  };
+  assert.equal((await sourcePost("/v1/web/turn", { model: "claude-code", text: "hello" })).status, 403);
+  const waitFor = async (response: Response, timeoutMs = 20_000) => {
+    assert.equal(response.status, 202, await response.clone().text());
+    return built.runs.waitFor(((await response.json()) as { runId: string }).runId, timeoutMs);
+  };
+  const send = (text = "hello") => post("alice", { text }).then(waitFor);
+  const status = async (user: string) => {
+    const response = await fetch(`${url}/api/user-model-auth/claude-code`, {
+      headers: { cookie: browserSessionCookie(user) },
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return ((await response.json()) as { claudeCode?: string }).claudeCode;
+  };
+  const mismatchedRegular = await post("alice", { expectedChatRoute: "regular" });
+  assert.equal(mismatchedRegular.status, 409);
+  assert.match(await mismatchedRegular.text(), /claude_code_route_changed/);
+  const authChecks = join(home, "auth-checks");
+  await built.config.setIndividualModelAuth(true);
+  const owner = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
+  const ownerModel = (await owner.json()) as { modelAuthConnected: boolean; claudeCodeChat: boolean };
+  assert.equal(ownerModel.modelAuthConnected, false);
+  assert.equal(ownerModel.claudeCodeChat, true);
+  const native = await fetch(`${url}/me`, {
+    headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
+  });
+  const nativeModel = (await native.json()) as { claudeCodeOwner?: true; claudeCodeChat?: true };
+  assert.equal(nativeModel.claudeCodeOwner, true);
+  assert.equal(nativeModel.claudeCodeChat, undefined);
+  assert.equal((await fetch(`${url}/readyz`)).status, 200);
+  assert.equal(await status("bob"), undefined);
+  const routeFor = async (user: string, threadRef: string) => {
+    const response = await fetch(`${url}/api/turn?threadRef=${encodeURIComponent(threadRef)}`, {
+      headers: { cookie: browserSessionCookie(user) },
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return ((await response.json()) as { model: string | null }).model;
+  };
+  assert.equal(await routeFor("alice", "web:alice:default"), "claude-code");
+  assert.equal(await routeFor("bob", "web:bob:default"), null);
+  process.env.CLAUDE_CODE_TENANT = randomUUID();
+  assert.equal(await status("alice"), undefined);
+  assert.equal((await post("alice", { model: "claude-code" })).status, 403);
+  process.env.CLAUDE_CODE_TENANT = TEST_TENANT;
+  await assert.rejects(readFile(authChecks), { code: "ENOENT" });
+  assert.deepEqual(await Promise.all([status("alice"), status("alice")]), ["ready", "ready"]);
+  assert.equal(await readFile(authChecks, "utf8"), "check\n");
+  const disconnected = await post("alice", { provider: "openai" }, "/api/user-model-auth/disconnect");
+  assert.equal(disconnected.status, 200);
+  assert.equal(((await disconnected.json()) as { claudeCode?: string }).claudeCode, undefined);
+  const regularStatus = await fetch(`${url}/api/user-model-auth/status`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  });
+  assert.equal(regularStatus.status, 200);
+  assert.equal(((await regularStatus.json()) as { claudeCode?: string }).claudeCode, undefined);
+  assert.equal(await readFile(authChecks, "utf8"), "check\n");
+  await writeFile(authMethod, "api_key");
+  assert.equal(await status("alice"), "sign_in_required");
+  await writeFile(authMethod, "oauth_token");
+  process.env.CLAUDE_CODE_BIN = join(home, "missing-cli");
+  assert.equal(await status("alice"), "unavailable");
+  process.env.CLAUDE_CODE_BIN = bin;
+  assert.equal((await built.modelCredentials.availability()).anthropic, false);
+  const welcome = await post("alice", { threadRef: `web:alice:welcome:${randomUUID()}` }).then(waitFor);
+  assert.equal(welcome.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(welcome.result?.status, "ok");
+  const verboseChat = join(home, "verbose-chat");
+  await writeFile(verboseChat, "");
+  const finished = await send();
+  await unlink(verboseChat);
+  assert.equal(
+    finished.result?.status === "ok" ? finished.result.reply : undefined,
+    "reply from CLI",
+    JSON.stringify(finished.result),
+  );
+  assert.ok(finished.result?.sessionId);
+  assert.equal((await built.sessions.get(finished.result.sessionId))?.title, "hello");
+  const desktopTranscript = await fetch(`${url}/api/sessions/${finished.result.sessionId}`, {
+    headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" },
+  });
+  assert.equal(desktopTranscript.status, 200);
+  const desktopSession = (await desktopTranscript.json()) as { session: { claudeCodeRoute?: string } };
+  assert.equal(desktopSession.session.claudeCodeRoute, "unavailable");
+  const incompatible = await post("alice", { surfaceBriefing: { name: "Briefing" } });
+  assert.equal(incompatible.status, 400);
+  assert.match(await incompatible.text(), /Start a new chat/);
+  assert.deepEqual(await built.app.regenerateTitle(finished.result.sessionId, "alice"), { title: "hello" });
+  await built.config.setIndividualModelAuth(false);
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  const direct = await built.app.turn({
+    actor: { externalId: "alice" },
+    conversation: { kind: "dm", threadRef: "web:alice:default" },
+    origin: { kind: "direct" },
+    surface: "web",
+    text: "hello",
+  });
+  assert.equal(direct.status, "refused");
+  assert.match(direct.reason ?? "", /Start a new chat/);
+  await assert.rejects(
+    built.app.forkSession(finished.result.sessionId, "alice", {
+      sideChat: { entrySeq: finished.result.sourceAssistantEntrySeq!, quote: "reply from CLI", occurrence: 0 },
+    }),
+    /Start a regular chat before sharing content/,
+  );
+  const privateFork = await built.app.forkSession(finished.result!.sessionId!, "alice");
+  assert.ok(privateFork);
+  assert.equal(await routeFor("alice", privateFork.session.threadRef), "claude-code");
+  const nativeForkRoute = await fetch(
+    `${url}/api/turn?threadRef=${encodeURIComponent(privateFork.session.threadRef)}`,
+    { headers: { cookie: browserSessionCookie("alice"), "x-qm-client": "desktop" } },
+  );
+  assert.equal(nativeForkRoute.status, 200);
+  assert.deepEqual(await nativeForkRoute.json(), { model: "claude-code", pinned: true, available: false });
+  await assert.rejects(built.sessions.setPersona(privateFork.session.id, "test-persona"), /Start a regular chat/);
+  const forkStore = createPgPool(config.databaseUrl!);
+  try {
+    await forkStore
+      .forTenant(testTenant)
+      .q("UPDATE sessions SET persona_id = $2 WHERE id = $1", [privateFork.session.id, "test-persona"]);
+  } finally {
+    await forkStore.close();
+  }
+  const incompatiblePersona = await post("alice", { threadRef: privateFork.session.threadRef, regularChat: true });
+  assert.equal(incompatiblePersona.status, 400);
+  assert.match(await incompatiblePersona.text(), /Start a new chat/);
+  const incompatibleSnapshot = await fetch(`${url}/api/sessions/${privateFork.session.id}`, {
+    headers: { cookie: browserSessionCookie("alice") },
+  });
+  assert.equal(
+    ((await incompatibleSnapshot.json()) as { session: { claudeCodeRoute?: string } }).session.claudeCodeRoute,
+    "unavailable",
+  );
+  const held = await send("!security-risk");
+  assert.equal(held.result?.status, "pending_approval");
+  const approvalId = held.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(approvalId);
+  assert.equal((await sourcePost(`/v1/web/approvals/${approvalId}`, { approved: true })).status, 403);
+  await assert.rejects(
+    built.sessions.consumeApprovalAndAppend(
+      { sessionId: held.result.sessionId! },
+      {
+        kind: "ElicitationResponse",
+        elicitId: approvalId,
+        approved: true,
+        author: "alice",
+        step: 2 ** 31,
+      },
+    ),
+    /out of range/,
+  );
+  assert.ok(await built.app.getApproval(approvalId, "alice"));
+  const wrongApprovalRoute = await built.app.turn({
+    actor: { externalId: "alice" },
+    conversation: { kind: "dm", threadRef: "web:alice:default" },
+    origin: { kind: "human" },
+    surface: "web",
+    text: "!security-risk",
+    approval: { requestId: approvalId, approved: true },
+  });
+  assert.equal(wrongApprovalRoute.status, "refused");
+  assert.match(wrongApprovalRoute.reason ?? "", /original Claude Code chat/);
+  assert.ok(await built.app.getApproval(approvalId, "alice"));
+  assert.deepEqual(held.result?.pendingApprovals?.[0]?.grantModes, { session: false, always: false });
+  await writeFile(join(home, "signed-out"), "");
+  try {
+    const signedOutApproval = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
+    assert.equal(signedOutApproval.result?.status, "refused");
+    assert.ok(await built.app.getApproval(approvalId, "alice"));
+  } finally {
+    await unlink(join(home, "signed-out"));
+  }
+  const approved = await post("alice", { approved: true }, `/api/approvals/${approvalId}`).then(waitFor);
+  assert.match(approved.result?.status === "ok" ? (approved.result.reply ?? "") : "", /reply from CLI$/);
+  claimRuns = false;
+  const retried = (await built.runs.enqueue({ sessionId: approved.sessionId, request: approved.request })).run;
+  let claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  for (let attempt = 0; !claimed && attempt < 100; attempt++) {
+    await delay(10);
+    claimed = await built.runs.claimById(retried.id, "interrupted-approval-worker", 60_000);
+  }
+  assert.ok(claimed?.leaseToken);
+  assert.ok(approved.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: approved.result.sessionId, turnId: retried.id, runLeaseToken: claimed.leaseToken },
+    {
+      kind: "ElicitationResponse",
+      elicitId: approvalId,
+      approved: true,
+      author: "alice",
+      body: { command: "security-screen", claudeCodeApprovalDigest: claudeCodeApprovalDigest(approved.request.text) },
+    },
+  );
+  claimRuns = true;
+  assert.ok(await built.runs.releaseLease(retried.id, claimed.leaseToken));
+  const recovered = await built.runs.waitFor(retried.id, 20_000);
+  assert.match(recovered.result?.status === "ok" ? (recovered.result.reply ?? "") : "", /reply from CLI$/);
+
+  claimRuns = false;
+  const claimThread = () => `web:alice:${randomUUID()}`;
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  assert.equal(
+    (await post("alice", { threadRef: claimThread(), model: "claude-code", surfaceBriefing: { name: "Briefing" } }))
+      .status,
+    403,
+  );
+  const blockedThread = claimThread();
+  const queuedDesktop = await post("alice", { threadRef: blockedThread }, "/api/turn", "desktop");
+  assert.equal(queuedDesktop.status, 202);
+  const desktopId = ((await queuedDesktop.json()) as { runId: string }).runId;
+  const running = await built.runs.claimById(desktopId, "cli-slot-test", 60_000);
+  assert.ok(running?.leaseToken);
+  const blocked = await post("alice", { threadRef: blockedThread });
+  assert.equal(blocked.status, 202);
+  const blockedId = ((await blocked.json()) as { runId: string }).runId;
+  const ready = await post("alice", { threadRef: claimThread() });
+  assert.equal(ready.status, 202);
+  const readyId = ((await ready.json()) as { runId: string }).runId;
+  const extra = await post("alice", { threadRef: claimThread() });
+  assert.equal(extra.status, 202);
+  const metered = await post("alice", { threadRef: claimThread() }, "/api/turn", "desktop");
+  assert.equal(metered.status, 202);
+  const claims = await built.runs.claim("cli-slot-test", 10_000, 3);
+  assert.equal(claims.length, 2);
+  assert.equal(claims.find((run) => isClaudeCodeModel(run.request.model))?.id, readyId);
+  assert.ok(!claims.some((run) => run.id === blockedId));
+  assert.equal(await built.runs.personWaiting(Date.now()), false, "slot-blocked runs cannot preempt other work");
+  const pendingSession = (await built.runs.get(blockedId))!.sessionId;
+  assert.deepEqual(await built.runs.personWaitingIn([pendingSession], Date.now()), new Set());
+  for (const run of [...claims, running]) await built.runs.complete(run.id, run.leaseToken!, { status: "silent" });
+  claimRuns = true;
+  const newThread = `web:alice:${randomUUID()}`;
+  const simultaneous = await Promise.all([send(), post("alice", { threadRef: newThread }).then(waitFor)]);
+  assert.ok(simultaneous.every((run) => run.result?.status === "ok" && run.result.reply?.endsWith("reply from CLI")));
+  assert.ok(built.modelCalls.every(({ model }) => model === "mock-security"));
+  const briefed = await post("alice", { threadRef: claimThread(), surfaceBriefing: { name: "Briefing" } }).then(
+    waitFor,
+  );
+  assert.equal(isClaudeCodeModel(briefed.request.model), false);
+  await built.modelCredentials.set("anthropic", "test-anthropic-key", "test");
+  const active = await post("alice", { threadRef: newThread });
+  const desktopSend = await post(
+    "alice",
+    { threadRef: newThread, midTurn: "steer", text: "hello from desktop" },
+    "/api/turn",
+    "desktop",
+  );
+  const activeRun = await waitFor(active);
+  assert.equal(activeRun.result?.status, "ok");
+  assert.equal(desktopSend.status, 400);
+  assert.match(await desktopSend.text(), /Start a new chat/);
+  const newSession = await built.sessions.getByThread(newThread);
+  assert.ok(newSession);
+  await built.sessions.appendMany(
+    { sessionId: newSession.id },
+    Array.from({ length: 260 }, () => ({
+      kind: "AgentMessage" as const,
+      text: "existing reply",
+      body: { model: "claude-code" },
+    })),
+  );
+  await built.sessions.append(
+    { sessionId: newSession.id },
+    {
+      kind: "AgentMessage",
+      text: "exclude this historical !security-risk",
+      body: { model: "claude-code" },
+    },
+  );
+  const continued = await post("alice", { threadRef: newThread }).then(waitFor);
+  assert.equal(continued.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(continued.result?.status, "ok", JSON.stringify(continued.result));
+  const counts = (await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").map(Number);
+  assert.ok(counts.at(-1)! > 245);
+  assert.match(continued.result.reply ?? "", /omitted some earlier messages/);
+  const unavailable = await send("!security-screen-unavailable");
+  assert.equal(unavailable.result?.status, "refused");
+  assert.match(unavailable.result.reason ?? "", /could not screen/);
+  assert.equal(unavailable.result?.refusalKind, "claude_code_unsent");
+  const oversize = await post("alice", { threadRef: claimThread(), text: "x".repeat(205_000) }).then(waitFor);
+  assert.equal(oversize.result?.status, "refused");
+  assert.match(oversize.result.reason ?? "", /too long.*Shorten/);
+  claimRuns = false;
+  const newMixedThread = `web:alice:${randomUUID()}`;
+  const desktopFirst = await post("alice", { threadRef: newMixedThread }, "/api/turn", "desktop");
+  const browserSecond = await post("alice", { threadRef: newMixedThread, model: "claude-sonnet-5" });
+  const queuedWithExpectation = await post("alice", {
+    threadRef: newMixedThread,
+    expectedChatRoute: "claude-code",
+    model: "claude-sonnet-5",
+  });
+  const pinnedFirstThread = claimThread();
+  const firstCli = await post("alice", { threadRef: pinnedFirstThread });
+  const { blobId, sizeBytes } = await built.blobTransfer.put(Buffer.from("file-only queued turn"));
+  const queuedAttachment = { name: "queued.txt", mimetype: "text/plain", blobId, sizeBytes };
+  const secondRegularResponse = await post("alice", {
+    threadRef: pinnedFirstThread,
+    text: "",
+    regularChat: true,
+    attachments: [queuedAttachment],
+  });
+  assert.equal(secondRegularResponse.status, 202);
+  claimRuns = true;
+  const [firstRegular, secondRegular] = await Promise.all([waitFor(desktopFirst), waitFor(browserSecond)]);
+  assert.equal(firstRegular.result?.status, "ok");
+  assert.equal((await built.sessions.get(firstRegular.result!.sessionId!))?.claudeCodeChat, false);
+  assert.equal(secondRegular.request.model, "claude-sonnet-5");
+  assert.equal(secondRegular.request.claudeCodeFallbackModel, "claude-sonnet-5");
+  assert.equal(secondRegular.result?.status, "ok");
+  assert.notEqual(secondRegular.result?.reply, "reply from CLI");
+  const lostRoute = await waitFor(queuedWithExpectation);
+  assert.equal(lostRoute.result?.refusalKind, "claude_code_route_changed");
+  const [pinnedFirst, refusedRegular] = await Promise.all([waitFor(firstCli), waitFor(secondRegularResponse)]);
+  assert.equal(pinnedFirst.result?.reply, "reply from CLI");
+  assert.equal(refusedRegular.result?.status, "refused");
+  assert.match(refusedRegular.result?.reason ?? "", /Start a new chat/);
+  const recoveredFile = await built.app.queuedRunRecovery(testTenant, pinnedFirstThread, "alice", [refusedRegular.id]);
+  assert.deepEqual(recoveredFile.drafts[0]?.attachments, [queuedAttachment]);
+  const sharedThread = `web:alice:${randomUUID()}`;
+  const pauseFile = join(home, "pause-chat");
+  await writeFile(pauseFile, "");
+  const beforeShare = post("alice", { threadRef: sharedThread }).then(waitFor);
+  let sharedId: string | undefined;
+  let sharedFollowUpRunId: string | undefined;
+  let queuedStrictBeforeShare: Response | undefined;
+  let queuedDefaultBeforeShare: Response | undefined;
+  let queuedBeforeShare: Response | undefined;
+  try {
+    for (let i = 0; i < 200; i++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(10);
+    }
+    await access(join(home, "chat-active"));
+    queuedBeforeShare = await post("alice", { threadRef: sharedThread, model: "not-a-web-model" });
+    assert.equal(queuedBeforeShare.status, 202);
+    queuedDefaultBeforeShare = await post("alice", { threadRef: sharedThread, text: "default fallback" });
+    assert.equal(queuedDefaultBeforeShare.status, 202);
+    queuedStrictBeforeShare = await post("alice", {
+      threadRef: sharedThread,
+      text: "private queued follow-up",
+      expectedChatRoute: "claude-code",
+    });
+    assert.equal(queuedStrictBeforeShare.status, 202);
+    const { runId: legacyRunId } = (await queuedStrictBeforeShare.clone().json()) as { runId: string };
+    const legacyRun = await built.runs.get(legacyRunId);
+    assert.ok(legacyRun);
+    const legacyStore = createPgPool(config.databaseUrl!);
+    try {
+      await legacyStore
+        .forTenant(testTenant)
+        .q("UPDATE runs SET request = $2 WHERE id = $1", [
+          legacyRunId,
+          JSON.stringify({ ...legacyRun.request, text: legacyRun.request.text + "\u0000" }),
+        ]);
+    } finally {
+      await legacyStore.close();
+    }
+    const shared = await built.sessions.getByThread(sharedThread);
+    assert.ok(shared);
+    sharedId = shared.id;
+    const active = await built.runs.activeForThread(sharedThread);
+    assert.ok(active);
+    await built.sessions.shareChat(
+      testTenant,
+      shared.id,
+      [shared.id],
+      ["bob"],
+      sharedChatScope(sharedThread),
+      new Map(),
+      new Map([
+        [sharedThread, { conversation: { ...active.request.conversation, kind: "group", channelRef: sharedThread } }],
+      ]),
+    );
+    const sent = await post(
+      "alice",
+      { kind: "steer", threadRef: sharedThread, text: "Shared follow-up" },
+      `/api/runs/${active.id}/signal`,
+    );
+    assert.equal(sent.status, 200, await sent.clone().text());
+    sharedFollowUpRunId = ((await sent.json()) as { queuedRunId: string }).queuedRunId;
+  } finally {
+    await unlink(pauseFile);
+  }
+  const duringShare = await beforeShare;
+  assert.equal(duringShare.result?.status, "refused");
+  assert.ok(
+    !(await built.sessions.getItems(sharedId!)).some(
+      (item) => item.kind === "AgentMessage" && item.body.model === "claude-code",
+    ),
+  );
+  assert.ok(sharedFollowUpRunId);
+  assert.ok(queuedBeforeShare);
+  const rerouted = await waitFor(queuedBeforeShare);
+  assert.equal(isClaudeCodeModel(rerouted.request.model), false);
+  assert.equal(rerouted.result?.status, "refused");
+  assert.equal(rerouted.result?.refusalKind, "claude_code_route_changed");
+  assert.ok(queuedDefaultBeforeShare);
+  const defaultFallback = await waitFor(queuedDefaultBeforeShare);
+  assert.equal(defaultFallback.request.claudeCodeFallbackModel, null);
+  assert.equal(isClaudeCodeModel(defaultFallback.request.model), false);
+  assert.ok(queuedStrictBeforeShare);
+  const strictRefusal = await waitFor(queuedStrictBeforeShare);
+  assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
+  assert.equal((await built.app.getRun(strictRefusal.id, "alice"))?.input?.text, "private queued follow-up");
+  assert.equal(await built.app.getRun(strictRefusal.id, "bob"), null);
+  const recoveredOnReload = (user: string) =>
+    fetch(`${url}/api/runs/active?threadRef=${encodeURIComponent(sharedThread)}&recover=${strictRefusal.id}`, {
+      headers: { cookie: browserSessionCookie(user) },
+    }).then(async (response) => (await response.json()) as { recovery: QueuedRunRecovery });
+  assert.deepEqual((await recoveredOnReload("alice")).recovery.drafts, [
+    {
+      id: strictRefusal.id,
+      text: "private queued follow-up",
+      reason: "This chat is shared. Start a personal chat to send using Claude Code.",
+      routeChanged: true,
+    },
+  ]);
+  assert.deepEqual((await recoveredOnReload("bob")).recovery.drafts, []);
+
+  const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);
+  assert.equal(isClaudeCodeModel(sharedFollowUp.request.model), false);
+  assert.deepEqual(await built.app.regenerateTitle(sharedId!, "alice"), { title: "Shared conversation summary" });
+  const fork = await built.app.forkSession(sharedId!, "bob");
+  assert.ok(fork);
+  assert.ok(fork.items.some((item) => item.kind === "UserMessage" && item.body.model === "claude-code"));
+  assert.equal(await routeFor("bob", fork.session.threadRef), null);
+  const resumedFork = await post("bob", { threadRef: fork.session.threadRef }).then(waitFor);
+  assert.equal(isClaudeCodeModel(resumedFork.request.model), false);
+  const shareDuringAuthThread = claimThread();
+  const shareDuringAuth = await built.sessions.getOrCreateByThread(
+    shareDuringAuthThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const pauseAuth = join(home, "pause-auth");
+  const countsBeforeShare = await readFile(join(home, "message-counts"), "utf8");
+  const checksBeforeShare = await readFile(authChecks, "utf8");
+  await writeFile(pauseAuth, "");
+  const authInterrupted = post("alice", { threadRef: shareDuringAuthThread }).then(waitFor);
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if ((await readFile(authChecks, "utf8")) !== checksBeforeShare) break;
+      await delay(20);
+    }
+    assert.notEqual(await readFile(authChecks, "utf8"), checksBeforeShare);
+    await built.sessions.shareChat(
+      testTenant,
+      shareDuringAuth.id,
+      [shareDuringAuth.id],
+      ["bob"],
+      sharedChatScope(shareDuringAuthThread),
+      new Map(),
+    );
+  } finally {
+    await unlink(pauseAuth);
+  }
+  assert.equal((await authInterrupted).result?.status, "refused");
+  assert.equal(await readFile(join(home, "message-counts"), "utf8"), countsBeforeShare);
+  await writeFile(join(home, "signed-out"), "");
+  const beforeReadiness = await readFile(authChecks, "utf8");
+  assert.equal((await fetch(`${url}/readyz`)).status, 200);
+  assert.equal(await readFile(authChecks, "utf8"), beforeReadiness);
+  assert.equal(await status("alice"), "sign_in_required");
+  const signedOutThread = claimThread();
+  const refused = await post("alice", { threadRef: signedOutThread }).then(waitFor);
+  assert.equal(refused.result?.refusalKind, "claude_code_unsent");
+  const unpinned = await built.sessions.getByThread(signedOutThread);
+  assert.ok(unpinned);
+  assert.equal(unpinned.claudeCodeChat, undefined);
+  assert.deepEqual(await built.sessions.getItems(unpinned.id, { messagesOnly: true }), []);
+  assert.match(
+    refused.result && "reason" in refused.result ? (refused.result.reason ?? "") : "",
+    /Sign in to Claude Code/,
+  );
+  const threadRef = `web:alice:${randomUUID()}`;
+  const forgetThread = claimThread();
+  await built.sessions.getOrCreateByThread(forgetThread, "dm", personalScope("alice"), undefined, "web", {
+    fireAndForget: true,
+  });
+  assert.equal(await routeFor("alice", forgetThread), null);
+  assert.equal((await post("alice", { threadRef: forgetThread, model: "claude-code" })).status, 403);
+  const side = await built.sessions.getOrCreateByThread(threadRef, "dm", personalScope("alice"), undefined, "web");
+  await built.sessions.updateForkProvenance(side.id, {
+    forkedFrom: { sessionId: finished.result!.sessionId! },
+    forkBoundarySeq: 1,
+    sideChat: { entrySeq: 1, quote: "hello", occurrence: 0, expanded: false },
+  });
+  assert.equal((await post("alice", { threadRef, model: "claude-code" })).status, 403);
+  const standard = await post("alice", { threadRef }).then(waitFor);
+  assert.equal(isClaudeCodeModel(standard.request.model), false);
+  const heldLegacyThread = claimThread();
+  const heldLegacy = await built.sessions.getOrCreateByThread(
+    heldLegacyThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  assert.equal(await routeFor("alice", heldLegacyThread), "claude-code");
+  await built.approvals.put("legacy-standard-held", {
+    sessionId: heldLegacy.id,
+    command: "security-screen",
+    kind: "input",
+    blocksInput: true,
+  });
+  assert.equal(await routeFor("alice", heldLegacyThread), null);
+  const legacyThread = `web:alice:${randomUUID()}`;
+  const legacy = await built.sessions.getOrCreateByThread(legacyThread, "dm", personalScope("alice"), undefined, "web");
+  await built.sessions.append(
+    { sessionId: legacy.id },
+    { kind: "UserMessage", author: "alice", text: "existing history" },
+  );
+  assert.equal(await routeFor("alice", legacyThread), null);
+  assert.equal((await post("alice", { threadRef: legacyThread, model: "claude-code" })).status, 403);
+  const pool = createPgPool(config.databaseUrl!);
+  try {
+    await pool.forTenant(testTenant).transaction(async (client) => {
+      await client.query("UPDATE sessions SET claude_code_chat = NULL, messages = 0 WHERE id = $1", [legacy.id]);
+      await client.query("UPDATE sessions SET messages = 1 WHERE id = $1", [legacy.id]);
+    });
+  } finally {
+    await pool.close();
+  }
+  assert.equal(await routeFor("alice", legacyThread), null);
+  const staleSelection = { threadRef: legacyThread, model: AUTOMATIC_CLAUDE_CODE_MODEL, text: "hello" };
+  assert.equal((await sourcePost("/v1/web/turn", staleSelection)).status, 403);
+  assert.equal((await post("alice", staleSelection, "/api/turn", "desktop")).status, 403);
+  assert.equal((await post("alice", staleSelection)).status, 403);
+  const staleAutomatic = await post("alice", { threadRef: legacyThread, expectedChatRoute: "claude-code" });
+  assert.equal(staleAutomatic.status, 409);
+  assert.match(await staleAutomatic.text(), /claude_code_route_changed/);
+  const continuedLegacy = await post("alice", { threadRef: legacyThread }).then(waitFor);
+  assert.equal(isClaudeCodeModel(continuedLegacy.request.model), false);
+  await unlink(join(home, "signed-out"));
+  await writeFile(pauseFile, "");
+  try {
+    const deadline = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(deadline.result?.status, "refused");
+    assert.match(deadline.result.reason ?? "", /turn's time limit/);
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+  await writeFile(pauseFile, "");
+  try {
+    const stopping = await post("alice", { threadRef: claimThread() });
+    assert.equal(stopping.status, 202);
+    const { runId } = (await stopping.json()) as { runId: string };
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(20);
+    }
+    await access(join(home, "chat-active"));
+    assert.equal((await post("alice", { kind: "abort" }, `/api/runs/${runId}/signal`)).status, 200);
+    const stopped = await built.runs.waitFor(runId, 20_000);
+    assert.equal(stopped.result?.stopped, true);
+    const stoppedItems = await built.sessions.getItems(stopped.result!.sessionId!, { turnId: runId });
+    assert.ok(stoppedItems.some((item) => item.kind === "Stop"));
+  } finally {
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  await writeFile(pauseFile, "");
+  await writeFile(join(home, "hold-output"), "");
+  const startedAt = performance.now();
+  try {
+    await assert.rejects(
+      runClaudeCode(
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        JSON.stringify([{ role: "user", text: "hello" }]),
+        { signal: AbortSignal.timeout(600), dispatch: async (spawn) => spawn() },
+      ),
+      { name: "TimeoutError" },
+    );
+    assert.ok(
+      performance.now() - startedAt < 5000,
+      "a deadline abort must release the caller while output is held open",
+    );
+  } finally {
+    await unlink(join(home, "hold-output"));
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  await writeFile(pauseFile, "");
+  try {
+    await assert.rejects(
+      runClaudeCode(
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        JSON.stringify([{ role: "user", text: "hello" }]),
+        {
+          authChecked: true,
+          signal: new AbortController().signal,
+          dispatch: async (launch) => {
+            launch();
+            for (let attempt = 0; attempt < 100; attempt++) {
+              if (
+                await access(join(home, "chat-active")).then(
+                  () => true,
+                  () => false,
+                )
+              )
+                break;
+              await delay(20);
+            }
+            await access(join(home, "chat-active"));
+            throw new Error("dispatch failed after launch");
+          },
+        },
+      ),
+      /dispatch failed after launch/,
+    );
+    await unlink(pauseFile);
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+    const next = await post("alice", { threadRef: claimThread() }).then(waitFor);
+    assert.equal(next.result?.status, "ok");
+  } finally {
+    await rm(pauseFile, { force: true });
+    await rm(join(home, "chat-active"), { recursive: true, force: true });
+  }
+
+  claimRuns = false;
+  const replayThread = claimThread();
+  const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
+  assert.equal(replayRequest.status, 202);
+  const { runId: replayId } = (await replayRequest.json()) as { runId: string };
+  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
+  assert.ok(replayLease?.leaseToken);
+  const persisted = await built.sessions.getOrCreateByThread(
+    replayThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
+  await built.sessions.append(
+    { ...replayWriter, claudeCodeChat: true },
+    { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
+  );
+  await built.sessions.append(
+    { ...replayWriter, claudeCodeReplySaved: true },
+    { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
+  );
+  delete process.env.CLAUDE_CODE_BIN;
+  try {
+    await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
+    await built.runs.reapExpired({ maxAgeMs: 0 });
+    const recovery = await built.runs.get(replayId);
+    assert.equal(recovery?.status, "done");
+    claimRuns = true;
+    const replayed = await built.runs.waitFor(replayId, 20_000);
+    assert.equal(replayed.result?.status, "ok");
+    assert.equal(replayed.result.reply, "already saved");
+  } finally {
+    process.env.CLAUDE_CODE_BIN = bin;
+  }
+
+  const queuedThread = claimThread();
+  await writeFile(pauseFile, "");
+  let queuedRunId: string;
+  try {
+    const sending = await post("alice", { threadRef: queuedThread });
+    assert.equal(sending.status, 202);
+    const { runId } = (await sending.json()) as { runId: string };
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        await access(join(home, "chat-active")).then(
+          () => true,
+          () => false,
+        )
+      )
+        break;
+      await delay(20);
+    }
+    await access(join(home, "chat-active"));
+    const nativeFollowUp = await post(
+      "alice",
+      { kind: "steer", threadRef: queuedThread, text: "unsupported follow-up" },
+      `/api/runs/${runId}/signal`,
+      "desktop",
+    );
+    assert.equal(nativeFollowUp.status, 409);
+    assert.match(await nativeFollowUp.text(), /Start a new chat/);
+    const forged = await built.app.signalRun(
+      runId,
+      {
+        kind: "steer",
+        text: "hello",
+        request: {
+          surface: "web",
+          clientSurface: "browser",
+          model: "claude-code",
+          actor: { externalId: "alice" },
+          conversation: { kind: "dm", threadRef: queuedThread },
+          origin: { kind: "human" },
+          text: "hello",
+        },
+      },
+      "alice",
+    );
+    assert.deepEqual(forged, { accepted: false, reason: "not_steerable" });
+    const signal = await post("alice", { kind: "steer", text: "hello" }, `/api/runs/${runId}/signal`);
+    assert.equal(signal.status, 200, await signal.clone().text());
+    queuedRunId = ((await signal.json()) as { queuedRunId: string }).queuedRunId;
+    assert.ok(queuedRunId);
+  } finally {
+    await unlink(pauseFile);
+  }
+  const queuedAsChat = await built.runs.waitFor(queuedRunId, 20_000);
+  assert.equal(queuedAsChat.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(queuedAsChat.result?.status, "ok");
+
+  const retryThread = claimThread();
+  const retrySession = await built.sessions.getOrCreateByThread(
+    retryThread,
+    "dm",
+    personalScope("alice"),
+    undefined,
+    "web",
+  );
+  const append = built.sessions.append.bind(built.sessions);
+  let failReplyOnce = true;
+  built.sessions.append = async (writer, entry) => {
+    if (writer.sessionId === retrySession.id && entry.kind === "AgentMessage" && failReplyOnce) {
+      failReplyOnce = false;
+      throw Object.assign(new Error("temporary database failure"), { code: "40001" });
+    }
+    return append(writer, entry);
+  };
+  try {
+    const retriedReply = await waitFor(await post("alice", { threadRef: retryThread }), 35_000);
+    assert.equal(retriedReply.result?.status, "ok");
+    assert.ok(retriedReply.attempts >= 2);
+    const transcript = await built.sessions.getItems(retrySession.id, { messagesOnly: true });
+    assert.equal(transcript.filter((item) => item.kind === "UserMessage").length, 1);
+  } finally {
+    built.sessions.append = append;
+  }
+
+  const pairedThread = claimThread();
+  const pairedStart = await post("alice", { threadRef: pairedThread }).then(waitFor);
+  assert.equal(pairedStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: pairedStart.result.sessionId! },
+    { kind: "AgentMessage", text: "!history-pair" },
+  );
+  const paired = await post("alice", { threadRef: pairedThread, text: "!current-pair" }).then(waitFor);
+  assert.equal(paired.result?.status, "ok");
+  const pairedSession = await built.sessions.getByThread(pairedThread);
+  assert.ok(pairedSession);
+  const revisionWriter = { sessionId: pairedSession.id };
+  const superseded = await built.sessions.append(revisionWriter, { kind: "AgentMessage", text: "superseded reply" });
+  await built.sessions.append(revisionWriter, {
+    kind: "Retraction",
+    targetSeq: superseded.seq,
+    body: { action: "edited", text: "edited reply" },
+  });
+  const revision = await post("alice", { threadRef: pairedThread, text: "!revision-check" }).then(waitFor);
+  assert.equal(revision.result?.status, "ok");
+  const longFollowUp = await post("alice", {
+    threadRef: pairedThread,
+    text: "long follow-up ".repeat(1400),
+  }).then(waitFor);
+  assert.equal(longFollowUp.result?.status, "ok");
+  assert.equal((await readFile(join(home, "message-counts"), "utf8")).trimEnd().split("\n").at(-1), "1");
+  const oversizedHistoryThread = claimThread();
+  const oversizedHistoryStart = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
+  assert.equal(oversizedHistoryStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: oversizedHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "prior long reply ".repeat(1400) },
+  );
+  const oversizedReply = await built.sessions.append(
+    { sessionId: oversizedHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "界".repeat(400_000) },
+  );
+  const boundedPage = await built.sessions.claudeCodeHistoryPage(
+    testTenant,
+    oversizedHistoryStart.result.sessionId!,
+    undefined,
+    128,
+    1024 * 1024,
+  );
+  assert.deepEqual(boundedPage, [{ seq: oversizedReply.seq, role: "assistant", text: null, bytes: 1_200_001 }]);
+  const shortFollowUp = await post("alice", { threadRef: oversizedHistoryThread }).then(waitFor);
+  assert.equal(shortFollowUp.result?.status, "ok");
+  assert.match(
+    shortFollowUp.result.reply ?? "",
+    /omitted some earlier messages because they did not fit within one screening request/,
+  );
+  assert.doesNotMatch(shortFollowUp.result.reply ?? "", /did not pass screening/);
+  const savedAnswer = await built.sessions.getItem(
+    oversizedHistoryStart.result.sessionId!,
+    shortFollowUp.result.sourceAssistantEntrySeq!,
+  );
+  assert.equal(savedAnswer?.text, "reply from CLI");
+  assert.match(String(savedAnswer?.body.claudeCodeHistoryNotice), /screening request/);
+
+  const slowHistoryThread = claimThread();
+  const initial = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
+  assert.equal(initial.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: initial.result.sessionId! },
+    { kind: "AgentMessage", text: "!security-screen-hang" },
+  );
+  const beforeScreenTimeout = await readFile(authChecks, "utf8");
+  const historyTimeout = await post("alice", { threadRef: slowHistoryThread }).then(waitFor);
+  assert.equal(historyTimeout.result?.status, "refused");
+  assert.match(historyTimeout.result.reason ?? "", /turn's time limit/);
+  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  const inboundTimeout = await post("alice", {
+    threadRef: claimThread(),
+    text: "!security-screen-hang",
+  }).then(waitFor);
+  assert.equal(inboundTimeout.result?.status, "refused");
+  assert.match(inboundTimeout.result.reason ?? "", /turn's time limit/);
+  assert.equal(await readFile(authChecks, "utf8"), beforeScreenTimeout);
+  const declineThread = claimThread();
+  const beforeDisable = await post("alice", { threadRef: declineThread, text: "!security-risk" }).then(waitFor);
+  const declineId = beforeDisable.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(declineId);
+  for (const key of Object.keys(env)) delete process.env[key];
+  try {
+    await built.config.setIndividualModelAuth(true);
+    try {
+      const ownerWithoutProfile = await fetch(`${url}/me`, { headers: { cookie: browserSessionCookie("alice") } });
+      const mode = (await ownerWithoutProfile.json()) as { claudeCodeOwner?: true; claudeCodeChat?: true };
+      assert.equal(mode.claudeCodeOwner, true);
+      assert.equal(mode.claudeCodeChat, undefined);
+    } finally {
+      await built.config.setIndividualModelAuth(false);
+    }
+    assert.equal((await post("alice", { approved: true }, `/api/approvals/${declineId}`, "desktop")).status, 403);
+    const declined = await post("alice", { approved: false }, `/api/approvals/${declineId}`, "desktop").then(waitFor);
+    assert.equal(declined.result?.status, "refused");
+    assert.match(declined.result.reason ?? "", /declined/i);
+    const pinnedTranscript = await fetch(`${url}/api/sessions/${paired.result?.sessionId}`, {
+      headers: { cookie: browserSessionCookie("alice") },
+    });
+    assert.equal(pinnedTranscript.status, 200);
+    const pinnedSession = (await pinnedTranscript.json()) as { session: { claudeCodeRoute?: string } };
+    assert.equal(pinnedSession.session.claudeCodeRoute, "unavailable");
+    const preservedThread = pairedThread;
+    assert.equal(await routeFor("alice", preservedThread), "claude-code");
+    const unavailableChat = await post("alice", { threadRef: preservedThread });
+    assert.equal(unavailableChat.status, 503);
+    assert.match(await unavailableChat.text(), /Claude Code is unavailable/);
+  } finally {
+    Object.assign(process.env, env);
+  }
+  const replacementThread = claimThread();
+  const originalHold = await post("alice", { threadRef: replacementThread, text: "!security-risk" }).then(waitFor);
+  const originalId = originalHold.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(originalId);
+  const replacementHold = await post("alice", {
+    threadRef: replacementThread,
+    text: "!security-risk replacement",
+    declinePendingApprovals: true,
+  }).then(waitFor);
+  const replacementId = replacementHold.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(replacementId && replacementId !== originalId);
+  assert.equal(await built.app.getApproval(originalId, "alice"), null);
+  assert.ok(await built.app.getApproval(replacementId, "alice"));
+  const heldFirstThread = claimThread();
+  const heldFirst = await post("alice", { threadRef: heldFirstThread, text: "!security-risk" }).then(waitFor);
+  const heldFirstId = heldFirst.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldFirstId && heldFirst.result?.sessionId);
+  await built.sessions.append(
+    { sessionId: heldFirst.result.sessionId },
+    { kind: "UserMessage", author: "alice", text: "hello from desktop" },
+  );
+  assert.equal(await routeFor("alice", heldFirstThread), "claude-code");
+  const approvedFirst = await post("alice", {
+    threadRef: heldFirstThread,
+    text: "!security-risk",
+    approval: { approved: true, requestId: heldFirstId },
+  }).then(waitFor);
+  assert.match(
+    approvedFirst.result?.reply ?? "",
+    /omitted some earlier messages that did not pass screening[.][\s\S]*reply from CLI$/,
+  );
+  const cron = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
+  assert.equal(isClaudeCodeModel(cron.request.model), false);
+  const heldRegularThread = claimThread();
+  const attachment = await built.blobTransfer.put(Buffer.from("!security-risk"));
+  const heldRegular = await post("alice", {
+    threadRef: heldRegularThread,
+    regularChat: true,
+    text: "hello",
+    attachments: [{ name: "notes.txt", mimetype: "text/plain", ...attachment }],
+  }).then(waitFor);
+  assert.equal(heldRegular.result?.status, "pending_approval");
+  assert.equal(await routeFor("alice", heldRegularThread), null);
+  const heldHistoryThread = claimThread();
+  const heldHistoryStart = await post("alice", { threadRef: heldHistoryThread }).then(waitFor);
+  assert.equal(heldHistoryStart.result?.status, "ok");
+  await built.sessions.append(
+    { sessionId: heldHistoryStart.result.sessionId! },
+    { kind: "AgentMessage", text: "!security-screen-unavailable" },
+  );
+  const heldHistory = await post("alice", {
+    threadRef: heldHistoryThread,
+    text: "!security-risk",
+  }).then(waitFor);
+  const heldHistoryId = heldHistory.result?.pendingApprovals?.[0]?.requestId;
+  assert.ok(heldHistoryId);
+  const blockedApproval = await post("alice", { approved: true }, `/api/approvals/${heldHistoryId}`).then(waitFor);
+  assert.equal(blockedApproval.result?.status, "refused");
+  assert.ok(await built.app.getApproval(heldHistoryId, "alice"));
+  if (built.decisions) {
+    const by = { actorId: "alice" };
+    await built.decisions.saveProvider(testTenant, { id: "gw", protocol: "chat-completions" }, by);
+    const rule = {
+      id: "cli-reply-check",
+      hook: "turn_end",
+      question: "Should the draft be revised?",
+      options: {
+        keep: { description: "Keep", action: "keep" },
+        revise: { description: "Revise", action: "retry", message: "Revise the draft" },
+      },
+      model: { provider: "gw", model: "test" },
+      mode: "enforce",
+      onError: "keep",
+    } as const;
+    await built.decisions.saveRule(testTenant, rule, by);
+    await built.config.setSoul(personalScope("alice"), "Answer precisely.");
+    await writeFile(join(home, "expect-guidance"), "");
+    try {
+      const priorAuthChecks = (await readFile(authChecks, "utf8")).length;
+      const checked = await post("alice", { threadRef: claimThread() }).then(waitFor);
+      assert.equal(checked.result?.status, "ok");
+      assert.equal(checked.result.reply, "revised reply from CLI");
+      assert.equal((await readFile(authChecks, "utf8")).slice(priorAuthChecks), "check\n");
+      checks = 0;
+      await built.decisions.saveRule(
+        testTenant,
+        {
+          ...rule,
+          options: {
+            ...rule.options,
+            revise: { description: "Continue", action: "prod", message: "Continue the draft" },
+          },
+        },
+        by,
+      );
+      const continuedReply = await post("alice", { threadRef: claimThread() }).then(waitFor);
+      assert.equal(continuedReply.result?.status, "ok");
+      assert.equal(continuedReply.result.reply, "continued reply from CLI");
+    } finally {
+      await unlink(join(home, "expect-guidance"));
+    }
+  }
+  assert.ok(built.budget);
+  await built.budget.record(testTenant, "alice", 2_000);
+  const meteredOverBudget = await post("alice", { threadRef: claimThread(), regularChat: true }).then(waitFor);
+  assert.match(meteredOverBudget.result?.reason ?? "", /budget exceeded/);
+  const subscription = await post("alice", { threadRef: claimThread() }).then(waitFor);
+  assert.equal(subscription.result?.status, "ok");
+});
+
+test("Claude Code budgets the JSON envelope and drops history when it cannot fit", async () => {
+  const text = "current";
+  const current = JSON.stringify([{ role: "user", text }]);
+  const older = [{ role: "assistant" as const, text: String.fromCharCode(34).repeat(100) }];
+  assert.equal(await claudeCodePrompt(older, text, countTokens(current)), current);
+  assert.equal(await claudeCodePrompt([], text, countTokens(current) - 1), null);
+});
+
+test("Claude Code screening bounds transcript reads before tokenization", async () => {
+  let reads = 0;
+  async function* entries() {
+    reads++;
+    yield { role: "assistant" as const, text: "recent" };
+    reads++;
+    yield { role: "assistant" as const, text: "older ".repeat(100) };
+    reads++;
+    yield { role: "assistant" as const, text: "unread" };
+  }
+  const prompt = await claudeCodePrompt(entries(), "follow up", Infinity, undefined, 250);
+  assert.equal(reads, 2);
+  assert.deepEqual(JSON.parse(prompt!), [
+    { role: "assistant", text: "recent" },
+    { role: "user", text: "follow up" },
+  ]);
+  const text = "long ".repeat(100);
+  const currentOnly = await claudeCodePrompt(entries(), text, Infinity, undefined, 250);
+  assert.equal(reads, 3);
+  assert.deepEqual(JSON.parse(currentOnly!), [{ role: "user", text }]);
+});
+
+test("Claude Code reply revisions drop older history before dropping the required context", async () => {
+  const messages = [
+    { role: "assistant" as const, text: "recent" },
+    { role: "user" as const, text: "older ".repeat(100) },
+  ];
+  const prepared = await claudeCodePrompt(messages, "current", Infinity);
+  assert.ok(prepared);
+  const revised = claudeCodeRevisionPrompt(
+    prepared,
+    "draft",
+    { action: "retry", reason: "test", message: "Revise the wording." },
+    100,
+  );
+  assert.ok(revised);
+  assert.deepEqual(
+    (JSON.parse(revised) as Array<{ text: string }>).map(({ text }) => text),
+    [
+      "recent",
+      "current",
+      "draft",
+      "QM's reply check requested a revision. Revise the wording. Write the full reply again.",
+    ],
+  );
+});
+
+test("Claude Code accepts large prompts within the context budget", async () => {
+  const text = "hello world ".repeat(45_000);
+  const expected = JSON.stringify([{ role: "user", text }]);
+  assert.ok(Buffer.byteLength(expected) > 512 * 1024);
+  assert.ok(countTokens(expected) < 120_000);
+  assert.equal(await claudeCodePrompt([], text, 120_000), expected);
+});
+
+test("screening can continue through all chunks after a strict verdict", async () => {
+  const checked: string[] = [];
+  const verdict = await screenChunks(
+    ["flagged", "later"],
+    async (chunk) => {
+      checked.push(chunk);
+      return { decision: chunk === "flagged" ? "strict" : "auto" };
+    },
+    { stopOnStrict: false },
+  );
+  assert.equal(verdict.decision, "strict");
+  assert.deepEqual(checked, ["flagged", "later"]);
+});
+
+test(
+  "a CLI working-directory cleanup failure preserves its reply",
+  { skip: process.platform === "win32" || process.geteuid?.() === 0 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), "qm-claude-cleanup-test-"));
+    const cwdFile = join(home, "cwd");
+    const bin = join(home, "claude");
+    t.after(async () => {
+      const cwd = await readFile(cwdFile, "utf8").catch(() => null);
+      if (cwd) {
+        await chmod(join(cwd, "locked"), 0o700);
+        await rm(cwd, { recursive: true, force: true });
+      }
+      await rm(home, { recursive: true, force: true });
+    });
+    await writeFile(
+      bin,
+      `#!${process.execPath}
+    import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+    writeFileSync(${JSON.stringify(cwdFile)}, process.cwd());
+    mkdirSync("locked");
+    writeFileSync("locked/file", "fixture");
+    chmodSync("locked", 0);
+    console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result:"reply survives cleanup"}));
+  `,
+      { mode: 0o700 },
+    );
+    const warning = t.mock.method(console, "warn");
+    const reply = await runClaudeCode(
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+      "test",
+      { authChecked: true, signal: new AbortController().signal, dispatch: async (launch) => launch() },
+    );
+    assert.equal(reply, "reply survives cleanup");
+    assert.ok(
+      warning.mock.calls.some(
+        ({ arguments: [message] }) =>
+          typeof message === "string" && message.includes("could not remove the temporary working directory"),
+      ),
+    );
+  },
+);
+
+test("a CLI failure records its structured result and a stderr fingerprint", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "qm-claude-diagnostic-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, "claude");
+  await writeFile(
+    bin,
+    `#!${process.execPath}
+console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_error:true,errors:["fixture failure"]}));
+console.error("unexpected opaque-secret-value");
+process.exitCode = 1;
+`,
+    { mode: 0o700 },
+  );
+  const warning = t.mock.method(console, "warn");
+  await assert.rejects(
+    runClaudeCode({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT }, "test", {
+      authChecked: true,
+      signal: new AbortController().signal,
+      dispatch: async (launch) => launch(),
+    }),
+    /did not complete/,
+  );
+  const failure = warning.mock.calls.find(({ arguments: [message] }) => message === "[claude-code] process failed");
+  assert.ok(failure);
+  const diagnostic = JSON.stringify(failure.arguments[1]);
+  assert.match(diagnostic, /CLI execution failed/);
+  assert.match(diagnostic, /diagnosticId/);
+  assert.doesNotMatch(diagnostic, /opaque-secret-value/);
+});
+
+test(
+  "Claude Code exits when its worker dies without running cleanup",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), "qm-claude-worker-test-"));
+    const pidFile = join(home, "pid");
+    const bin = join(home, "claude");
+    await writeFile(
+      bin,
+      `#!${process.execPath}
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      setInterval(() => {}, 1000);
+    `,
+      { mode: 0o700 },
+    );
+    const moduleUrl = new URL("../src/model/claude-code-cli.ts", import.meta.url).href;
+    const worker = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { runClaudeCode } from ${JSON.stringify(moduleUrl)};
+    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT })}, "test", {
+      signal: new AbortController().signal,
+      dispatch: async (launch) => launch(),
+      authChecked: true,
+    });`,
+      ],
+      { stdio: "ignore" },
+    );
+    const workerClosed = once(worker, "close");
+    let cliPid: number | undefined;
+    t.after(async () => {
+      worker.kill("SIGKILL");
+      if (cliPid) {
+        try {
+          process.kill(cliPid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
+      await rm(home, { recursive: true, force: true });
+    });
+    for (let attempt = 0; attempt < 100 && !cliPid; attempt++) {
+      cliPid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      if (!cliPid) await delay(20);
+    }
+    assert.ok(cliPid, "the official command fixture must start before killing the worker");
+    worker.kill("SIGKILL");
+    await workerClosed;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const stat = await readFile(`/proc/${cliPid}/stat`, "utf8").catch(() => null);
+      if (!stat || stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z ")) return;
+      await delay(20);
+    }
+    assert.fail("Claude Code continued running after its worker was killed");
+  },
+);
+
+test("fail-closed chunk screening stops when a later batch is unavailable", async () => {
+  const checked: string[] = [];
+  await screenChunks(
+    ["strict", "unavailable", "never sent"],
+    async (chunk) => {
+      checked.push(chunk);
+      return chunk === "strict" ? { decision: "strict" } : undefined;
+    },
+    { stopOnStrict: false, stopOnUnavailable: true },
+  );
+  assert.deepEqual(checked, ["strict", "unavailable"]);
+});
+
+test("history screening rechecks the same payload after a policy change", async () => {
+  let calls = 0;
+  const messages = ["first", "blocked", "last"];
+  const classify = async (batch: readonly string[]) => {
+    calls++;
+    return batch.includes("blocked") ? ("flagged" as const) : ("clean" as const);
+  };
+  const first = await screenClaudeCodeHistory(messages, classify);
+  assert.deepEqual(first.allowed, ["first", "last"]);
+  assert.ok(calls > 1);
+  const rechecked = await screenClaudeCodeHistory(messages, async () => "flagged");
+  assert.deepEqual(rechecked.allowed, []);
+});
+
+test("history screening never reconstructs a flagged combination from individually clean messages", async () => {
+  const messages = ["first", "second"];
+  const classify = async (batch: readonly string[]) => (batch.length > 1 ? ("flagged" as const) : ("clean" as const));
+  for (let i = 0; i < 2; i++) {
+    const result = await screenClaudeCodeHistory(messages, classify);
+    assert.equal(result.allowed.length, 1);
+  }
+});
+
+test("history screening evaluates combinations across the former batch boundary", async () => {
+  const messages = ["first", ...Array.from({ length: 16 }, (_, i) => String(i)), "last"];
+  const result = await screenClaudeCodeHistory(messages, async (batch) =>
+    batch.includes("first") && batch.includes("last") ? "flagged" : "clean",
+  );
+  assert.ok(result.allowed.length > 0);
+  assert.ok(!(result.allowed.includes("first") && result.allowed.includes("last")));
+});
+
+test("history screening sees chronological order and repeated messages", async () => {
+  const message = (text: string) => ({ role: "assistant" as const, text });
+  const history = [message("new"), message("old"), message("old")];
+  const result = await claudeCodePrompt(history, "current", 1000, async (batch) => {
+    assert.deepEqual(
+      batch.map((text) => JSON.parse(text).text),
+      ["old", "old", "new"],
+    );
+    return batch;
+  });
+  assert.deepEqual(
+    JSON.parse(result!).map((item: { text: string }) => item.text),
+    ["old", "old", "new", "current"],
+  );
+});
+
+test("history screening keeps the newest complete messages within the screener limit", async () => {
+  const result = await screenClaudeCodeHistory(
+    ["an older message", "newer", "newest"],
+    async (batch) => {
+      assert.equal(batch.join("\n").length, 12);
+      return "clean";
+    },
+    12,
+  );
+  assert.deepEqual(result.allowed, ["newer", "newest"]);
+});
+
+test("history screening can isolate clean text beyond the first six splits", async () => {
+  const messages = Array.from({ length: 20 }, (_, index) => String(index));
+  const result = await screenClaudeCodeHistory(messages, async (batch) =>
+    batch.length === 1 && batch[0] === "0" ? "clean" : "flagged",
+  );
+  assert.deepEqual(result.allowed, ["0"]);
+  assert.equal(result.unavailable, false);
+});
+
+test("a split deadline keeps the newest independently cleared history", async () => {
+  const result = await screenClaudeCodeHistory(["unreviewed older text", "cleared recent text"], async (batch) => {
+    if (batch.length > 1) return "flagged";
+    return batch[0] === "cleared recent text" ? "clean" : "deferred";
+  });
+  assert.deepEqual(result, { allowed: ["cleared recent text"], unavailable: false, deferred: true });
+});
+
+test("enforced history keeps only complete newest messages that fit one screen with the current prompt", () => {
+  const history = Array.from({ length: 80 }, (_, index) => `message ${index} ${"\\".repeat(15)}`);
+  const current = JSON.stringify({ role: "user", text: "latest message" });
+  const limit = 1600;
+  const window = claudeCodeHistoryWindow(history, current, limit);
+  assert.ok(window.length > 0 && window.length < history.length);
+  assert.deepEqual(window, history.slice(-window.length));
+  const payload = claudeCodeHistoryPayload(window, current);
+  assert.ok(payload.length <= limit);
+  assert.ok(claudeCodeHistoryPayload(history.slice(-window.length - 1), current).length > limit);
+  assert.deepEqual(claudeCodeHistoryWindow(history, "x".repeat(limit), limit), []);
+});

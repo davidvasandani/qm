@@ -1,3 +1,4 @@
+import type { TurnRequest } from "../types.ts";
 import type { PgPool } from "../persistence/pg-pool.ts";
 import type { Run, RunStore } from "./run-store.ts";
 import { rowToRun, turnOrder } from "./run-rows.ts";
@@ -13,6 +14,7 @@ export function createRunReads(
   | "inFlightForThread"
   | "inFlight"
   | "activeSessionIds"
+  | "queuedRunRecovery"
   | "list"
 > {
   const { query: q } = pg;
@@ -25,6 +27,7 @@ export function createRunReads(
     | "inFlightForThread"
     | "inFlight"
     | "activeSessionIds"
+    | "queuedRunRecovery"
     | "list"
   > = {
     async getByDedupKey(dedupKey) {
@@ -93,6 +96,58 @@ export function createRunReads(
     async activeSessionIds(): Promise<string[]> {
       const { rows } = await q("SELECT DISTINCT session_id FROM runs WHERE status IN ('pending','running')");
       return rows.map((r) => r.session_id as string);
+    },
+
+    async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
+      const rows = await pg.forTenant(tenant).q(
+        `WITH eligible AS MATERIALIZED (
+           SELECT id, status, turn_user_seq, request::jsonb AS payload, result::jsonb AS outcome,
+             CASE WHEN pg_input_is_valid(id, 'uuid') THEN id::uuid END AS turn_id
+           FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
+             AND CASE WHEN pg_input_is_valid(request, 'jsonb') THEN request::jsonb#>>'{actor,id}' = ANY($4::text[]) END
+         ), saved AS (
+           SELECT DISTINCT i.turn_id FROM items i
+           WHERE i.tenant_id = $1 AND i.kind IN ('UserMessage', 'SteeringMessage')
+             AND i.turn_id = ANY(ARRAY(
+               SELECT turn_id FROM eligible
+               WHERE turn_user_seq IS NULL
+                 AND outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+             ))
+         )
+         SELECT e.id, e.status,
+           CASE WHEN e.turn_user_seq IS NULL AND saved.turn_id IS NULL
+               AND e.outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+             THEN COALESCE(e.payload->>'displayText', e.payload->>'text', '') END AS text,
+           e.payload->'attachments' AS attachments,
+           e.outcome->>'reason' AS reason,
+           e.outcome->>'refusalKind' AS "refusalKind"
+         FROM eligible e LEFT JOIN saved ON saved.turn_id = e.turn_id`,
+        [tenant.id, threadRef, ids, actorIds],
+      );
+      const live = new Set(
+        rows.filter(({ status }) => status === "pending" || status === "running").map(({ id }) => id),
+      );
+      const drafts = new Map(
+        rows.flatMap(({ id, text, attachments, reason, refusalKind }) =>
+          typeof text === "string" && (text || (Array.isArray(attachments) && attachments.length))
+            ? [
+                [
+                  String(id),
+                  {
+                    id: String(id),
+                    text,
+                    ...(Array.isArray(attachments) && attachments.length
+                      ? { attachments: attachments as NonNullable<TurnRequest["attachments"]> }
+                      : {}),
+                    ...(typeof reason === "string" ? { reason } : {}),
+                    routeChanged: refusalKind === "claude_code_route_changed",
+                  },
+                ] as const,
+              ]
+            : [],
+        ),
+      );
+      return { settled: ids.filter((id) => !live.has(id)), drafts: ids.flatMap((id) => drafts.get(id) ?? []) };
     },
 
     async list({

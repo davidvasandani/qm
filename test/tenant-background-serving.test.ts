@@ -20,8 +20,7 @@ import { ownerUrl } from "./support/test-tenant.ts";
 
 const skip = process.env.DATABASE_URL ? false : "set DATABASE_URL (a Postgres) to run the serving claim tests";
 const actor: Principal = { id: "internal:U1", type: "internal" };
-const serving = randomUUID();
-const parked = randomUUID();
+const [parked, serving] = [randomUUID(), randomUUID()].sort() as [string, string];
 let url: string;
 let owner: pg.Pool;
 let runtime: PostgresRuntime;
@@ -35,7 +34,7 @@ function turn(threadRef: string): OrchestratorInput {
 before(async () => {
   if (skip) return;
   url = testDatabaseUrl();
-  runtime = createPostgresRunStore(url);
+  runtime = createPostgresRunStore(url, { claudeCodeTenant: serving });
   deliveries = createPostgresDeliveryStore(url);
   maps = createPostgresMapFactory(url);
   await createTestMapTables(url, { serving_probe: [] });
@@ -62,13 +61,17 @@ test("background claims skip work owned by a tenant that is not serving", { skip
     await withTenant(tenant, async () => {
       await processes.register({ ...job, processId: tenant });
       await runtime.runs.enqueue({ sessionId: `thread:${tenant}`, request: turn(`thread:${tenant}`) });
+      await runtime.runs.enqueue({
+        sessionId: `cli:${tenant}`,
+        request: { ...turn(`cli:${tenant}`), model: "claude-code" },
+      });
       await deliveries.enqueue({ destination: { type: "slack", target: tenant }, text: "hi", idempotencyKey: tenant });
       await probes.put(tenant, { n: 1 });
       await maps.map("slack_installation").put(tenant, { teamId: tenant });
     });
 
   const claimed = (await runtime.runs.claim("worker", 60_000, 10)).map((run) => run.sessionId);
-  assert.deepEqual(claimed, [`thread:${serving}`]);
+  assert.deepEqual(claimed.sort(), [`cli:${serving}`, `thread:${serving}`]);
 
   const tenantsWithDeliveries = (await deliveries.undeliveredTenants("slack")).map((row) => row.tenantId);
   assert.ok(tenantsWithDeliveries.includes(serving));

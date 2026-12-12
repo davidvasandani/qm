@@ -1,3 +1,5 @@
+import { isTenantId } from "./tenants/context.ts";
+import { isAbsolute } from "node:path";
 import type { VaultSettings } from "./credentials/vault-secret-store.ts";
 import { isClaudeSubscriptionToken } from "./model/claude-subscription.ts";
 import { isDnsLabel } from "../plugins/chassis/src/dns-label.ts";
@@ -441,7 +443,24 @@ function vaultEnv(env: NodeJS.ProcessEnv): Pick<Config, "vault"> {
   };
 }
 
+export function claudeCodeConfig(env = process.env) {
+  const { CLAUDE_CODE_BIN: bin, CLAUDE_CODE_HOME: home, CLAUDE_CODE_OWNER: owner, CLAUDE_CODE_TENANT: tenant } = env;
+  if (!bin && !home && !owner && !tenant) return undefined;
+  if (process.platform === "win32") throw new Error("Claude Code personal chat requires a POSIX QM server.");
+  if (!isTenantId(tenant)) throw new Error("CLAUDE_CODE_TENANT must specify the authorized tenant UUID.");
+  if (!bin || !isAbsolute(bin) || !home || !isAbsolute(home) || !owner?.trim()) {
+    throw new Error("Claude Code requires absolute binary and home paths, and an owner.");
+  }
+  return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
+}
+
+export function claudeCodeForTenant(tenant: string) {
+  const config = claudeCodeConfig();
+  return config?.tenant === tenant ? config : undefined;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  claudeCodeConfig(env);
   const s3Endpoint = env.AWS_ENDPOINT_URL_S3?.trim();
   if (s3Endpoint) {
     let endpoint: URL;

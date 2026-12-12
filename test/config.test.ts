@@ -837,6 +837,15 @@ test("a Claude subscription token in ANTHROPIC_API_KEY or a keychain credential 
   assert.equal(companySubscriptionAuth(subscription), "anthropic");
   assert.equal(companySubscriptionAuth(loadConfig({ ANTHROPIC_API_KEY: "sk-ant-api" })), undefined);
   const keychainHeld = loadConfig({ CLAUDE_AUTH_CREDENTIAL: "cred-1" });
+  assert.equal(loadConfig({ CLAUDE_AUTH_CREDENTIAL: "cred-1" }).claudeAuthCredential, "cred-1");
+  const cli = {
+    CLAUDE_CODE_BIN: "/claude",
+    CLAUDE_CODE_HOME: "/home/qm",
+    CLAUDE_CODE_OWNER: "owner",
+    CLAUDE_CODE_TENANT: "00000000-0000-4000-8000-000000000001",
+  };
+  assert.equal(loadConfig({ ...cli, CLAUDE_AUTH_CREDENTIAL: "cred-1" }).claudeAuthCredential, "cred-1");
+  assert.throws(() => loadConfig({ ...cli, CLAUDE_CODE_TENANT: undefined }), /CLAUDE_CODE_TENANT/);
   assert.equal(providerKeysPresent(keychainHeld).anthropic, true);
   assert.equal(companySubscriptionAuth(keychainHeld), "anthropic");
 });

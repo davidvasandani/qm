@@ -1,3 +1,5 @@
+import { CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
 import { rosterIds } from "../directory/person.ts";
 import { type PgPool, type PoolClient, withPgTransaction } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
@@ -10,7 +12,7 @@ import type {
   SessionStore,
   SessionWriter,
 } from "./session-store.ts";
-import { DuplicateCallError, userMessagePreview } from "./session-store.ts";
+import { ChatRouteConflict, DuplicateCallError, userMessagePreview } from "./session-store.ts";
 import {
   authoredUserTurn,
   ITEM_COLUMNS,
@@ -98,6 +100,8 @@ export function createSessionItems(deps: {
   | "appendMany"
   | "appendEdit"
   | "appendCopies"
+  | "consumeApprovalAndAppend"
+  | "saveHeldInput"
   | "countItemsBefore"
   | "latestToolSteps"
   | "latestItemSeq"
@@ -105,6 +109,7 @@ export function createSessionItems(deps: {
   | "setGoal"
   | "appendDelivery"
   | "getItems"
+  | "claudeCodeHistoryPage"
   | "turnRoomSources"
   | "userItemSeqs"
   | "getContextWindow"
@@ -152,7 +157,8 @@ export function createSessionItems(deps: {
       params.push(opts.limit);
       sql += ` LIMIT $${params.length}`;
     }
-    return (await q(sql, params)).map(rowToItem).reverse();
+    const items = (await q(sql, params)).map(rowToItem);
+    return items.reverse();
   };
 
   const withSessionLock = async <T>(writer: SessionWriter, fn: (client: PoolClient) => Promise<T>): Promise<T> =>
@@ -160,13 +166,24 @@ export function createSessionItems(deps: {
       await lockSession(client, writer.sessionId);
       if (writer.turnId && writer.runLeaseToken) {
         const held = await client.query(
-          "SELECT 1 FROM runs WHERE id = $1 AND lease_token = $2 AND status = 'running' FOR SHARE",
+          `SELECT 1 FROM runs WHERE id = $1 AND lease_token = $2 AND status = 'running' ${writer.claudeCodeReplySaved ? "FOR NO KEY UPDATE" : "FOR SHARE"}`,
           [writer.turnId, writer.runLeaseToken],
         );
         if (!held.rowCount) throw new Error(`run ${writer.turnId} no longer holds its claim; write refused`);
       }
       return fn(client);
     });
+
+  async function lockClaudeCodeRoute(client: PoolClient, sessionId: string): Promise<void> {
+    const result = await client.query(
+      "SELECT persona_id, claude_code_chat FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
+      [sessionId],
+    );
+    const row = result.rows[0];
+    if (row?.claude_code_chat === false)
+      throw new ChatRouteConflict("This chat’s model changed. Review the current model before sending again.");
+    if (row?.persona_id) throw new ChatRouteConflict();
+  }
 
   const nextSeq = async (client: PoolClient, sessionId: string): Promise<number> => {
     const max = await client.query(
@@ -183,8 +200,10 @@ export function createSessionItems(deps: {
     sessionId: string,
     entries: readonly NewItem[],
     turnId?: string,
+    claudeCodeChat = false,
   ): Promise<Item[]> => {
     if (!entries.length) return [];
+    if (claudeCodeChat) await lockClaudeCodeRoute(client, sessionId);
     const startSeq = await nextSeq(client, sessionId);
     const createdAt = now();
     const items = entries.map((entry, index) =>
@@ -205,6 +224,8 @@ export function createSessionItems(deps: {
                                      THEN last_activity
                                      ELSE GREATEST(COALESCE(last_activity, 0), $2::bigint) END,
                 messages = $3,
+                claude_code_chat = COALESCE(claude_code_chat,
+                  CASE WHEN $10::boolean THEN true WHEN surface = 'web' AND type = 'dm' AND $11::boolean THEN false END),
                 turns = CASE WHEN turns IS NULL OR messages IS DISTINCT FROM $5
                              THEN (SELECT COUNT(*) FROM items t WHERE t.tenant_id = ${TENANT} AND t.session_id = $1 AND ${userTurn("t")}) + $4
                              ELSE turns + $4 END,
@@ -224,6 +245,10 @@ export function createSessionItems(deps: {
           lastUser ? storedPreview(lastUser, LAST_PREVIEW_LEN) : null,
           items.some(isUserItem),
           jsonbStringify(items),
+          claudeCodeChat && !!firstUser,
+          items.some(
+            (item) => item.variant === null && ["UserMessage", "SteeringMessage", "AgentMessage"].includes(item.kind),
+          ),
         ],
       )
       .catch((err: unknown) => {
@@ -244,7 +269,43 @@ export function createSessionItems(deps: {
     },
 
     async appendMany(writer: SessionWriter, items: readonly NewItem[]): Promise<Item[]> {
-      return withSessionLock(writer, (client) => insertItems(client, writer.sessionId, items, writer.turnId));
+      return withSessionLock(writer, async (client) => {
+        const appended = await insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat);
+        if (appended.length && writer.claudeCodeReplySaved && writer.turnId && writer.runLeaseToken)
+          await client.query(
+            "UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text, execution_class = 'regular' WHERE id = $1",
+            [writer.turnId],
+          );
+        return appended;
+      });
+    },
+
+    async saveHeldInput(writer, claudeCode, id, record) {
+      await withSessionLock(writer, async (client) => {
+        if (claudeCode) await lockClaudeCodeRoute(client, writer.sessionId);
+        await client.query("UPDATE sessions SET claude_code_chat = $2 WHERE id = $1 AND claude_code_chat IS NULL", [
+          writer.sessionId,
+          claudeCode,
+        ]);
+        await bumpDurableMapVersion(client, "approvals");
+        await client.query(
+          `INSERT INTO approvals (tenant_id, id, json) VALUES (${TENANT}, $1, $2::jsonb)
+           ON CONFLICT (tenant_id, id) DO UPDATE SET json = excluded.json`,
+          [id, jsonbStringify(record)],
+        );
+      });
+    },
+
+    async consumeApprovalAndAppend(writer, item) {
+      return withSessionLock(writer, async (client) => {
+        await bumpDurableMapVersion(client, "approvals");
+        const consumed = await client.query(
+          "DELETE FROM approvals WHERE id = $1 AND json->>'sessionId' = $2 RETURNING id",
+          [item.elicitId, writer.sessionId],
+        );
+        if (!consumed.rowCount) return null;
+        return (await insertItems(client, writer.sessionId, [item], writer.turnId))[0]!;
+      });
     },
 
     async appendCopies(writer, items) {
@@ -257,6 +318,11 @@ export function createSessionItems(deps: {
           ...item,
           targetSeq: item.targetSeq === null ? null : seqs.get(item.targetSeq)!,
         }));
+        if (writer.claudeCodeChat) {
+          await client.query("UPDATE sessions SET claude_code_chat = true WHERE id = $1 AND claude_code_chat IS NULL", [
+            writer.sessionId,
+          ]);
+        }
         return insertItems(client, writer.sessionId, copies, writer.turnId);
       });
     },
@@ -394,6 +460,42 @@ export function createSessionItems(deps: {
       ).map((row) => ({ sessionId: row.session_id as string, seq: Number(row.seq) }));
     },
 
+    async claudeCodeHistoryPage(tenant, sessionId, beforeSeq, limit, byteBudget) {
+      const rows = await db.forTenant(tenant).q(
+        `WITH messages AS (
+           SELECT i.seq, i.kind, i.text
+           FROM items i
+           WHERE i.tenant_id = $5 AND i.session_id = $1
+             AND i.seq < COALESCE($2::bigint, 9223372036854775807)
+             AND i.kind IN ('UserMessage', 'SteeringMessage', 'AgentMessage')
+             AND i.variant IS NULL AND i.hidden IS NOT TRUE AND ${transcriptItemPredicate("i")}
+           ORDER BY i.seq DESC LIMIT $3
+         ), edits AS (
+           SELECT DISTINCT ON (r.target_seq) r.target_seq, r.body->>'text' AS text
+           FROM items r
+           WHERE r.tenant_id = $5 AND r.session_id = $1
+             AND r.target_seq = ANY(ARRAY(SELECT seq FROM messages))
+             AND r.kind = 'Retraction' AND r.body->>'action' = 'edited'
+             AND jsonb_typeof(r.body->'text') = 'string' AND NULLIF(r.body->>'text', '') IS NOT NULL
+           ORDER BY r.target_seq, r.seq DESC
+         ), sized AS (
+           SELECT m.seq, m.kind, COALESCE(e.text, m.text) AS text,
+             COALESCE(octet_length(COALESCE(e.text, m.text)), 0) + 1 AS bytes
+           FROM messages m LEFT JOIN edits e ON e.target_seq = m.seq
+         ), budgeted AS (
+           SELECT *, SUM(bytes) OVER (ORDER BY seq DESC) AS total_bytes FROM sized
+         )
+         SELECT seq, kind, CASE WHEN $4::bigint IS NULL OR total_bytes <= $4 THEN text END AS text, bytes
+         FROM budgeted WHERE $4::bigint IS NULL OR total_bytes - bytes <= $4 ORDER BY seq DESC`,
+        [sessionId, beforeSeq ?? null, limit, byteBudget ?? null, tenant.id],
+      );
+      return rows.map((row) => ({
+        seq: Number(row.seq),
+        role: row.kind === "AgentMessage" ? "assistant" : "user",
+        text: row.text as string | null,
+        bytes: Number(row.bytes),
+      }));
+    },
     getItems: (sessionId, opts) => readItems(sessionId, opts),
     async turnRoomSources(tenant, sessionId, turnId) {
       const id = normalizeTurnId(turnId);
@@ -540,19 +642,22 @@ export function createSessionItems(deps: {
            FROM (
              SELECT i.tenant_id, i.session_id, i.created_at, COALESCE(i.body->>'display', i.text) AS text
                FROM items i
-               JOIN sessions s ON s.id = i.session_id AND s.origin = 'conversation'
+               JOIN sessions s ON s.tenant_id = i.tenant_id AND s.id = i.session_id
+                 AND s.origin = 'conversation' AND (s.type <> 'dm' OR s.claude_code_chat IS DISTINCT FROM true)
               WHERE i.tenant_id = $1 AND i.author = ANY($2::text[]) AND ${authoredUserTurn("i")}
                 AND i.body->>'speakerId' = i.author AND i.hidden IS DISTINCT FROM true
+                AND i.body->>'model' IS DISTINCT FROM $4
               ORDER BY i.created_at DESC LIMIT $3
            ) p
            LEFT JOIN LATERAL (
              SELECT a.text FROM items a
               WHERE a.tenant_id = p.tenant_id AND a.session_id = p.session_id AND a.kind = 'AgentMessage'
                 AND a.variant IS NULL AND a.hidden IS DISTINCT FROM true AND a.created_at < p.created_at
+                AND a.body->>'model' IS DISTINCT FROM $4
               ORDER BY a.created_at DESC LIMIT 1
            ) reply ON true
           ORDER BY p.created_at DESC`,
-        [tenant.id, principalIds, limit],
+        [tenant.id, principalIds, limit, CLAUDE_CODE_MODEL],
       );
       return rows.map((r) => ({ text: String(r.text ?? ""), repliedTo: (r.replied_to as string | null) ?? null }));
     },

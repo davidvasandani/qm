@@ -10,7 +10,7 @@ import { createReaper } from "../src/runs/reaper.ts";
 import { createRunPreemption, createWorker } from "../src/runs/worker.ts";
 import { boundTenant, currentTenant, withTenant } from "../src/tenants/context.ts";
 import type { LeaderLease } from "../src/persistence/leader-lease.ts";
-import type { Principal } from "../src/types.ts";
+import { personalScope, type Principal } from "../src/types.ts";
 import { describeTwoTenants } from "./support/two-tenants.ts";
 
 const actor: Principal = { id: "internal:U1", type: "internal" };
@@ -38,7 +38,7 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
 
   before(async () => {
     [A, B] = db.tenants;
-    store = createPostgresRunStore(db.appDatabaseUrl);
+    store = createPostgresRunStore(db.appDatabaseUrl, { claudeCodeTenant: A });
     signals = createPostgresRunSignalStore(db.appDatabaseUrl);
   });
 
@@ -81,6 +81,244 @@ describeTwoTenants("runs claim then bind, as the app login", (db) => {
       await tenantRuns("w"),
       [A, B].sort().map((tenant) => ({ tenant, status: "done" })),
     );
+  });
+
+  it("claims one Claude Code turn per tenant without blocking another tenant", async () => {
+    for (const tenant of [A, B]) {
+      for (const sessionId of ["cli-first", "cli-second"]) {
+        await withTenant(tenant, () =>
+          store.runs.enqueue({ sessionId, request: { ...turn(tenant), model: "claude-code" } }),
+        );
+      }
+    }
+    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1)", [Date.now()]), []);
+    const [available] = await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]);
+    assert.equal(available?.tenant_id, A);
+    const [first, second] = await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const { rows } = await client.query<{ tenant_id: string; id: string }>(
+          "SELECT * FROM claim_runs($1,$2,$3,1,$4)",
+          [now + 60_000, "cli-first-worker", now, A],
+        );
+        assert.equal(rows.length, 1);
+        const [other] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
+          now + 60_000,
+          "cli-second-worker",
+          now,
+          B,
+        ]);
+        assert.ok(other);
+        assert.notEqual(other.tenant_id, rows[0]!.tenant_id);
+        return [rows[0]!, { tenant_id: String(other.tenant_id), id: String(other.id) }] as const;
+      }),
+    );
+    assert.equal(await store.runs.personWaiting(Date.now()), false);
+    assert.deepEqual(await db.owner.q("SELECT * FROM claim_available_runs($1,$2)", [Date.now(), A]), []);
+    const decline = await withTenant(A, async () =>
+      store.runs.enqueue({
+        sessionId: "cli-decline",
+        request: { ...turn(A), model: "claude-code", approval: { requestId: "held", approved: false } },
+      }),
+    );
+    assert.equal(await store.runs.personWaiting(Date.now()), true);
+    const [declined] = await store.runs.claim("cli-decline-worker", 60_000, 2);
+    assert.ok(declined?.leaseToken);
+    assert.equal(declined.id, decline.run.id);
+    await withTenant(A, () => store.runs.complete(declined.id, declined.leaseToken!, { status: "silent" }));
+
+    for (const claim of [first, second]) {
+      await withTenant(claim.tenant_id, async () => {
+        const run = await store.runs.get(claim.id);
+        assert.ok(run?.leaseToken);
+        await store.runs.complete(run.id, run.leaseToken, { status: "silent" });
+      });
+    }
+
+    const withoutProfile = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [
+      Date.now() + 60_000,
+      "regular-only-worker",
+      Date.now(),
+    ]);
+    assert.deepEqual(withoutProfile, []);
+    const [remaining] = await store.runs.claim("cli-slots", 60_000, 4);
+    assert.equal(remaining?.tenantId, A);
+    const [remainingB] = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [
+      Date.now() + 60_000,
+      "cli-b",
+      Date.now(),
+      B,
+    ]);
+    assert.equal(remainingB?.tenant_id, B);
+    for (const [tenantId, id] of [
+      [A, remaining!.id],
+      [B, String(remainingB!.id)],
+    ] as const) {
+      await withTenant(tenantId, async () => {
+        const run = await store.runs.get(id);
+        assert.ok(run?.leaseToken);
+        await store.runs.complete(id, run.leaseToken, { status: "silent" });
+      });
+    }
+  });
+
+  it("does not lock a regular run outside the selected Claude Code claim batch", async () => {
+    const [cli, regular] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: "one-slot-cli", request: { ...turn("cli"), model: "claude-code" } })).run,
+      (await store.runs.enqueue({ sessionId: "one-slot-regular", request: turn("regular") })).run,
+    ]);
+    await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1,$4)", [now + 60_000, "one-slot", now, A]);
+        assert.equal(first.rows[0]?.id, cli.id);
+        const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second-slot", now]);
+        assert.equal(second[0]?.id, regular.id);
+      }),
+    );
+    await withTenant(A, async () => {
+      for (const { id } of [cli, regular]) {
+        const claimed = await store.runs.get(id);
+        assert.ok(claimed?.leaseToken);
+        await store.runs.complete(id, claimed.leaseToken, { status: "silent" });
+      }
+    });
+  });
+
+  it("fills a regular claim when another worker holds the oldest regular row", async () => {
+    const [firstRun, secondRun] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: "regular-first", request: turn("first") })).run,
+      (await store.runs.enqueue({ sessionId: "regular-second", request: turn("second") })).run,
+    ]);
+    await withTenant(A, (tenant) =>
+      db.owner.forTenant(tenant).transaction(async (client) => {
+        const now = Date.now();
+        const first = await client.query("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "first", now]);
+        assert.equal(first.rows[0]?.id, firstRun.id);
+        const second = await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [now + 60_000, "second", now]);
+        assert.equal(second[0]?.id, secondRun.id);
+      }),
+    );
+    await withTenant(A, async () => {
+      for (const { id } of [firstRun, secondRun]) {
+        const claimed = await store.runs.get(id);
+        assert.ok(claimed?.leaseToken);
+        await store.runs.complete(id, claimed.leaseToken, { status: "silent" });
+      }
+    });
+  });
+
+  it("settles a queued Claude Code turn after its maximum age and unblocks regular work", async () => {
+    const thread = "expired-cli";
+    const [cli, regular] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code" } })).run,
+      (await store.runs.enqueue({ sessionId: thread, request: turn("regular") })).run,
+    ]);
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [cli.id]);
+    assert.deepEqual(
+      await db.owner.q("SELECT * FROM claim_runs($1,$2,$3,1)", [Date.now() + 60_000, "without-profile", Date.now()]),
+      [],
+    );
+    await store.runs.reapExpired({ maxAgeMs: 500 });
+    await withTenant(A, async () => {
+      const expired = (await store.runs.get(cli.id))?.result;
+      assert.match(expired?.reason ?? "", /queued turn expired/);
+      assert.equal(expired?.refusalKind, "claude_code_expired");
+      const next = await store.runs.claimById(regular.id, "regular-after-expiry", 60_000);
+      assert.ok(next?.leaseToken);
+      await store.runs.complete(next.id, next.leaseToken, { status: "silent" });
+    });
+  });
+
+  it("does not recover an expired prompt with a durable user item and no recorded input sequence", async () => {
+    const thread = "expired-after-user-save";
+    const saved = await withTenant(A, async () => {
+      await db.app.q(
+        `INSERT INTO sessions(id, type, scope_id, thread_ref, created_at)
+         VALUES ($1, 'dm', $2, $1, 0)`,
+        [thread, personalScope(actor.id)],
+      );
+      const { run } = await store.runs.enqueue({
+        sessionId: thread,
+        request: { ...turn("saved text"), model: "claude-code" },
+      });
+      await db.app.q(
+        `INSERT INTO items(session_id, turn_id, seq, kind, text, body, created_at)
+         VALUES ($1, $2, 0, 'UserMessage', 'saved text', '{}'::jsonb, NOW())`,
+        [thread, run.id],
+      );
+      return run;
+    });
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [saved.id]);
+    await store.runs.reapExpired({ maxAgeMs: 500 });
+    await withTenant(A, async (tenant) => {
+      const expired = await store.runs.get(saved.id);
+      assert.equal(expired?.turnUserSeq, null);
+      assert.equal(expired?.result?.refusalKind, undefined);
+      assert.match(expired?.result?.reason ?? "", /saved turn expired/);
+      assert.deepEqual(await store.runs.queuedRunRecovery(tenant, thread, [actor.id], [saved.id]), {
+        settled: [saved.id],
+        drafts: [],
+      });
+    });
+  });
+
+  it("claims a Claude Code decline ahead of all pending turns when the profile is unavailable", async () => {
+    const thread = "decline-without-cli";
+    const [queued, regular, decline, secondDecline] = await withTenant(A, async () => [
+      (await store.runs.enqueue({ sessionId: thread, request: { ...turn("cli"), model: "claude-code:auto" } })).run,
+      (await store.runs.enqueue({ sessionId: thread, request: turn("regular") })).run,
+      (
+        await store.runs.enqueue({
+          sessionId: thread,
+          request: { ...turn("decline"), model: "claude-code", approval: { approved: false, requestId: "held" } },
+        })
+      ).run,
+      (
+        await store.runs.enqueue({
+          sessionId: thread,
+          request: {
+            ...turn("duplicate decline"),
+            model: "claude-code",
+            approval: { approved: false, requestId: "held" },
+          },
+        })
+      ).run,
+    ]);
+    await db.owner.q("UPDATE runs SET created_at = created_at - 1000 WHERE id = $1", [queued.id]);
+    assert.deepEqual(
+      (
+        await db.owner.q("SELECT id FROM claim_runs($1,$2,$3,2)", [Date.now() + 60_000, "without-profile", Date.now()])
+      ).map((row) => row.id),
+      [decline.id],
+    );
+    await withTenant(A, async () => {
+      assert.equal((await store.runs.get(queued.id))?.status, "pending");
+      const current = await store.runs.get(decline.id);
+      assert.ok(current?.leaseToken);
+      await store.runs.complete(current.id, current.leaseToken, { status: "silent" });
+      await store.runs.withdraw(queued.id);
+      await store.runs.withdraw(regular.id);
+      await store.runs.withdraw(secondDecline.id);
+    });
+  });
+
+  it("fences Claude Code dispatch with an unexpired lease", async () => {
+    await withTenant(A, async (tenant) => {
+      const run = (await store.runs.enqueue({ sessionId: "fenced-cli", request: turn("fenced") })).run;
+      const claimed = await store.runs.claimById(run.id, "dispatch-worker", 60_000);
+      assert.ok(claimed?.leaseToken);
+      let launches = 0;
+      const launch = () => {
+        launches++;
+      };
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, "old-token", launch), false);
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, claimed.leaseToken, launch), true);
+      await db.owner.q("UPDATE runs SET lease_expires_at=0 WHERE id=$1", [run.id]);
+      assert.equal(await store.runs.withCurrentLease(tenant, run.id, claimed.leaseToken, launch), false);
+      assert.equal(launches, 1);
+      await store.runs.complete(run.id, claimed.leaseToken, { status: "silent" });
+    });
   });
 
   it("the reaper requeues one tenant's expired lease under that tenant and leaves the other's run alone", async () => {

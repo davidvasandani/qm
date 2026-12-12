@@ -1,0 +1,562 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { harness, runtimeConfig, SESSION, settle } from "./deep-link-boot-fixture.ts";
+
+for (const regularModels of [false, true]) {
+  test(`the owner uses the server's Claude Code route ${regularModels ? "with" : "without"} regular models`, async () => {
+    let routeUnavailable = true;
+    let submitted: { model?: string; expectedChatRoute?: string } | undefined;
+    const h = await harness({
+      path: "/",
+      listSessions: [],
+      api(path, init) {
+        if (path === "/me")
+          return Response.json({
+            user: "tester",
+            personalScope: "personal:tester",
+            org: "test",
+            claudeCodeChat: true,
+            individualModelAuth: true,
+            modelAuthConnected: false,
+          });
+        if (path.startsWith("/api/runtime-config"))
+          return regularModels
+            ? Response.json(runtimeConfig)
+            : Response.json({ error: "Unavailable" }, { status: 503 });
+        if (path.startsWith("/api/turn?")) {
+          if (routeUnavailable) {
+            return Response.json({ error: "Route lookup unavailable" }, { status: 503 });
+          }
+          return Response.json({ model: "claude-code" });
+        }
+        if (path === "/api/turn") {
+          submitted = JSON.parse(String(init?.body));
+          return Response.json({ status: "queued" });
+        }
+        return undefined;
+      },
+    });
+    try {
+      h.releaseSessions();
+      await h.boot();
+      const composer = h.visibleConversation();
+      assert.match(composer.state.threadRef ?? "", /^web:tester:welcome:/);
+      const retry = () =>
+        Array.from(composer.state.host?.querySelectorAll<HTMLButtonElement>(".composer-wrap button") ?? []).find(
+          (button) => button.textContent?.trim() === "Retry",
+        );
+      await settle(() => !!retry());
+      assert.ok(retry());
+      routeUnavailable = false;
+      retry()!.click();
+      await settle(() => !!composer.state.host?.querySelector("textarea"));
+      const input = composer.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
+      assert.ok(input);
+      assert.match(composer.state.host!.textContent ?? "", /Claude Code/);
+      composer.composer.setQueuedRuns(composer.state.threadRef!, [{ runId: "queued-1", text: "Follow-up" }]);
+      composer.drawActiveChat();
+      const queued = composer.state.host!.querySelector('[aria-label="Queued messages"]');
+      assert.match(queued?.textContent ?? "", /Queued/);
+      assert.doesNotMatch(queued?.textContent ?? "", /Steer/);
+      assert.doesNotMatch(composer.state.host!.textContent ?? "", /Could not load runtime settings/);
+      assert.equal(composer.state.host!.querySelector(".composer-attach"), null);
+      const paste = new window.Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: { items: [{ kind: "file", getAsFile: () => new window.File(["a"], "a.txt") }] },
+      });
+      input.dispatchEvent(paste);
+      assert.match(composer.state.host!.textContent ?? "", /supports text only/);
+      input.value = "hello";
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".send-btn")?.disabled, false);
+      input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await settle(() => h.requests.includes("/api/turn"));
+      assert.ok(h.requests.includes("/api/turn"));
+      assert.ok(submitted);
+      assert.equal(submitted.model, undefined);
+      assert.equal(submitted.expectedChatRoute, "claude-code");
+      await settle(() => composer.state.agent?.state.isStreaming === false);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test("a profile failure restores the unsent Claude Code draft", async () => {
+  let available = true;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", available });
+      if (path === "/api/turn") {
+        available = false;
+        return Response.json(
+          { error: "claude_code_unavailable", message: "Claude Code is unavailable." },
+          { status: 503 },
+        );
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await settle(() => !!h.visibleConversation().state.host?.querySelector("textarea"));
+    const conversation = h.visibleConversation();
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.value = "Keep my unsent message";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(
+      () =>
+        conversation.state.claudeCodeRoute === "unavailable" &&
+        conversation.composer.state.draft === "Keep my unsent message",
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "unavailable");
+    assert.equal(conversation.composer.state.draft, "Keep my unsent message");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a rejected regular draft refreshes a new Claude Code pin without resending", async () => {
+  let pinned = false;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code", pinned });
+      if (path === "/api/turn") {
+        pinned = true;
+        return Response.json(
+          { error: "claude_code_incompatible", message: "This chat now uses Claude Code." },
+          { status: 400 },
+        );
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    h.startChatWithDraft("Keep my regular draft");
+    const conversation = h.visibleConversation();
+    await settle(() => !!conversation.state.host?.querySelector("textarea"));
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(
+      () =>
+        conversation.state.claudeCodeRoute === "claude-code" &&
+        conversation.composer.state.draft === "Keep my regular draft",
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    assert.equal(conversation.composer.state.draft, "Keep my regular draft");
+    assert.equal(h.requests.filter((path) => path === "/api/turn").length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test("Claude Code does not satisfy personal model authentication for a standard chat", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          individualModelAuth: true,
+          modelAuthConnected: false,
+        });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: null });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const host = h.visibleConversation().state.host;
+    await settle(() => !!host?.querySelector("qm-model-connect[gate]"));
+    assert.ok(host?.querySelector("qm-model-connect[gate]"));
+    assert.equal(host?.querySelector("textarea"), null);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a generated regular prompt stays in the draft behind the model connection gate", async () => {
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+          individualModelAuth: true,
+          modelAuthConnected: false,
+        });
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const initial = h.visibleConversation();
+    await settle(() => !!initial.state.host?.querySelector("textarea"));
+    const draft = initial.state.host!.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Unrelated unsent draft";
+    draft.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const longPrompt = "Compare the results for this search ".repeat(800);
+    await h.promptNewRegularChat(longPrompt);
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.equal(conversation.composer.state.draft, longPrompt);
+    assert.ok(conversation.state.host?.querySelector("qm-model-connect[gate]"));
+    assert.equal(h.requests.includes("/api/turn"), false);
+    const thread = conversation.state.threadRef!;
+    const other = h.visibleConversation();
+    other.newChat();
+    assert.equal(other.composer.state.draft, "Unrelated unsent draft");
+    await settle(() => other.state.claudeCodeRoute === "claude-code");
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
+    const unstarted = {
+      ...SESSION,
+      createdAt: Date.now(),
+      threadRef: thread,
+      type: "dm" as const,
+      claudeCodeRoute: "claude-code" as const,
+    };
+    other.mountContinuable(thread, unstarted.id, null, [], null, unstarted);
+    assert.equal(other.state.claudeCodeRoute, "standard");
+    assert.equal(other.composer.state.draft, longPrompt);
+    assert.ok(other.state.host?.querySelector("qm-model-connect[gate]"));
+    other.mountContinuable(thread, unstarted.id, null, [], null, { ...unstarted, claudeCodeChat: true });
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
+    other.mountContinuable(thread, unstarted.id, null, [], null, unstarted);
+    assert.equal(other.state.claudeCodeRoute, "claude-code");
+    other.newChat();
+    assert.equal(other.composer.state.draft, "Unrelated unsent draft");
+    h.startChatWithDraft("Fork the integration bot for me.");
+    const action = h.visibleConversation();
+    assert.equal(action.state.claudeCodeRoute, "standard");
+    assert.equal(action.composer.state.draft, "Fork the integration bot for me.");
+    action.newChat();
+    assert.equal(action.composer.state.draft, "Unrelated unsent draft");
+  } finally {
+    await h.close();
+  }
+});
+
+test("a draft typed after a generated prompt is sent is an ordinary draft", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    session,
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.sendInStartedChat(session, "Compare the results", [], { regular: true });
+    await settle(
+      () => h.requests.includes("/api/turn") && h.visibleConversation().state.agent?.state.isStreaming === false,
+    );
+    assert.ok(h.requests.includes("/api/turn"));
+    const conversation = h.visibleConversation();
+    const input = conversation.state.host?.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(input);
+    input.value = "My own follow-up";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    window.dispatchEvent(new window.Event("pagehide"));
+    const drafts = JSON.parse(localStorage.getItem("web-ui:drafts") ?? "[]") as Array<
+      [string, string, unknown, unknown]
+    >;
+    const draft = drafts.find(([thread]) => thread === conversation.state.threadRef);
+    assert.equal(draft?.[1], "My own follow-up");
+    assert.equal(draft?.[3] === true, false);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a generated prompt edited during runtime setup is left unsent", async () => {
+  let runtimeStalled = false;
+  const configured = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({ user: "tester", personalScope: "personal:tester", org: "test", claudeCodeChat: true });
+      if (path.startsWith("/api/runtime-config"))
+        return runtimeStalled ? configured.promise.then((response) => response.clone()) : Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    runtimeStalled = true;
+    window.dispatchEvent(new Event("model-account-changed"));
+    const pending = h.promptNewRegularChat("Compare the results");
+    await settle(() => h.visibleConversation().composer.state.draft === "Compare the results");
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.composer.state.draft, "Compare the results");
+    conversation.composer.state.draft = "Review this edit before sending";
+    configured.resolve(Response.json(runtimeConfig));
+    await pending;
+    assert.equal(conversation.composer.state.draft, "Review this edit before sending");
+    assert.equal(h.requests.includes("/api/turn"), false);
+  } finally {
+    configured.resolve(Response.json(runtimeConfig));
+    await h.close();
+  }
+});
+
+test("a started Claude Code chat sends while regular runtime configuration is loading", async () => {
+  let runtimeStalled = false;
+  const stalled = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/runtime-config"))
+        return runtimeStalled ? stalled.promise : Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") return Response.json({ status: "queued" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    runtimeStalled = true;
+    window.dispatchEvent(new Event("model-account-changed"));
+    const sending = h.sendInStartedChat({ ...SESSION, type: "dm", createdAt: Date.now() }, "hello");
+    await settle(() => h.requests.includes("/api/turn"));
+    assert.ok(h.requests.includes("/api/turn"));
+    await sending;
+  } finally {
+    stalled.resolve(Response.json(runtimeConfig));
+    await h.close();
+  }
+});
+
+test("a newly saved to-do chat sends through the regular agent", async () => {
+  let regular = false;
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now() };
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    session,
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/runtime-config")) return Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") {
+        regular = (JSON.parse(String(init?.body)) as { regularChat?: boolean }).regularChat === true;
+        return Response.json({ status: "silent" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.sendInStartedChat(session, "Open the referenced resource", [], { regular: true });
+    await settle(() => regular);
+    assert.equal(regular, true, JSON.stringify(h.requests));
+  } finally {
+    await h.close();
+  }
+});
+
+test("a direct agent prompt waits for the owner route", async () => {
+  const ownerRoute = Promise.withResolvers<Response>();
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/turn?")) return ownerRoute.promise.then((response) => response.clone());
+      if (path === "/api/turn") return Response.json({ status: "silent" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    conversation.newChat();
+    const send = conversation.state.agent?.prompt("hello");
+    assert.ok(send);
+    await settle(() => h.requests.some((path) => path.startsWith("/api/turn?")));
+    assert.ok(!h.requests.includes("/api/turn"));
+    ownerRoute.resolve(Response.json({ model: "claude-code" }));
+    await send;
+    assert.ok(h.requests.includes("/api/turn"), JSON.stringify(h.requests));
+  } finally {
+    ownerRoute.resolve(Response.json({ model: "claude-code" }));
+    await h.close();
+  }
+});
+
+test("a saved Claude Code chat remains pinned when its profile is disabled", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "unavailable" as const };
+  const h = await harness({
+    path: "/",
+    listSessions: [session],
+    session,
+    approvals: () => [{ requestId: "approval-1", command: "Review input" }],
+    api(path) {
+      if (path === "/me") return Response.json({ user: "tester", personalScope: "personal:tester", org: "test" });
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.openSession(session);
+    const host = h.visibleConversation().state.host;
+    await settle(() => host?.textContent?.includes("Claude Code is unavailable") === true);
+    assert.match(host?.textContent ?? "", /Claude Code is unavailable/);
+    assert.equal(host?.querySelector("textarea"), null);
+    const card = () => host?.querySelector('[aria-label="Approval"]');
+    await settle(() => !!card());
+    assert.match(card()?.textContent ?? "", /Review input/);
+    assert.deepEqual(
+      [...(card()?.querySelectorAll("button") ?? [])].map((button) => button.textContent?.trim()),
+      ["Decline"],
+    );
+    assert.ok(!h.requests.some((path) => path.startsWith("/api/turn?")));
+  } finally {
+    await h.close();
+  }
+});
+
+test("a refreshed transcript switches the open composer to the regular route after sharing", async () => {
+  const session = { ...SESSION, type: "dm" as const, createdAt: Date.now(), claudeCodeRoute: "claude-code" as const };
+  const h = await harness({ path: "/", listSessions: [session], session });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    await h.openSession(session);
+    const conversation = h.visibleConversation();
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    const { claudeCodeRoute: _route, ...shared } = session;
+    await conversation.applyTranscript(
+      session,
+      { session: { ...shared, type: "group", scopeId: `group:${session.threadRef}` }, items: [] },
+      null,
+      conversation.transcriptAnchor(),
+    );
+    assert.equal(conversation.state.claudeCodeRoute, "standard");
+    assert.notEqual(conversation.composer.currentModelOption()?.model.id, "claude-code");
+  } finally {
+    await h.close();
+  }
+});
+
+test("Fire and Forget shows and sends the regular model in an owner chat", async () => {
+  let stallRegular = false;
+  const waiting = Promise.withResolvers<Response>();
+  let sent: { model?: string; fireAndForget?: boolean } | undefined;
+  const h = await harness({
+    path: "/",
+    listSessions: [],
+    api(path, init) {
+      if (path === "/me")
+        return Response.json({
+          user: "tester",
+          personalScope: "personal:tester",
+          org: "test",
+          claudeCodeChat: true,
+        });
+      if (path.startsWith("/api/runtime-config")) return stallRegular ? waiting.promise : Response.json(runtimeConfig);
+      if (path.startsWith("/api/turn?")) return Response.json({ model: "claude-code" });
+      if (path === "/api/turn") {
+        sent = JSON.parse(String(init?.body));
+        return Response.json({ status: "queued", runId: "fire-1" });
+      }
+      return undefined;
+    },
+  });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    stallRegular = true;
+    window.dispatchEvent(new Event("model-account-changed"));
+    const threadRef = conversation.newChat();
+    conversation.armFireAndForget();
+    assert.equal(conversation.state.fireAndForget, true);
+    waiting.resolve(Response.json(runtimeConfig));
+    await settle(
+      () => conversation.state.threadRef === threadRef && conversation.state.claudeCodeRoute === "claude-code",
+    );
+    assert.equal(conversation.state.sessionId, null);
+    assert.equal(conversation.state.claudeCodeRoute, "claude-code");
+    assert.equal(conversation.state.fireAndForget, true);
+    assert.notEqual(conversation.composer.currentModelOption()?.model.id, "claude-code");
+    await settle(
+      () => conversation.state.host?.querySelector(".send-btn")?.getAttribute("aria-label") === "Fire and forget",
+    );
+    const host = conversation.state.host!;
+    assert.doesNotMatch(host.querySelector(".composer-left")?.textContent ?? "", /Claude Code/);
+    const input = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    input.value = "fire this";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle(() => !!sent);
+    assert.equal(sent?.fireAndForget, true);
+    assert.ok(sent?.model);
+    assert.notEqual(sent?.model, "claude-code");
+  } finally {
+    waiting.resolve(Response.json(runtimeConfig));
+    await h.close();
+  }
+});

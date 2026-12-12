@@ -3,13 +3,15 @@ import type { TurnResult } from "../types.ts";
 import type { Run, RunDeliveryState, RunPriority, RunStop } from "./run-store.ts";
 
 export function rowToRun(r: Record<string, unknown>): Run {
-  const request = JSON.parse(r.request as string) as OrchestratorInput;
+  const request = JSON.parse(r.request as string) as OrchestratorInput & { claudeCodeReplySaved?: true };
   return {
     id: r.id as string,
     tenantId: String(r.tenant_id),
     sessionId: r.session_id as string,
     status: r.status as Run["status"],
     request,
+    executionClass: r.execution_class as Run["executionClass"],
+    ...(request.claudeCodeReplySaved === true ? { claudeCodeReplySaved: true as const } : {}),
     result: r.result != null ? (JSON.parse(r.result as string) as TurnResult) : null,
     deliveryState: r.delivery_state != null ? (JSON.parse(r.delivery_state as string) as RunDeliveryState) : null,
     turnUserSeq: r.turn_user_seq != null ? Number(r.turn_user_seq) : null,
@@ -31,11 +33,4 @@ export function rowToRun(r: Record<string, unknown>): Run {
   };
 }
 
-export const parked = (run: string) => `(${run}.claim_priority > 0 AND ${run}.last_stop::jsonb->>'kind' = 'parked')`;
-
-export const turnOrder = (run: string) => `(CASE WHEN ${run}.claim_priority <> 0 THEN 1
-    WHEN EXISTS (
-      SELECT 1 FROM runs ahead WHERE ahead.tenant_id=${run}.tenant_id AND ahead.session_id=${run}.session_id AND ahead.status='pending'
-        AND ahead.claim_priority > 0 AND ${parked("ahead")} IS NOT TRUE
-        AND (ahead.created_at, ahead.seq) < (${run}.created_at, ${run}.seq)
-    ) THEN 1 ELSE 0 END), ${run}.created_at, ${run}.seq`;
+export const turnOrder = (run: string) => `(SELECT rank FROM qm_run_order_rank(${run})), ${run}.created_at, ${run}.seq`;

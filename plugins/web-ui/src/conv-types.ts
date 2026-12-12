@@ -1,3 +1,4 @@
+import type { CoreAttachment } from "./core-bridge.ts";
 import type { AssistantSidebarContext } from "./assistant-sidebar";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { TemplateResult, nothing } from "lit";
@@ -10,6 +11,7 @@ import type {
   QueuedRun,
   TurnOptions,
   TurnRuntime,
+  TranscriptPage,
   itemsToMessages,
 } from "./core-bridge";
 import type { EffortLevel, ModelOption } from "./model-options";
@@ -49,6 +51,7 @@ interface ChatState {
   normalStreamFn: Agent["streamFn"] | null;
   host: HTMLElement | null;
   threadRef: string | null;
+  claudeCodeRoute: "checking" | "claude-code" | "unavailable" | "standard";
   ephemeral: boolean;
   fireAndForget: boolean;
   sessionId: string | null;
@@ -81,10 +84,12 @@ export interface ChatSurface {
   stopLiveRun(): Promise<void>;
   isStopping(): boolean;
   currentTurnOptions(): TurnOptions;
+  refreshClaudeCodeRoute(force?: boolean, recoverConflict?: boolean): Promise<void>;
   turnRuntime(): TurnRuntime | null;
   newChat(context?: { scopeId: string; name: string | null }, threadRef?: string): string;
   newTemporaryChat(): string;
   armFireAndForget(): void;
+  useRegularChat(options?: { carryDraft?: boolean }): void;
   teardown(): void;
   resetChatState(): void;
   mountContinuable(
@@ -93,7 +98,7 @@ export interface ChatSurface {
     scopeId: string | null,
     messages: ReturnType<typeof itemsToMessages>,
     contextName?: string | null,
-    session?: CoreSession,
+    session?: TranscriptPage["session"],
     inheritedMessages?: ReturnType<typeof itemsToMessages>,
   ): void;
   mountReadOnly(
@@ -151,12 +156,15 @@ interface ComposerState {
 export type SteeringRun = QueuedRun & { attachments?: Attachment[] };
 
 export interface ComposerSurface {
+  restoreQueuedSend(texts: string[], attachments: CoreAttachment[], reason: string, routeChanged: boolean): boolean;
+  loadRecoveredAttachments(attachments: CoreAttachment[]): void;
   composerApprovalPanel(
     approvals: PendingApproval[],
     resolve?: (decision: ApprovalDecision) => void | Promise<void>,
-    docked?: boolean,
+    mode?: "docked" | "decline-only",
   ): TemplateResult;
   submit(instruction?: string): Promise<void>;
+  stageGeneratedDraft(text: string): void;
   restageAttachments(attachments: Attachment[], note: string): void;
   state: ComposerState;
   composerForm(agent: Agent, header?: TemplateResult | typeof nothing): TemplateResult;
@@ -164,7 +172,7 @@ export interface ComposerSurface {
   waitingSteers(agent: Agent): SteeringRun[];
   queuedRunsFor(threadRef: string | null): QueuedRun[];
   setQueuedRuns(threadRef: string, runs: QueuedRun[]): void;
-  resetComposer(): void;
+  resetComposer(restoreGenerated?: boolean): void;
   focusComposerEnd(): void;
   canFireAndForget(): boolean;
   fillSuggestedPrompt(prompt: string, agent: Agent): void;

@@ -1,3 +1,4 @@
+import { createClaudeCodeRouteController } from "./claude-code-route";
 import { sideChatExcerpt } from "./side-chat-excerpt";
 import { createSideChatController } from "./side-chat";
 import { createReadOnlySession } from "./readonly-session";
@@ -232,7 +233,17 @@ import {
 } from "./goal-strip";
 import { ackKey, subagentRows, subagentSummary, visibleSubagents, type SubagentRow } from "./subagent-activity";
 import { createSwarmStrip } from "./swarm-strip.ts";
-import { newChatDraftKey, saveDraft, storedDraft } from "./drafts";
+import {
+  isGeneratedDraft,
+  isRegularDraft,
+  markRegularDraft,
+  queuedRecoveryIds,
+  updateQueuedRecovery,
+  newChatDraftKey,
+  saveDraft,
+  storedDraft,
+  storedDraftAttachments,
+} from "./drafts";
 import { ephemeralEmptyTpl, ephemeralTopbarTpl } from "./ephemeral-chat";
 import { fireAndForgetHint } from "./fire-and-forget";
 import { createForkOriginController, forkOriginView } from "./fork-origin";
@@ -331,6 +342,7 @@ export function createChatSurface(
     agent: null as Agent | null,
     host: null as HTMLElement | null,
     threadRef: null as string | null,
+    claudeCodeRoute: "standard" as "checking" | "claude-code" | "unavailable" | "standard",
     ephemeral: false,
     fireAndForget: false,
     sessionId: null as string | null,
@@ -361,6 +373,9 @@ export function createChatSurface(
     groupLayout: false,
     assistantSpeakerLabel: "",
   };
+
+  const claudeRoute = createClaudeCodeRouteController(ctx, chatState, drawActiveChat);
+  const { refreshClaudeCodeRoute, useRegularChat } = claudeRoute;
 
   const inlineSteers = new Map<number, { message: AgentMessage; index: number }>();
   let continuedSpeakerRows = new Set<AgentMessage>();
@@ -594,8 +609,12 @@ export function createChatSurface(
     if (ctx.ownsUrl) appState.currentView = "chats";
     renderSidebarTop();
     const user = appState.me?.user ?? "anon";
-    const carried = storedDraft(newChatDraftKey(user));
-    if (carried) saveDraft(threadRef, carried);
+    const carriedKey = newChatDraftKey(user);
+    const carried = storedDraft(carriedKey);
+    if (carried) {
+      saveDraft(threadRef, carried);
+      if (isRegularDraft(carriedKey)) markRegularDraft(threadRef);
+    }
     ctx.composer.resetComposer();
     forkOriginController.reset();
     mountContinuable(threadRef, null, context?.scopeId ?? null, [], context?.name ?? null);
@@ -693,7 +712,7 @@ export function createChatSurface(
     scopeId: string | null,
     messages: ReturnType<typeof itemsToMessages>,
     contextName: string | null = null,
-    session?: CoreSession,
+    session?: TranscriptPage["session"],
     inheritedMessages: ReturnType<typeof itemsToMessages> = [],
     ephemeral = false,
   ): void {
@@ -704,7 +723,8 @@ export function createChatSurface(
     preserveOutgoingWorkingDot(threadRef);
     dropAbandonedNewChat(threadRef);
     detachActiveChat();
-    ctx.composer.resetComposer();
+    const restoredGeneratedDraft = !ephemeral && isGeneratedDraft(threadRef);
+    ctx.composer.resetComposer(restoredGeneratedDraft);
     forkOriginController.reset();
     chatState.ephemeral = ephemeral;
     chatState.fireAndForget = false;
@@ -713,6 +733,7 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
+    const checkClaudeRoute = claudeRoute.mount(threadRef, scopeId, ephemeral, session);
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
     chatState.inheritedLoaded = !session?.forkedFrom;
@@ -721,6 +742,10 @@ export function createChatSurface(
     chatState.rememberedScopeId = ephemeral ? null : scopeId;
     chatState.rememberedContextName = ephemeral ? null : contextName;
     ctx.composer.state.draft = ephemeral ? "" : storedDraft(threadRef);
+    if (!ephemeral) ctx.composer.loadRecoveredAttachments(storedDraftAttachments(threadRef));
+    if (restoredGeneratedDraft && !ctx.composer.state.draft)
+      ctx.composer.state.error =
+        "This generated prompt could not be saved because browser storage was full. Open the original action to generate it again.";
     syncLocation();
     chatState.transcriptAnchorSeq = null;
     chatState.earlierCount = 0;
@@ -744,6 +769,17 @@ export function createChatSurface(
       convertToLlm: () => [],
     });
     chatState.agent = agent;
+    const prompt = agent.prompt.bind(agent) as Agent["prompt"];
+    agent.prompt = async (input: string | AgentMessage | AgentMessage[], images?: Parameters<Agent["prompt"]>[1]) => {
+      if (chatState.claudeCodeRoute === "checking") await refreshClaudeCodeRoute();
+      if (agent !== chatState.agent) return;
+      if (!ctx.composer.currentModelOption() && chatState.claudeCodeRoute === "standard")
+        await ctx.composer.refreshRuntimeSelection(scopeId, agent);
+      if (agent !== chatState.agent) return;
+      if (typeof input === "string") await prompt(input, images);
+      else await prompt(input);
+    };
+    if (checkClaudeRoute) void refreshClaudeCodeRoute();
     clearLiveWork();
     resetBackgroundPanel();
     chatState.resolvingApprovals.clear();
@@ -761,8 +797,14 @@ export function createChatSurface(
     void ctx.composer.refreshRuntimeSelection(scopeId, agent);
 
     let titlePollStarted = false;
+    let routeConfirmedAfterFirstTurn =
+      (!checkClaudeRoute && chatState.claudeCodeRoute !== "claude-code") || messages.length > 0;
     bindAgentLifecycle(agent, threadRef, normalStreamFn, onWork, {
       onEvent: (e) => {
+        if (!routeConfirmedAfterFirstTurn && e.type === "agent_end" && agent === chatState.agent) {
+          routeConfirmedAfterFirstTurn = true;
+          void refreshClaudeCodeRoute(true);
+        }
         if (!titlePollStarted && agent.state.isStreaming) {
           titlePollStarted = true;
           const row = sessionsState.list.find((r) => r.threadRef === threadRef);
@@ -800,12 +842,15 @@ export function createChatSurface(
     const selected = ctx.composer.currentModelOption();
     if (!selected) throw new Error("No model is available");
     const target = {
+      recoverRouteConflict:
+        !!appState.me?.claudeCodeOwner && (!chatState.scopeId || chatState.scopeId === appState.me.personalScope),
       scopeId: chatState.scopeId,
       channelName: chatState.contextName,
+      ...(claudeRoute.regular ? { regularChat: true } : {}),
       ...(chatState.ephemeral ? { ephemeral: true } : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };
-    if (ctx.composer.followsDefault()) return target;
+    if (selected.model.id === "claude-code" || ctx.composer.followsDefault()) return target;
     return {
       effortLevel: ctx.composer.state.effortLevel,
       fastMode: ctx.composer.state.fastMode,
@@ -1080,6 +1125,7 @@ export function createChatSurface(
 
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
+    if (page.session) claudeRoute.observeSession(agent, page.session);
     chatState.pins = page.pins ?? [];
     chatState.goal = page.goal ?? null;
     if (page.runtime) chatState.turnRuntime = page.runtime;
@@ -1195,6 +1241,41 @@ export function createChatSurface(
     };
   }
 
+  function trackedQueueIds(threadRef: string): string[] {
+    const stored = chatState.ephemeral ? [] : queuedRecoveryIds(threadRef);
+    if (!stored.length && !appState.me?.claudeCodeOwner && chatState.claudeCodeRoute === "standard") return [];
+    return [...new Set([...stored, ...ctx.composer.queuedRunsFor(threadRef).map((run) => run.runId)])];
+  }
+
+  function reconcileQueuedRuns(
+    agent: Agent,
+    threadRef: string,
+    active: Awaited<ReturnType<typeof activeRunForThread>>,
+  ): void {
+    if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
+    const tracked = new Set(trackedQueueIds(threadRef));
+    const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
+    const saved =
+      !recovered.length ||
+      ctx.composer.restoreQueuedSend(
+        recovered.map((run) => run.text),
+        recovered.flatMap((run) => run.attachments ?? []),
+        [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
+        recovered.some((run) => run.routeChanged),
+      );
+    const unsaved = new Set(saved ? [] : recovered.map(({ id }) => id));
+    if (
+      !chatState.ephemeral &&
+      (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")
+    )
+      updateQueuedRecovery(
+        threadRef,
+        active.queued.map((run) => run.runId),
+        active.recovery?.settled.filter((id) => !unsaved.has(id)),
+      );
+    ctx.composer.setQueuedRuns(threadRef, active.queued);
+  }
+
   async function followNextQueuedRun(
     agent: Agent,
     threadRef: string,
@@ -1203,14 +1284,15 @@ export function createChatSurface(
   ): Promise<void> {
     let active: Awaited<ReturnType<typeof activeRunForThread>>;
     try {
-      active = await activeRunForThread(threadRef);
+      active = await activeRunForThread(threadRef, trackedQueueIds(threadRef));
     } catch (error) {
       reportHandledError("web:reattach_active_run", error);
       return;
     }
     if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     const next = ctx.composer.queuedRunsFor(threadRef).find((r) => r.runId === active.runId);
-    ctx.composer.setQueuedRuns(threadRef, active.queued);
+    reconcileQueuedRuns(agent, threadRef, active);
+    if (agent !== chatState.agent || threadRef !== chatState.threadRef || agent.state.isStreaming) return;
     if (!active.runId || !active.run || runIsTerminal(active.run)) return drawActiveChat(agent);
     const recorded = (agent.state.messages.at(-1) as { role?: string } | undefined)?.role === "user";
     if (active.run.input) agent.state.messages = continuableMessages(agent.state.messages, active.run.input).messages;
@@ -1236,10 +1318,9 @@ export function createChatSurface(
     runningSince?: number,
     workingRun?: string,
   ): Promise<boolean> {
-    const lookup = activeRunForThread(threadRef).then(
+    const lookup = activeRunForThread(threadRef, trackedQueueIds(threadRef)).then(
       (activeRun) => {
-        if (agent === chatState.agent && threadRef === chatState.threadRef)
-          ctx.composer.setQueuedRuns(threadRef, activeRun.queued);
+        reconcileQueuedRuns(agent, threadRef, activeRun);
         return activeRun.runId && activeRun.run && !runIsTerminal(activeRun.run)
           ? { runId: activeRun.runId, run: activeRun.run }
           : null;
@@ -3979,6 +4060,8 @@ export function createChatSurface(
     stopLiveRun,
     isStopping: () => runSlot.stopGeneration === runSlot.generation,
     currentTurnOptions,
+    refreshClaudeCodeRoute,
+    useRegularChat,
     turnRuntime,
     newChat,
     newTemporaryChat,

@@ -2,7 +2,8 @@ import { bootTenant, tenancyBooted } from "../../tenants/boot.ts";
 import { analyticsHookConfig } from "../../../plugins/chassis/src/analytics-config.ts";
 import { browserErrorConfig } from "../../../plugins/chassis/src/browser-error-config.ts";
 import { parseSuggestedActivities, type SuggestedActivity } from "../../../plugins/chassis/src/suggested-activities.ts";
-import { orgId } from "../../config.ts";
+import { clientSurfaceOf } from "../../../plugins/chassis/src/client-surface.ts";
+import { claudeCodeForTenant, orgId } from "../../config.ts";
 import { starterActivities } from "../../suggestions/company-seeds.ts";
 import { resolveBranding } from "../../resolution/branding.ts";
 import { swallowAs } from "../../util/errors.ts";
@@ -15,7 +16,7 @@ import { adminPermissions } from "./admin/scope-config.ts";
 import { inboxPreviewEnabled } from "./loops.ts";
 import { webNotificationsOn } from "../../notifications/reply-notifications.ts";
 import { personalScope } from "../../types.ts";
-import { personIds } from "../../directory/person.ts";
+import { personIds, samePerson } from "../../directory/person.ts";
 
 export interface WebMeConfig {
   analytics?: { module: string; options?: unknown };
@@ -69,6 +70,18 @@ async function me(ctx: ApiCtx): Promise<void> {
         .catch(swallowAs("web: /me web message history", true)),
     ],
   );
+  const claudeCodeOwner = !actor.imp && samePerson(claudeCodeForTenant(tenantOf(ctx).id)?.owner, user);
+  const claudeCode = claudeCodeOwner && clientSurfaceOf(ctx.req.headers) === "browser";
+  const modelAuthConnected = auth.connections.some(
+    (connection) => !auth.account || auth.account === "personal" || auth.account === connection.provider,
+  );
+  const hasPinnedChat =
+    !actor.imp &&
+    !claudeCodeOwner &&
+    auth.individualModelAuth &&
+    !modelAuthConnected &&
+    (await deps.sessions.hasPinnedClaudeCodeChat(tenantOf(ctx), personalScope(user)));
+
   const slackConnected = Boolean(slackInstalled);
   const generated = Boolean(deps.suggestedActivities);
   return sendJson(res, 200, {
@@ -84,10 +97,10 @@ async function me(ctx: ApiCtx): Promise<void> {
     slackAppIconUrl: slack.appIconUrl,
     ...(slackConnected ? { slackConnected: true } : {}),
     chatSurfaces: app.chatSurfaces(),
+    ...(claudeCodeOwner || hasPinnedChat ? { claudeCodeOwner: true } : {}),
+    ...(claudeCode ? { claudeCodeChat: true } : {}),
     individualModelAuth: auth.individualModelAuth,
-    modelAuthConnected: auth.connections.some(
-      (c) => !auth.account || auth.account === "personal" || auth.account === c.provider,
-    ),
+    modelAuthConnected,
     impersonatedBy: actor.imp ?? null,
     displayName: actor.n?.trim() || null,
     hasSentWebMessage,

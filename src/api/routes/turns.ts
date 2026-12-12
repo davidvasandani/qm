@@ -1,12 +1,14 @@
+import { isUuid } from "../../../plugins/chassis/src/uuid.ts";
 import { fromJSONSchema, z, ZodObject } from "zod";
 import type { ClientToolDeclaration, SurfaceBriefing, TurnRequest } from "../../types.ts";
 import { promptText } from "../../util/text.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../../model/claude-code-cli.ts";
 import { samePerson } from "../../directory/person.ts";
 import { isTerminal } from "../../runs/run-store.ts";
 import { sendJson } from "../http.ts";
 import { isObj } from "./shared.ts";
 import { isClientSurface, SURFACE_BRIEFING_STATE_MAX } from "../../../plugins/chassis/src/client-surface.ts";
-import { type ApiCtx, type Route } from "./route.ts";
+import { tenantOf, usesBrowserSession, type ApiCtx, type Route } from "./route.ts";
 
 function renderSurfaceBriefing(surface: SurfaceBriefing): string {
   return [
@@ -113,6 +115,7 @@ function sanitizedTurnRequest(body: TurnRequest): { request: TurnRequest } | { e
     cronScript: _cronScript,
     infrequentCron: _infrequentCron,
     redeliveryKey: _redeliveryKey,
+    claudeCodeFallbackModel: _claudeCodeFallbackModel,
     ...safeBody
   } = body;
   if (typeof safeBody.idempotencyKey === "string" && safeBody.idempotencyKey.startsWith("slack:"))
@@ -147,15 +150,31 @@ function sanitizedTurnRequest(body: TurnRequest): { request: TurnRequest } | { e
   };
 }
 
-export async function postTurn(ctx: ApiCtx): Promise<void> {
+export async function postTurn(ctx: ApiCtx, ownerClaudeCode = false): Promise<void> {
   const { res, app, url, body } = ctx;
   if (!isTurnRequest(body)) {
     return sendJson(res, 400, { error: "bad_request", message: "expected a TurnRequest" });
   }
+  if (isClaudeCodeModel(body.model) && !ownerClaudeCode)
+    return sendJson(res, 403, {
+      error: "forbidden",
+      message: "Claude Code is reserved for the owner’s personal web chat.",
+    });
   const wantAsync = url.searchParams.get("async") === "1" || body.async === true;
   const sanitized = sanitizedTurnRequest(body);
   if ("error" in sanitized) return sendJson(res, 400, { error: "bad_request", message: sanitized.error });
-  const result = await app.turn({ ...sanitized.request, async: wantAsync });
+  const result = await app.turn(
+    {
+      ...sanitized.request,
+      ...(ownerClaudeCode &&
+      body.model === AUTOMATIC_CLAUDE_CODE_MODEL &&
+      typeof body.claudeCodeFallbackModel === "string"
+        ? { claudeCodeFallbackModel: body.claudeCodeFallbackModel }
+        : {}),
+      async: wantAsync,
+    },
+    ownerClaudeCode ? { ownerClaudeCode } : undefined,
+  );
   if (result.status === "queued") return sendJson(res, 202, result);
   const status = result.status === "refused" ? 403 : 200;
   return sendJson(res, status, result);
@@ -186,7 +205,7 @@ async function postRunDeliveryState(ctx: ApiCtx): Promise<void> {
   return sendJson(res, 200, { ok: true });
 }
 
-export async function postRunSignal(ctx: ApiCtx): Promise<void> {
+export async function postRunSignal(ctx: ApiCtx, clientSurface?: TurnRequest["clientSurface"]): Promise<void> {
   const { res, app, body, actor } = ctx;
   const id = ctx.params.id!;
   const kind = isObj(body) && typeof body.kind === "string" ? body.kind : "";
@@ -231,6 +250,7 @@ export async function postRunSignal(ctx: ApiCtx): Promise<void> {
       ...(remark ? { remark } : {}),
     },
     actor?.p,
+    clientSurface,
   );
   if (outcome.accepted) return sendJson(res, 200, outcome);
   if (outcome.reason === "not_found") return sendJson(res, 404, { error: "not_found" });
@@ -257,10 +277,20 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   const { res, app, url, actor } = ctx;
   const threadRef = url.searchParams.get("threadRef") ?? "";
   if (!threadRef) return sendJson(res, 400, { error: "bad_request", message: "threadRef required" });
+  const ids = [...new Set(url.searchParams.getAll("recover").filter(isUuid))].slice(0, 120);
+  const recovery =
+    ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
+      ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids)
+      : undefined;
+  if (url.searchParams.get("recoverOnly") === "1") return sendJson(res, 200, { recovery });
   const active = await app.activeRunForThread(threadRef, actor?.p);
   const run = active && (await app.getRun(active.runId, actor?.p));
   const live = active && run && !isTerminal(run.status) ? { runId: active.runId, run } : { runId: null, run: null };
-  return sendJson(res, 200, { ...live, ...(active?.queued ? { queued: active.queued } : {}) });
+  return sendJson(res, 200, {
+    ...live,
+    ...(active?.queued ? { queued: active.queued } : {}),
+    ...(recovery ? { recovery } : {}),
+  });
 }
 
 async function patchQueuedRun(ctx: ApiCtx): Promise<void> {

@@ -52,6 +52,7 @@ export function pageAnchor(page: TranscriptPage): number | null {
 export function transcriptChanged(cached: TranscriptPage, fresh: TranscriptPage): boolean {
   const seen = new Set(cached.items.map((item) => item.seq));
   if (fresh.items.some((item) => !seen.has(item.seq))) return true;
-  const extras = (page: TranscriptPage) => JSON.stringify([page.pins ?? [], page.goal ?? null, page.runtime ?? null]);
+  const extras = (page: TranscriptPage) =>
+    JSON.stringify([page.pins ?? [], page.goal ?? null, page.runtime ?? null, page.session?.claudeCodeRoute ?? null]);
   return extras(cached) !== extras(fresh);
 }

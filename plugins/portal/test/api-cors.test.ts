@@ -92,6 +92,17 @@ test("an allowlisted origin can POST a turn with the session cookie, and can rea
   assert.equal(hit.cookie, cookie);
 });
 
+test("an allowlisted origin can look up the turn route with its session", async () => {
+  const cookie = sessionCookie("U1");
+  const path = "/api/turn?threadRef=web%3AU1%3Adefault";
+  const response = await fetch(`${base}${path}`, { headers: { cookie, origin: EMBEDDER } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), EMBEDDER);
+  const hit = (await response.json()) as CoreHit;
+  assert.equal(hit.url, path);
+  assert.equal(hit.cookie, cookie);
+});
+
 test("Vary: Origin is sent on chat routes whatever the origin", async () => {
   for (const origin of [EMBEDDER, PUBLIC, STRANGER]) {
     const r = await fetch(`${base}/api/sessions/s1`, { headers: { cookie: sessionCookie("U1"), origin } });

@@ -1,3 +1,5 @@
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
+import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
 import { randomUUID } from "node:crypto";
 import { createPgPool } from "../persistence/pg-pool.ts";
@@ -9,8 +11,8 @@ import { countedClaims, isTerminal, runPriority, stopErrorCode, withTraceCarrier
 import { createRunWatch, NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
 import { createRunReturns } from "./run-returns.ts";
 import { createRunReads } from "./run-reads.ts";
-import { parked, rowToRun, turnOrder } from "./run-rows.ts";
-import { claimRows, claimThenBind, claimThenLoad, type ClaimedRow } from "../tenants/claim.ts";
+import { rowToRun } from "./run-rows.ts";
+import { claimRows, claimThenBind, claimThenLoad, inTenant, type ClaimedRow } from "../tenants/claim.ts";
 
 export interface PostgresRuntime {
   runs: RunStore;
@@ -21,26 +23,23 @@ function isUniqueViolation(err: unknown): boolean {
   return isObj(err) && err.code === "23505";
 }
 
-const before = (a: string, b: string) => `(CASE
-    WHEN ${parked(a)} IS NOT TRUE AND ${parked(b)} IS NOT TRUE
-      THEN (${a}.created_at, ${a}.seq) < (${b}.created_at, ${b}.seq)
-    ELSE (${turnOrder(a)}) < (${turnOrder(b)}) END)`;
+function executionClassFor(model: string | null | undefined, declined = false): Run["executionClass"] {
+  if (!isClaudeCodeModel(model ?? undefined)) return "regular";
+  return declined ? "claude-code-decline" : "claude-code";
+}
 
-const claimable = (
-  now: string,
-  behindRunning = false,
-) => `candidate.status='pending' AND candidate.retry_after <= ${now}
-  AND NOT EXISTS (
-    SELECT 1 FROM runs sibling WHERE sibling.tenant_id=candidate.tenant_id AND sibling.session_id=candidate.session_id
-      AND (${behindRunning ? "false" : "sibling.status='running'"} OR (sibling.status='pending'
-        AND (sibling.retry_after > ${now} OR ${before("sibling", "candidate")})))
-    OFFSET 0
-  )`;
+const claimable = (now: string, behindRunning = false) =>
+  `candidate.status='pending' AND candidate.retry_after <= ${now}
+   AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, ${now}, ${behindRunning}))`;
 
 const FENCE_HOLD_MS = 600_000;
 
-export function createPostgresRunStore(connectionString: string, opts?: { maxClaims?: number }): PostgresRuntime {
+export function createPostgresRunStore(
+  connectionString: string,
+  opts?: { maxClaims?: number; claudeCodeTenant?: string },
+): PostgresRuntime {
   const maxClaims = opts?.maxClaims ?? Number.POSITIVE_INFINITY;
+  const claudeCodeTenant = opts?.claudeCodeTenant ?? null;
 
   const pg = createPgPool(connectionString);
   const { query: q, close: closePool } = pg;
@@ -49,7 +48,7 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
     const { rows } = await q("SELECT * FROM runs WHERE id = $1", [id]);
     return rows[0] ? rowToRun(rows[0]) : null;
   }
-  const { close: closeWatch, ...watch } = createRunWatch(connectionString, pg, getRun);
+  const { close: closeWatch, ...watch } = createRunWatch(connectionString, pg, getRun, claudeCodeTenant);
   function loaded(claim: () => Promise<ClaimedRow[]>): Promise<Run[]> {
     return claimThenLoad(claim, async (ids) =>
       (await q("SELECT * FROM runs WHERE id = ANY($1)", [ids])).rows.map(rowToRun),
@@ -112,12 +111,14 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         `WITH picked AS (
            SELECT candidate.id FROM runs candidate WHERE ${claimable("$3")}
              AND ($4::text IS NULL OR candidate.id=$4)
+             AND CASE WHEN candidate.execution_class = 'claude-code'
+               THEN candidate.tenant_id=$6::uuid AND qm_try_claude_code_slot(candidate.tenant_id) ELSE true END
            ORDER BY candidate.claim_priority ASC, candidate.created_at ASC, candidate.seq ASC FOR UPDATE SKIP LOCKED LIMIT $5
          )
          UPDATE runs SET status='running', lease_token=gen_random_uuid()::text, lease_expires_at=$1, worker_id=$2,
            attempts=attempts+1, started_at=COALESCE(started_at,$3)
          FROM picked WHERE runs.id = picked.id RETURNING runs.*`,
-        [now + ttlMs, workerId, now, target.runId ?? null, target.limit ?? 1],
+        [now + ttlMs, workerId, now, target.runId ?? null, target.limit ?? 1, claudeCodeTenant],
       );
       return rows.map(rowToRun);
     } catch (err) {
@@ -138,8 +139,8 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
       const priority = runPriority(request, delegating?.priority ?? null);
       for (;;) {
         const { rows } = await q(
-          `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority)
-           VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7)
+          `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority, execution_class)
+           VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7,$8)
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
            RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`,
           [
@@ -150,6 +151,7 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
             maxAttempts,
             Date.now(),
             priority,
+            executionClassFor(request.model, request.approval?.approved === false),
           ],
         );
         if (rows[0]) return { run: rowToRun(rows[0]), deduped: false };
@@ -160,21 +162,25 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
 
     async claim(workerId, ttlMs, limit = 1) {
       const now = Date.now();
-      const claimed = await claimRows(pg, "claim_runs", [now + ttlMs, workerId, now, limit]).catch((err: unknown) => {
-        if (isUniqueViolation(err)) return [];
-        throw err;
-      });
+      const claimed = await claimRows(pg, "claim_runs", [now + ttlMs, workerId, now, limit, claudeCodeTenant]).catch(
+        (err: unknown) => {
+          if (isUniqueViolation(err)) return [];
+          throw err;
+        },
+      );
       return loaded(async () => claimed);
     },
     claimById: async (runId, workerId, ttlMs) => (await claim(workerId, ttlMs, { runId }))[0] ?? null,
     async personWaiting(createdBefore) {
-      return (await claimRows(pg, "claim_waiting_runs", [createdBefore, Date.now()])).length > 0;
+      return (await claimRows(pg, "claim_waiting_runs", [createdBefore, Date.now(), claudeCodeTenant])).length > 0;
     },
     async personWaitingIn(sessionIds, createdBefore) {
       const { rows } = await q(
         `SELECT DISTINCT candidate.session_id FROM runs candidate WHERE candidate.session_id = ANY($1::text[])
-           AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}`,
-        [sessionIds, createdBefore, Date.now()],
+           AND candidate.claim_priority=0 AND candidate.created_at <= $2 AND ${claimable("$3", true)}
+           AND (candidate.execution_class <> 'claude-code' OR
+             (candidate.tenant_id=$4::uuid AND qm_claude_code_slot_available(candidate.tenant_id, true)))`,
+        [sessionIds, createdBefore, Date.now(), claudeCodeTenant],
       );
       return new Set(rows.map((row) => row.session_id as string));
     },
@@ -185,6 +191,21 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         [Date.now() + ttlMs, runId, leaseToken],
       );
       return rowCount > 0;
+    },
+
+    async withCurrentLease(tenant, runId, leaseToken, work) {
+      return pg.forTenant(tenant).transaction(async (client) => {
+        const {
+          rows: [current],
+        } = await client.query(
+          `SELECT lease_expires_at FROM runs WHERE tenant_id=$1 AND id=$2 AND lease_token=$3
+             AND status='running' FOR SHARE`,
+          [tenant.id, runId, leaseToken],
+        );
+        if (!current || Number(current.lease_expires_at) <= Date.now()) return false;
+        work();
+        return true;
+      });
     },
 
     async releaseLease(runId, leaseToken, stop, retryAfter = 0): Promise<boolean> {
@@ -241,21 +262,21 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
 
     async rehome(tenant, runId, leaseToken, request): Promise<void> {
       await pg.forTenant(tenant).q(
-        `UPDATE runs SET request = (request::jsonb || $4::jsonb)::text
+        `UPDATE runs SET request = CASE WHEN $4::jsonb->'model' = 'null'::jsonb
+           THEN (request::jsonb || $4::jsonb) - 'model'
+           ELSE request::jsonb || $4::jsonb END::text, execution_class = COALESCE($5, execution_class)
          WHERE tenant_id = $1 AND id = $2 AND lease_token = $3 AND status = 'running'`,
-        [tenant.id, runId, leaseToken, pgTextSafe(JSON.stringify(request))],
+        [
+          tenant.id,
+          runId,
+          leaseToken,
+          jsonbStringify(request),
+          request.model === undefined ? null : executionClassFor(request.model),
+        ],
       );
     },
 
-    async rehomeInFlight(tenant, requests): Promise<void> {
-      if (!requests.size) return;
-      await pg.forTenant(tenant).q(
-        `UPDATE runs r SET request = (r.request::jsonb || m.request::jsonb)::text
-           FROM unnest($2::text[], $3::text[]) AS m(thread_ref, request)
-          WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')`,
-        [tenant.id, [...requests.keys()], [...requests.values()].map((request) => pgTextSafe(JSON.stringify(request)))],
-      );
-    },
+    publishTerminal: settle,
 
     onTerminal(listener): void {
       terminalListeners.push(listener);
@@ -321,11 +342,30 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         const reason = tooOld ? "run exceeded max age (reaped)" : "lease expired (reaped)";
         const fenceToken = randomUUID();
         const fenced = await q(
-          "UPDATE runs SET lease_token=$1, lease_expires_at=$5 WHERE id=$2 AND lease_token=$3 AND status='running' AND lease_expires_at <= $4 RETURNING id",
+          "UPDATE runs SET lease_token=$1, lease_expires_at=$5 WHERE id=$2 AND lease_token=$3 AND status='running' AND lease_expires_at <= $4 RETURNING *",
           [fenceToken, run.id, run.leaseToken, now, now + FENCE_HOLD_MS],
         );
         if (!fenced.rows[0]) return;
-        const r = await retire({ ...run, leaseToken: fenceToken }, reason, !tooOld);
+        const fencedRun = rowToRun(fenced.rows[0]);
+        if (fencedRun.claudeCodeReplySaved) {
+          const [saved] = await pg.forTenant(tenant).q(
+            `SELECT session_id, seq, text, body FROM items WHERE tenant_id = $1 AND turn_id = $2
+               AND kind = 'AgentMessage' AND variant IS NULL AND body->>'model' = 'claude-code'
+               ORDER BY seq DESC LIMIT 1`,
+            [tenant.id, fencedRun.id],
+          );
+          if (saved && typeof saved.text === "string") {
+            await runs.complete(fencedRun.id, fenceToken, {
+              status: "ok",
+              sessionId: String(saved.session_id),
+              reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
+              sourceAssistantEntrySeq: Number(saved.seq),
+              ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
+            });
+            return;
+          }
+        }
+        const r = await retire(fencedRun, reason, !tooOld);
         if (!r.applied) return;
         if (r.requeued) requeued++;
         else parked++;
@@ -342,6 +382,16 @@ export function createPostgresRunStore(connectionString: string, opts?: { maxCla
         );
       };
       await claimThenBind(() => claimRows(pg, "claim_expired_runs", [now]), reap);
+      if (opts?.maxAgeMs !== undefined) {
+        const expired = await loaded(() =>
+          claimRows(pg, "expire_unclaimed_claude_code_runs", [now - opts.maxAgeMs!, now]),
+        );
+        const byTenant = Map.groupBy(expired, (run) => run.tenantId);
+        for (const [tenantId, runs] of byTenant)
+          await inTenant(tenantId, async () => {
+            for (const run of runs) settle(run);
+          });
+      }
       return { requeued, parked };
     },
 

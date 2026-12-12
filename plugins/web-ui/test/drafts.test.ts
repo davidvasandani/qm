@@ -1,15 +1,34 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { clearAllDrafts, clearDraft, flushDrafts, newChatDraftKey, saveDraft, storedDraft } from "../src/drafts.ts";
+import {
+  clearAllDrafts,
+  clearDraft,
+  draftFullyPersisted,
+  flushDrafts,
+  isGeneratedDraft,
+  isRegularDraft,
+  markRegularDraft,
+  newChatDraftKey,
+  queuedRecoveryIds,
+  updateQueuedRecovery,
+  saveDraft,
+  storedDraft,
+  storedDraftAttachments,
+} from "../src/drafts.ts";
 
 const store = new Map<string, string>();
+let quota = Infinity;
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => void store.set(k, v),
+  setItem: (k: string, v: string) => {
+    if (v.length > quota) throw new DOMException("Storage is full", "QuotaExceededError");
+    store.set(k, v);
+  },
   removeItem: (k: string) => void store.delete(k),
 };
 
 beforeEach(() => {
+  quota = Infinity;
   clearAllDrafts();
   store.clear();
 });
@@ -81,4 +100,65 @@ test("another writer's storage update wins over a stale cache once flushed", () 
   flushDrafts();
   store.set("web-ui:drafts", JSON.stringify([["web:me:tab2", "other tab"]]));
   assert.equal(storedDraft("web:me:tab2"), "other tab");
+});
+
+test("a generated prompt exceeding browser quota does not prevent ordinary draft persistence", () => {
+  quota = 30_000;
+  const prior = "Earlier generated prompt. ".repeat(750);
+  saveDraft("prior", prior, true);
+  flushDrafts();
+  const generated = "Long action instructions. ".repeat(600);
+  saveDraft("generated", generated, true);
+  saveDraft("ordinary", "ordinary text remains saved");
+  flushDrafts();
+  assert.equal(storedDraft("generated"), generated);
+  const snapshot = store.get("web-ui:drafts")!;
+  assert.match(snapshot, /ordinary text remains saved/);
+  assert.match(snapshot, /Earlier generated prompt/);
+  assert.doesNotMatch(snapshot, /Long action instructions/);
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.equal(storedDraft("generated"), "");
+  assert.equal(isGeneratedDraft("generated"), true);
+  assert.equal(isRegularDraft("generated"), true);
+});
+
+test("empty route markers have their own eviction budget across reloads", () => {
+  for (let i = 0; i < 30; i++) saveDraft(`draft${i}`, `unsent ${i}`);
+  for (let i = 0; i < 31; i++) markRegularDraft(`route${i}`);
+  flushDrafts();
+  const snapshot = store.get("web-ui:drafts");
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.equal(storedDraft("draft0"), "unsent 0");
+  assert.equal(storedDraft("draft29"), "unsent 29");
+  assert.equal(isRegularDraft("route0"), false);
+  assert.equal(isRegularDraft("route1"), true);
+  assert.equal(isRegularDraft("route30"), true);
+});
+
+test("queued recovery persists identifiers scoped to a thread and clears them at sign-out", () => {
+  updateQueuedRecovery("alice:chat", ["one", "two"]);
+  updateQueuedRecovery("bob:chat", ["three"]);
+  updateQueuedRecovery("alice:chat", ["one"], ["two"]);
+  assert.deepEqual(queuedRecoveryIds("alice:chat"), ["one"]);
+  assert.deepEqual(queuedRecoveryIds("bob:chat"), ["three"]);
+  clearAllDrafts();
+  assert.deepEqual(queuedRecoveryIds("alice:chat"), []);
+});
+
+test("recovered long text can be saved without changing the draft route", () => {
+  const text = "long recovery ".repeat(4000);
+  saveDraft("recover", text, false, true);
+  assert.equal(draftFullyPersisted("recover", text), true);
+  assert.equal(isRegularDraft("recover"), false);
+  saveDraft("recover", text + "edited");
+  assert.equal(draftFullyPersisted("recover", text + "edited"), true);
+});
+
+test("a file-only recovered draft persists its attachment reference", () => {
+  const attachment = { blobId: "blob", name: "draft.txt", mimetype: "text/plain", sizeBytes: 4 };
+  saveDraft("file", "", false, true, [attachment]);
+  assert.equal(draftFullyPersisted("file", "", [attachment]), true);
+  const snapshot = store.get("web-ui:drafts");
+  store.set("web-ui:drafts", snapshot + " ");
+  assert.deepEqual(storedDraftAttachments("file"), [attachment]);
 });

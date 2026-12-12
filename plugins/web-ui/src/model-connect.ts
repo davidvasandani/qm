@@ -12,6 +12,7 @@ import { sheenLabel } from "./ui";
 
 type Provider = "anthropic" | "openai";
 type Source = "company" | Provider;
+type ClaudeCodeStatus = "ready" | "sign_in_required" | "unavailable";
 
 interface Status {
   account: Source | "personal";
@@ -80,7 +81,9 @@ function friendly(e: unknown): string {
 }
 
 function connected(status: Status): boolean {
-  return status.connections.some((c) => status.account === "personal" || status.account === c.provider);
+  return status.connections.some(
+    (c) => !status.account || status.account === "personal" || status.account === c.provider,
+  );
 }
 
 function accountBody(id: Source): { account: "company" } | { account: "personal"; provider: Provider } {
@@ -91,6 +94,7 @@ class ModelConnect extends LitElement {
   static properties = {
     gate: { type: Boolean },
     status: { state: true },
+    claudeCode: { state: true },
     loadError: { state: true },
     error: { state: true },
     errorAt: { state: true },
@@ -106,6 +110,7 @@ class ModelConnect extends LitElement {
   };
   gate = false;
   private status: Status | null = null;
+  private claudeCode: ClaudeCodeStatus | undefined;
   private loadError = "";
   private error = "";
   private errorAt: Source | null = null;
@@ -134,6 +139,8 @@ class ModelConnect extends LitElement {
     this.target = null;
     document.addEventListener("visibilitychange", this.pollOnReturn);
     void this.load();
+    this.claudeCode = undefined;
+    if (!this.gate && appState.me?.claudeCodeChat) void this.loadClaudeCode();
   }
 
   disconnectedCallback(): void {
@@ -197,6 +204,16 @@ class ModelConnect extends LitElement {
       if (!live()) return;
       this.status = null;
       this.loadError = friendly(e);
+    }
+  }
+
+  private async loadClaudeCode(): Promise<void> {
+    const { signal } = this.controller;
+    try {
+      const result = await this.call<{ claudeCode?: ClaudeCodeStatus }>("claude-code");
+      if (!signal.aborted) this.claudeCode = result.claudeCode;
+    } catch {
+      if (!signal.aborted) this.claudeCode = "unavailable";
     }
   }
 
@@ -628,6 +645,7 @@ class ModelConnect extends LitElement {
     return html`<div class="mc-head">
       <div class="settings-row-title" id="mc-title">AI access</div>
       <div class="settings-row-note">
+        ${this.claudeCode ? html`<div>Claude Code on this server · ${{ ready: "Ready", sign_in_required: "Sign-in required", unavailable: "Unavailable" }[this.claudeCode]}. Personal browser chats support text only.</div>` : nothing}
         ${note} ${status?.required ? "Your organization requires a personal account." : nothing}
       </div>
     </div>`;
