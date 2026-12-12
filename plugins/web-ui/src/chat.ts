@@ -1,3 +1,4 @@
+import { createClaudeCodeRouteController } from "./claude-code-route";
 import { sideChatExcerpt } from "./side-chat-excerpt";
 import { createSideChatController } from "./side-chat";
 import { createReadOnlySession } from "./readonly-session";
@@ -233,7 +234,6 @@ import {
 import { ackKey, subagentRows, subagentSummary, visibleSubagents, type SubagentRow } from "./subagent-activity";
 import { createSwarmStrip } from "./swarm-strip.ts";
 import {
-  forgetRegularDraftRoute,
   isGeneratedDraft,
   isRegularDraft,
   markRegularDraft,
@@ -338,8 +338,6 @@ export function createChatSurface(
 
   const goalCancels = new Set<string>();
   const goalResumes = new Set<string>();
-  let regularChat = false;
-  let claudeCodeLookup: { agent: Agent; promise: Promise<void> } | undefined;
   const chatState = {
     agent: null as Agent | null,
     host: null as HTMLElement | null,
@@ -375,6 +373,9 @@ export function createChatSurface(
     groupLayout: false,
     assistantSpeakerLabel: "",
   };
+
+  const claudeRoute = createClaudeCodeRouteController(ctx, chatState, drawActiveChat);
+  const { refreshClaudeCodeRoute, useRegularChat } = claudeRoute;
 
   const inlineSteers = new Map<number, { message: AgentMessage; index: number }>();
   let continuedSpeakerRows = new Set<AgentMessage>();
@@ -732,18 +733,7 @@ export function createChatSurface(
     chatState.scopeId = scopeId;
     chatState.contextName = contextName;
     chatState.forkSession = session ?? null;
-    if (session?.claudeCodeChat !== undefined) forgetRegularDraftRoute(threadRef);
-    regularChat = !ephemeral && session?.claudeCodeChat === undefined && isRegularDraft(threadRef);
-    const claudeOwner = appState.me;
-    const checkClaudeRoute =
-      !regularChat &&
-      !session?.claudeCodeRoute &&
-      session?.claudeCodeChat !== false &&
-      (session?.claudeCodeChat === true ||
-        (claudeOwner?.claudeCodeChat && (!scopeId || scopeId === claudeOwner.personalScope)));
-    chatState.claudeCodeRoute = regularChat
-      ? "standard"
-      : (session?.claudeCodeRoute ?? (checkClaudeRoute ? "checking" : "standard"));
+    const checkClaudeRoute = claudeRoute.mount(threadRef, scopeId, ephemeral, session);
     chatState.inheritedMessages = inheritedMessages;
     chatState.inheritedExpanded = false;
     chatState.inheritedLoaded = !session?.forkedFrom;
@@ -848,68 +838,6 @@ export function createChatSurface(
     consumeBackgroundPanelRequest();
   }
 
-  function useRegularChat({ carryDraft = true }: { carryDraft?: boolean } = {}): void {
-    if (!chatState.agent || chatState.agent.state.messages.length || chatState.forkSession?.claudeCodeChat) return;
-    regularChat = true;
-    if ((appState.me?.claudeCodeChat || appState.me?.claudeCodeOwner) && chatState.threadRef && !chatState.ephemeral) {
-      markRegularDraft(chatState.threadRef);
-      const carriedKey = newChatDraftKey(appState.me?.user);
-      const draft = ctx.composer.state.draft;
-      if (carryDraft && draft && storedDraft(carriedKey) === draft) markRegularDraft(carriedKey);
-    }
-    claudeCodeLookup = undefined;
-    chatState.claudeCodeRoute = "standard";
-    const selected = ctx.composer.currentModelOption();
-    if (selected) chatState.agent.state.model = selected.model;
-    drawActiveChat(chatState.agent);
-  }
-
-  function refreshClaudeCodeRoute(force = false, recoverConflict = false): Promise<void> {
-    const { agent, threadRef, scopeId } = chatState;
-    if (
-      (regularChat && !recoverConflict) ||
-      !agent ||
-      !threadRef ||
-      (!force && chatState.claudeCodeRoute !== "checking")
-    )
-      return Promise.resolve();
-    if (claudeCodeLookup?.agent === agent) return claudeCodeLookup.promise;
-    if (ctx.composer.state.error && chatState.claudeCodeRoute === "checking") {
-      ctx.composer.state.error = "";
-      drawActiveChat(agent);
-    }
-    const query = new URLSearchParams({ threadRef, ...(scopeId ? { scopeId } : {}) });
-    const promise = api<{ model: "claude-code" | null; available?: false; pinned?: true }>(`/api/turn?${query}`)
-      .then(({ model, available, pinned }) => {
-        if (agent !== chatState.agent || claudeCodeLookup?.promise !== promise) return;
-        if (regularChat) {
-          if (!recoverConflict || !pinned) return;
-          regularChat = false;
-          forgetRegularDraftRoute(threadRef);
-        }
-        chatState.claudeCodeRoute = model === "claude-code" ? "claude-code" : "standard";
-        if (model === "claude-code" && available === false) chatState.claudeCodeRoute = "unavailable";
-        const selected = ctx.composer.currentModelOption();
-        if (selected) agent.state.model = selected.model;
-        drawActiveChat(agent);
-      })
-      .catch((error: unknown) => {
-        if (
-          agent !== chatState.agent ||
-          claudeCodeLookup?.promise !== promise ||
-          chatState.claudeCodeRoute !== "checking"
-        )
-          return;
-        ctx.composer.state.error = errMessage(error, "Could not load the chat model.");
-        drawActiveChat(agent);
-      })
-      .finally(() => {
-        if (claudeCodeLookup?.promise === promise) claudeCodeLookup = undefined;
-      });
-    claudeCodeLookup = { agent, promise };
-    return promise;
-  }
-
   function currentTurnOptions(): TurnOptions {
     const selected = ctx.composer.currentModelOption();
     if (!selected) throw new Error("No model is available");
@@ -918,7 +846,7 @@ export function createChatSurface(
         !!appState.me?.claudeCodeOwner && (!chatState.scopeId || chatState.scopeId === appState.me.personalScope),
       scopeId: chatState.scopeId,
       channelName: chatState.contextName,
-      ...(regularChat ? { regularChat: true } : {}),
+      ...(claudeRoute.regular ? { regularChat: true } : {}),
       ...(chatState.ephemeral ? { ephemeral: true } : {}),
       ...(chatState.declineApprovalsOnSend ? { declinePendingApprovals: true } : {}),
     };
@@ -1197,19 +1125,7 @@ export function createChatSurface(
 
   function commitTranscriptPage(agent: Agent, page: TranscriptPage, messages: AgentMessage[]): void {
     const fork = chatState.forkSession ?? {};
-    if (page.session && page.session.id === chatState.sessionId) {
-      if (page.session.claudeCodeChat !== undefined && chatState.threadRef) {
-        forgetRegularDraftRoute(chatState.threadRef);
-        regularChat = false;
-      }
-      const route = regularChat ? "standard" : (page.session.claudeCodeRoute ?? "standard");
-      if (route !== chatState.claudeCodeRoute) {
-        claudeCodeLookup = undefined;
-        chatState.claudeCodeRoute = route;
-        const selected = ctx.composer.currentModelOption();
-        if (selected) agent.state.model = selected.model;
-      }
-    }
+    if (page.session) claudeRoute.observeSession(agent, page.session);
     chatState.pins = page.pins ?? [];
     chatState.goal = page.goal ?? null;
     if (page.runtime) chatState.turnRuntime = page.runtime;
