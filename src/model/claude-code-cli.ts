@@ -309,6 +309,8 @@ export async function runClaudeCode(
       "--verbose",
       "--output-format",
       "stream-json",
+      "--system-prompt",
+      "You are an assistant in a private QM chat. Read the JSON conversation in order and respond to the final user message.",
       "--tools",
       "",
       "--strict-mcp-config",
