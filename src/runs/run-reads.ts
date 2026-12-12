@@ -100,14 +100,28 @@ export function createRunReads(
 
     async queuedRunRecovery(tenant, threadRef, actorIds, ids) {
       const rows = await pg.forTenant(tenant).q(
-        `SELECT id, status,
-           CASE WHEN NOT qm_run_saved_chat_input(runs) AND result::jsonb->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
-             THEN COALESCE(request::jsonb->>'displayText', request::jsonb->>'text', '') END AS text,
-           request::jsonb->'attachments' AS attachments,
-           result::jsonb->>'reason' AS reason,
-           result::jsonb->>'refusalKind' AS "refusalKind"
-         FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
-           AND request::jsonb#>>'{actor,id}' = ANY($4::text[])`,
+        `WITH eligible AS MATERIALIZED (
+           SELECT id, status, turn_user_seq, request::jsonb AS payload, result::jsonb AS outcome,
+             CASE WHEN pg_input_is_valid(id, 'uuid') THEN id::uuid END AS turn_id
+           FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
+             AND CASE WHEN pg_input_is_valid(request, 'jsonb') THEN request::jsonb#>>'{actor,id}' = ANY($4::text[]) END
+         ), saved AS (
+           SELECT DISTINCT i.turn_id FROM items i
+           WHERE i.tenant_id = $1 AND i.kind IN ('UserMessage', 'SteeringMessage')
+             AND i.turn_id = ANY(ARRAY(
+               SELECT turn_id FROM eligible
+               WHERE turn_user_seq IS NULL
+                 AND outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+             ))
+         )
+         SELECT e.id, e.status,
+           CASE WHEN e.turn_user_seq IS NULL AND saved.turn_id IS NULL
+               AND e.outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+             THEN COALESCE(e.payload->>'displayText', e.payload->>'text', '') END AS text,
+           e.payload->'attachments' AS attachments,
+           e.outcome->>'reason' AS reason,
+           e.outcome->>'refusalKind' AS "refusalKind"
+         FROM eligible e LEFT JOIN saved ON saved.turn_id = e.turn_id`,
         [tenant.id, threadRef, ids, actorIds],
       );
       const live = new Set(
