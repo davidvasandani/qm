@@ -819,7 +819,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const docked = dockedApprovals(agent);
     const runtimePending = activeRuntimeConfig === null && selectedModel !== claudeCodeOption;
     const inputBlocked = runtimePending || ctx.chat.state.resolvingApprovals.size > 0;
-    const attachingDisabled = inputBlocked || (selectedModel === claudeCodeOption && !fireArmed());
+    const allowsAttachments = selectedModel !== claudeCodeOption || fireArmed();
     let placeholder =
       options.placeholder ??
       (appEditSlug(ctx.chat.state.threadRef, appState.me?.user) ? "Describe a change…" : "Ask anything");
@@ -901,24 +901,30 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         })}
         <div class="composer-toolbar">
           <div class="composer-left">
-            <input
-              class="file-input"
-              type="file"
-              multiple
-              hidden
-              ?disabled=${attachingDisabled}
-              @change=${(e: Event) => void onFilesSelected(e, agent)}
-            />
-            <button
-              class="icon-btn composer-attach"
-              type="button"
-              aria-label="Attach files"
-              ${tip("Attach files")}
-              ?disabled=${attachingDisabled}
-              @click=${() => pickFiles()}
-            >
-              ${icon(Paperclip, 18)}
-            </button>
+            ${
+              allowsAttachments
+                ? html`
+                    <input
+                      class="file-input"
+                      type="file"
+                      multiple
+                      hidden
+                      ?disabled=${inputBlocked}
+                      @change=${(e: Event) => void onFilesSelected(e, agent)}
+                    />
+                    <button
+                      class="icon-btn composer-attach"
+                      type="button"
+                      aria-label="Attach files"
+                      ${tip("Attach files")}
+                      ?disabled=${inputBlocked}
+                      @click=${() => pickFiles()}
+                    >
+                      ${icon(Paperclip, 18)}
+                    </button>
+                  `
+                : nothing
+            }
             ${runtimeControls}
           </div>
           <div class="composer-right">${sendControls(agent)}</div>
