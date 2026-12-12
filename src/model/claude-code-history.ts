@@ -14,23 +14,38 @@ export async function* claudeCodeHistory(
   signal?: AbortSignal,
   screenChars = Infinity,
   onScreenLimit?: () => void,
+  maxPageBytes = Infinity,
 ) {
-  let byteBudget = Number.isFinite(screenChars) ? screenChars * 3 : undefined;
+  let screenBytes = Number.isFinite(screenChars) ? screenChars * 3 : Infinity;
   for (;;) {
     signal?.throwIfAborted();
-    const page = await sessions.claudeCodeHistoryPage(tenant, sessionId, beforeSeq, PAGE_SIZE, byteBudget);
+    let pageBytes = Math.min(screenBytes, maxPageBytes);
+    const page = await sessions.claudeCodeHistoryPage(
+      tenant,
+      sessionId,
+      beforeSeq,
+      PAGE_SIZE,
+      Number.isFinite(pageBytes) ? pageBytes : undefined,
+    );
+    let next = beforeSeq;
+    let pageLimited = false;
     for (const message of page) {
-      if (byteBudget !== undefined) {
-        if (message.bytes > byteBudget) {
-          onScreenLimit?.();
-          return;
-        }
-        byteBudget -= message.bytes;
+      if (message.bytes > screenBytes) {
+        onScreenLimit?.();
+        return;
       }
+      if (message.bytes > pageBytes) {
+        if (next === beforeSeq) return;
+        pageLimited = true;
+        break;
+      }
+      pageBytes -= message.bytes;
+      screenBytes -= message.bytes;
+      next = message.seq;
       yield { role: message.role, text: message.text };
     }
-    if (page.length < PAGE_SIZE) return;
-    beforeSeq = page.at(-1)!.seq;
+    if (!pageLimited && page.length < PAGE_SIZE) return;
+    beforeSeq = next;
   }
 }
 

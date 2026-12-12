@@ -393,6 +393,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             () => {
               historyScreenLimited = true;
             },
+            MAX_DOCUMENT_TEXT_CHARS * 3,
           ),
           input.text,
           promptBudget,
