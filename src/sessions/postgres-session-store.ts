@@ -347,6 +347,21 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             sessionPrivacyLockKey(tenant.id, rosterFrom),
           ]);
           if (requests?.size) {
+            const threadRefs = [...requests.keys()];
+            const legacy = await client.query(
+              `SELECT id, request FROM runs WHERE tenant_id = $1 AND session_id = ANY($2::text[])
+               AND status IN ('pending', 'running') AND NOT pg_input_is_valid(request, 'jsonb')
+               FOR UPDATE`,
+              [tenant.id, threadRefs],
+            );
+            for (const row of legacy.rows) {
+              const request = jsonbStringify(JSON.parse(row.request as string));
+              await client.query("UPDATE runs SET request = $3 WHERE tenant_id = $1 AND id = $2", [
+                tenant.id,
+                row.id,
+                request,
+              ]);
+            }
             const { rows } = await client.query(
               `WITH refused AS (
                  UPDATE runs SET status = 'done', finished_at = $3,
@@ -362,7 +377,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
                )
                SELECT refused.*, pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
                FROM refused`,
-              [tenant.id, [...requests.keys()], Date.now()],
+              [tenant.id, threadRefs, Date.now()],
             );
             refused = rows.map(rowToRun);
             await client.query(
@@ -383,7 +398,7 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
             AND r.request::jsonb->>'model' IS DISTINCT FROM 'claude-code'
             AND NOT (r.status = 'pending' AND COALESCE(r.request::jsonb->>'model' = 'claude-code:auto', false)
               AND qm_run_saved_chat_input(r))`,
-              [tenant.id, [...requests.keys()], [...requests.values()].map((request) => jsonbStringify(request))],
+              [tenant.id, threadRefs, [...requests.values()].map((request) => jsonbStringify(request))],
             );
           }
           const privateInput = `tenant_id = $1 AND lower(json->>'sessionId') = ANY($2::text[])
