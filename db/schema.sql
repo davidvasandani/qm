@@ -1801,22 +1801,6 @@ BEGIN
   DELETE FROM personal_scope_tally;
 END $_$;
 
-CREATE FUNCTION public.qm_run_execution_class(request text) RETURNS text
-    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
-    SET search_path TO 'public', 'pg_temp'
-    AS $$
-    DECLARE
-      payload jsonb;
-    BEGIN
-      IF NOT pg_input_is_valid(request, 'jsonb') OR request IS NULL THEN RETURN 'regular'; END IF;
-      payload := request::jsonb;
-      IF NOT qm_is_claude_code_model(payload->>'model') THEN RETURN 'regular'; END IF;
-      IF payload#>>'{approval,approved}' = 'false' THEN RETURN 'claude-code-decline'; END IF;
-      IF payload->>'claudeCodeReplySaved' = 'true' THEN RETURN 'regular'; END IF;
-      RETURN 'claude-code';
-    END
-    $$;
-
 SET LOCAL default_tablespace = '';
 
 SET LOCAL default_table_access_method = heap;
@@ -1848,7 +1832,8 @@ CREATE TABLE public.runs (
     tenant_id uuid DEFAULT public.qm_bound_tenant() NOT NULL,
     handbacks integer DEFAULT 0 NOT NULL,
     bot_limited boolean DEFAULT false NOT NULL,
-    execution_class text GENERATED ALWAYS AS (public.qm_run_execution_class(request)) STORED NOT NULL
+    execution_class text DEFAULT 'regular'::text NOT NULL,
+    CONSTRAINT runs_execution_class_check CHECK ((execution_class = ANY (ARRAY['regular'::text, 'claude-code'::text, 'claude-code-decline'::text])))
 );
 
 CREATE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean) RETURNS SETOF integer
@@ -1902,7 +1887,11 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
 
 CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    AS $$ SELECT public.qm_run_execution_class(request) = 'claude-code' $$;
+    AS $$
+      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
+        AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
+        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
+    $$;
 
 CREATE FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
@@ -5933,12 +5922,12 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0031-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-channel-messages-memory-claimed', '7239e496c803c4bf9c6df78a89339bbe0c36525d9d3dc24e1c8c7e7a5d4ffd66');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', 'ab1b5cbf146e4bfeffd119dc5027ca84be3ed7250a8961fe43beccbe1d80e10b');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', 'b4fedfb1e71279df48ed359a619d3f01343fc32aa9afd6649eaf23b29215fc96');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '3f50555df77620230e0e4f9f40c2f73cadcf2aa3ea1ec155fac78c8a3e956a7f');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '7748e9b8dcb3e59388af299de0eb050f3ac9d34948e00afacb1c3e513cb803fa');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '0b35939b090c76b9d402cd8d5d1971e90b0a9cd04716fcbaa3acaacf13ca25e1');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0039-session-claude-code-route', '7734d3dcbf11e022f30ef857d4d50566c71f1747d4f7db1a037bbe2f4607005c');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', '2c2cdfba830ff46ded6641a74a1ee8544051a6020f3189832911a6547c0f51cf');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0040-index-pending-regular-claims', 'be93bc9bf2f1d039c79fb395ede97c60b74ea0b0b7d71a6b828d581c0bc35444');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0041-pin-routes-during-rolling-upgrade', '98c4c272a507943986ac791933fd71ce3057bcc84412cef1fe4cdc2cbd4251e8');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0042-unblock-claude-code-declines', 'ba64759c2ed2c7514602276451429368c037bc2104e4726bc57dd4a7be2096ee');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0043-index-pinned-claude-code-chats', '8ea7eff59eb74a229ff6a2fd089811e668ae58aa06e505a25c2b4d7e20ed76f0');
@@ -5946,4 +5935,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', '51f58fa60108516e3487b6cc1a713acbc9ac2d4c8b08d9f7cfaf419f24e8eb79');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', 'a9aef125e031dde26cc039a8e50f8ee96471188a55bdde753796ac583c27e0f9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', '144bd748ceb21aed678e21d09d69e425a9ced050f68317b0d08070405ec8929f');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', 'b38f83038111ccc9a26df9eb3133a3c4312e6295f38a2706e7bfb681f3631e4f');

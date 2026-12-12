@@ -5,7 +5,6 @@ import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { withAbort } from "../util/async.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
 type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
@@ -65,7 +64,6 @@ function cliSetupFailure(error: unknown): never {
 async function invoke(
   config: Config,
   args: string[],
-  timeout: number | undefined,
   signal?: AbortSignal,
   prompt?: string,
   dispatch?: Dispatch,
@@ -109,17 +107,10 @@ async function invoke(
         };
         stopLaunched = stop;
         const abort = () => stop(signal?.reason);
-        const timer =
-          timeout &&
-          setTimeout(() => {
-            stop(new ClaudeCodeError("Claude Code sign-in check timed out."));
-          }, timeout);
         function cleanup() {
-          if (timer) clearTimeout(timer);
           signal?.removeEventListener("abort", abort);
         }
         signal?.addEventListener("abort", abort, { once: true });
-        if (timer) timer.unref();
         let authOutput = "";
         let result: CliResult | undefined;
         const stderrHash = createHash("sha256");
@@ -251,11 +242,12 @@ function resultDiagnostic(result: CliResult | undefined): string | undefined {
 
 const authChecks = new Map<string, Promise<void>>();
 
-export function checkClaudeCodeAuth(config: Config): Promise<void> {
+export function checkClaudeCodeAuth(config: Config, turnSignal?: AbortSignal): Promise<void> {
+  if (turnSignal) return probeClaudeCodeAuth(config, turnSignal);
   const key = JSON.stringify([config.bin, config.home, config.path]);
   const existing = authChecks.get(key);
   if (existing) return existing;
-  const check = probeClaudeCodeAuth(config)
+  const check = probeClaudeCodeAuth(config, AbortSignal.timeout(10_000))
     .catch((error: unknown) => {
       if (!(error instanceof ClaudeCodeError)) {
         const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -270,8 +262,8 @@ export function checkClaudeCodeAuth(config: Config): Promise<void> {
   return check;
 }
 
-async function probeClaudeCodeAuth(config: Config) {
-  const { authOutput } = await invoke(config, ["auth", "status"], 10_000);
+async function probeClaudeCodeAuth(config: Config, signal: AbortSignal) {
+  const { authOutput } = await invoke(config, ["auth", "status"], signal);
   const status = parseCliJson(authOutput);
   if (typeof status?.loggedIn !== "boolean") {
     console.warn("[claude-code] auth status returned an invalid response");
@@ -309,7 +301,7 @@ export async function runClaudeCode(
     guidance?: string;
   },
 ) {
-  if (!authChecked) await withAbort(() => checkClaudeCodeAuth(config), signal);
+  if (!authChecked) await checkClaudeCodeAuth(config, signal);
   const { result } = await invoke(
     config,
     [
@@ -331,7 +323,6 @@ export async function runClaudeCode(
       "--disable-slash-commands",
       "--no-session-persistence",
     ],
-    undefined,
     signal,
     prompt,
     dispatch,

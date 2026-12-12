@@ -1,18 +1,11 @@
 import type { ApprovalPersistence } from "../surfaces/approval-store.ts";
-import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL, isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import {
   handleClaudeCodeTurn,
-  recoverClaudeCodeTurn,
+  admitClaudeCodeRoute,
   startClaudeCodeCancellation,
   withPrivateClaudeCodeSession,
 } from "./orchestrator/claude-code-turn.ts";
-import { claudeCodeForTenant } from "../config.ts";
-import {
-  allowsClaudeCode,
-  isPersonalClaudeCodeSession,
-  isPinnedPrivateClaudeCodeChat,
-  usesClaudeCodeRoute,
-} from "../model/claude-code-scope.ts";
+import { isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { personaPrompt, routedPersonaTurn, threadPersona } from "../personas/persona-service.ts";
 import { personLabel } from "../identity/person-names.ts";
 import {
@@ -682,81 +675,19 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       const liveReplies = capabilities?.liveReplies === true;
 
       const scopeId = deps.resolution.scopeFor(conversation, actor);
-      const wantsClaudeCode = isClaudeCodeModel(input.model);
-      const [approvalRecord, additionalApprovals] = await Promise.all([
-        input.approval ? pending.get(input.approval.requestId) : undefined,
-        !wantsClaudeCode && input.approval?.also?.length ? pending.getMany(input.approval.also) : [],
-      ]);
-      if (
-        !wantsClaudeCode &&
-        [approvalRecord, ...additionalApprovals].some(
-          (record) => record?.kind === "input" && isClaudeCodeModel(record.request?.model),
-        )
-      )
-        return { status: "refused", reason: "Resolve this approval in its original Claude Code chat." };
-      if (
-        !wantsClaudeCode &&
-        !input.approval &&
-        storedSession &&
-        isPinnedPrivateClaudeCodeChat(storedSession, storedSession.scopeId)
-      )
-        return {
-          status: "refused",
-          refusalKind: "claude_code_route_changed",
-          reason: "Start a new chat for this request. This chat uses Claude Code.",
-        };
-      const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
-      const { priorUser: priorClaudeUser, result: savedClaudeResult } = await recoverClaudeCodeTurn({
+      const route = await admitClaudeCodeRoute({
         deps,
-        session: wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat ? storedSession : null,
-        tenantId: tenant.id,
-        scopeId,
-        actorId: actor.id,
         input,
+        storedSession,
+        tenantId: tenant.id,
+        actorId: actor.id,
+        scopeId,
+        conversation,
+        external,
+        sessionTurn,
       });
-      if (savedClaudeResult) return savedClaudeResult;
-      if (wantsClaudeCode && !claudeCodeDeclined && storedSession && isSharedScope(storedSession.scopeId))
-        return {
-          status: "refused",
-          ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
-          reason: "This chat is shared. Start a personal chat to send using Claude Code.",
-        };
-      const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenant.id) : undefined;
-      if (
-        wantsClaudeCode &&
-        !claudeCodeDeclined &&
-        (!cli ||
-          external ||
-          sessionTurn ||
-          input.swarm ||
-          !allowsClaudeCode(cli.owner, actor.id, scopeId, {
-            ...input,
-            conversation: {
-              ...conversation,
-              audience: conversation.audience.map((person) => ({ externalId: person.id })),
-            },
-          }))
-      ) {
-        return {
-          status: "refused",
-          ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
-          reason: "Claude Code is reserved for the owner’s personal web chat.",
-        };
-      }
-      const claudeCode = cli && usesClaudeCodeRoute(storedSession, scopeId) ? cli : undefined;
-      if (
-        wantsClaudeCode &&
-        !claudeCodeDeclined &&
-        !claudeCode &&
-        (input.model !== AUTOMATIC_CLAUDE_CODE_MODEL ||
-          !storedSession ||
-          !isPersonalClaudeCodeSession(storedSession, scopeId))
-      )
-        return {
-          status: "refused",
-          refusalKind: "claude_code_route_changed",
-          reason: "This chat’s model changed. Review the current model before sending again.",
-        };
+      if ("result" in route) return route.result;
+      const { approvalRecord, claudeCode, claudeCodeDeclined, priorClaudeUser, usesRegularFallback } = route;
       if (!claudeCode && !claudeCodeDeclined) await deps.refreshModels?.();
       const admissionRefusal = await admitAudienceAndBudget(
         tenant,
@@ -768,13 +699,7 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
         !claudeCode && !claudeCodeDeclined,
       );
       if (admissionRefusal) return admissionRefusal;
-      const usesRegularFallback =
-        (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
-        (!wantsClaudeCode &&
-          input.claudeCodeFallbackModel !== undefined &&
-          input.model === (input.claudeCodeFallbackModel ?? undefined));
-      if (wantsClaudeCode && !claudeCodeDeclined)
-        input = { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : (input.claudeCodeFallbackModel ?? undefined) };
+      input = route.input;
       const delegatingRequest =
         sessionTurn && input.delegatingRunId ? (await deps.runs?.get(input.delegatingRunId))?.request : undefined;
       const parentRequest = sessionTurn ? delegatingRequest : input;

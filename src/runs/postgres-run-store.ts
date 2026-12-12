@@ -1,3 +1,4 @@
+import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
 import { randomUUID } from "node:crypto";
@@ -20,6 +21,11 @@ export interface PostgresRuntime {
 
 function isUniqueViolation(err: unknown): boolean {
   return isObj(err) && err.code === "23505";
+}
+
+function executionClassFor(model: string | null | undefined, declined = false): Run["executionClass"] {
+  if (!isClaudeCodeModel(model ?? undefined)) return "regular";
+  return declined ? "claude-code-decline" : "claude-code";
 }
 
 const claimable = (now: string, behindRunning = false) =>
@@ -133,8 +139,8 @@ export function createPostgresRunStore(
       const priority = runPriority(request, delegating?.priority ?? null);
       for (;;) {
         const { rows } = await q(
-          `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority)
-           VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7)
+          `INSERT INTO runs(id, session_id, status, request, idempotency_key, attempts, max_attempts, created_at, claim_priority, execution_class)
+           VALUES ($1,$2,'pending',$3,$4,0,$5,$6,$7,$8)
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
            RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`,
           [
@@ -145,6 +151,7 @@ export function createPostgresRunStore(
             maxAttempts,
             Date.now(),
             priority,
+            executionClassFor(request.model, request.approval?.approved === false),
           ],
         );
         if (rows[0]) return { run: rowToRun(rows[0]), deduped: false };
@@ -257,9 +264,15 @@ export function createPostgresRunStore(
       await pg.forTenant(tenant).q(
         `UPDATE runs SET request = CASE WHEN $4::jsonb->'model' = 'null'::jsonb
            THEN (request::jsonb || $4::jsonb) - 'model'
-           ELSE request::jsonb || $4::jsonb END::text
+           ELSE request::jsonb || $4::jsonb END::text, execution_class = COALESCE($5, execution_class)
          WHERE tenant_id = $1 AND id = $2 AND lease_token = $3 AND status = 'running'`,
-        [tenant.id, runId, leaseToken, jsonbStringify(request)],
+        [
+          tenant.id,
+          runId,
+          leaseToken,
+          jsonbStringify(request),
+          request.model === undefined ? null : executionClassFor(request.model),
+        ],
       );
     },
 

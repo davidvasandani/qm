@@ -1,10 +1,18 @@
+import { isSharedScope } from "../../types.ts";
 import { startSignalPoll } from "../../runs/run-signal-store.ts";
 import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
-import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
+import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
-import { CLAUDE_CODE_MODEL, ClaudeCodeError, checkClaudeCodeAuth, runClaudeCode } from "../../model/claude-code-cli.ts";
+import {
+  AUTOMATIC_CLAUDE_CODE_MODEL,
+  CLAUDE_CODE_MODEL,
+  ClaudeCodeError,
+  checkClaudeCodeAuth,
+  isClaudeCodeModel,
+  runClaudeCode,
+} from "../../model/claude-code-cli.ts";
 import {
   claudeCodeHistory,
   claudeCodeHistoryPayload,
@@ -13,7 +21,12 @@ import {
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../../model/claude-code-history.ts";
-import { isPersonalClaudeCodeSession } from "../../model/claude-code-scope.ts";
+import {
+  allowsClaudeCode,
+  isPersonalClaudeCodeSession,
+  isPinnedPrivateClaudeCodeChat,
+  usesClaudeCodeRoute,
+} from "../../model/claude-code-scope.ts";
 import {
   MAX_SCREEN_CHARS,
   type ResolvedSecurityPolicy,
@@ -22,7 +35,7 @@ import {
 import { claudeCodeDisplayReply, isAgentReply, isUserItem, type Item } from "../../sessions/items.ts";
 import { ChatRouteConflict, sessionPrivacyLockKey, type SessionWriter } from "../../sessions/session-store.ts";
 import type { Tenant } from "../../tenants/context.ts";
-import type { ScopeId, Session, TurnResult } from "../../types.ts";
+import type { Conversation, PendingApprovalRecord, ScopeId, Session, TurnResult } from "../../types.ts";
 import { withAbort } from "../../util/async.ts";
 import { errMessage, swallowAs } from "../../util/errors.ts";
 import { countTokens } from "../../util/tokens.ts";
@@ -62,7 +75,127 @@ interface ClaudeCodeTurn {
   audit: (event: Omit<AuditEvent, "at" | "principalId" | "scopeLabel">) => void;
 }
 
-export async function recoverClaudeCodeTurn({
+type ClaudeCodeAdmission =
+  | { result: TurnResult }
+  | {
+      input: OrchestratorInput;
+      approvalRecord: PendingApprovalRecord | null | undefined;
+      claudeCode: ReturnType<typeof claudeCodeForTenant>;
+      claudeCodeDeclined: boolean;
+      priorClaudeUser?: Item;
+      usesRegularFallback: boolean;
+    };
+
+export async function admitClaudeCodeRoute({
+  deps,
+  input,
+  storedSession,
+  tenantId,
+  actorId,
+  scopeId,
+  conversation,
+  external,
+  sessionTurn,
+}: {
+  deps: Pick<OrchestratorDeps, "approvals" | "advisoryLock" | "sessions">;
+  input: OrchestratorInput;
+  storedSession: Session | null;
+  tenantId: Tenant["id"];
+  actorId: string;
+  scopeId: ScopeId;
+  conversation: Conversation;
+  external: boolean;
+  sessionTurn: boolean;
+}): Promise<ClaudeCodeAdmission> {
+  const refused = (result: TurnResult) => ({ result });
+  const wantsClaudeCode = isClaudeCodeModel(input.model);
+  const [approvalRecord, additionalApprovals] = await Promise.all([
+    input.approval ? deps.approvals.get(input.approval.requestId) : undefined,
+    !wantsClaudeCode && input.approval?.also?.length ? deps.approvals.getMany(input.approval.also) : [],
+  ]);
+  if (
+    !wantsClaudeCode &&
+    [approvalRecord, ...additionalApprovals].some(
+      (record) => record?.kind === "input" && isClaudeCodeModel(record.request?.model),
+    )
+  )
+    return refused({ status: "refused", reason: "Resolve this approval in its original Claude Code chat." });
+  if (
+    !wantsClaudeCode &&
+    !input.approval &&
+    storedSession &&
+    isPinnedPrivateClaudeCodeChat(storedSession, storedSession.scopeId)
+  )
+    return refused({
+      status: "refused",
+      refusalKind: "claude_code_route_changed",
+      reason: "Start a new chat for this request. This chat uses Claude Code.",
+    });
+  const claudeCodeDeclined = wantsClaudeCode && input.approval?.approved === false;
+  const { priorUser: priorClaudeUser, result: savedClaudeResult } = await recoverClaudeCodeTurn({
+    deps,
+    session: wantsClaudeCode && !claudeCodeDeclined && storedSession?.claudeCodeChat ? storedSession : null,
+    tenantId: tenantId,
+    scopeId,
+    actorId: actorId,
+    input,
+  });
+  if (savedClaudeResult) return refused(savedClaudeResult);
+  if (wantsClaudeCode && !claudeCodeDeclined && storedSession && isSharedScope(storedSession.scopeId))
+    return refused({
+      status: "refused",
+      ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+      reason: "This chat is shared. Start a personal chat to send using Claude Code.",
+    });
+  const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenantId) : undefined;
+  if (
+    wantsClaudeCode &&
+    !claudeCodeDeclined &&
+    (!cli ||
+      external ||
+      sessionTurn ||
+      input.swarm ||
+      !allowsClaudeCode(cli.owner, actorId, scopeId, {
+        ...input,
+        conversation: {
+          ...conversation,
+          audience: conversation.audience.map((person) => ({ externalId: person.id })),
+        },
+      }))
+  ) {
+    return refused({
+      status: "refused",
+      ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
+      reason: "Claude Code is reserved for the owner’s personal web chat.",
+    });
+  }
+  const claudeCode = cli && usesClaudeCodeRoute(storedSession, scopeId) ? cli : undefined;
+  if (
+    wantsClaudeCode &&
+    !claudeCodeDeclined &&
+    !claudeCode &&
+    (input.model !== AUTOMATIC_CLAUDE_CODE_MODEL ||
+      !storedSession ||
+      !isPersonalClaudeCodeSession(storedSession, scopeId))
+  )
+    return refused({
+      status: "refused",
+      refusalKind: "claude_code_route_changed",
+      reason: "This chat’s model changed. Review the current model before sending again.",
+    });
+  const usesRegularFallback =
+    (wantsClaudeCode && !claudeCode && !claudeCodeDeclined) ||
+    (!wantsClaudeCode &&
+      input.claudeCodeFallbackModel !== undefined &&
+      input.model === (input.claudeCodeFallbackModel ?? undefined));
+  const normalized =
+    wantsClaudeCode && !claudeCodeDeclined
+      ? { ...input, model: claudeCode ? CLAUDE_CODE_MODEL : (input.claudeCodeFallbackModel ?? undefined) }
+      : input;
+  return { input: normalized, approvalRecord, claudeCode, claudeCodeDeclined, priorClaudeUser, usesRegularFallback };
+}
+
+async function recoverClaudeCodeTurn({
   deps,
   session,
   tenantId,
@@ -327,7 +460,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
         reason: "QM could not screen earlier messages for Claude Code.",
       };
-    await withAbort(() => checkClaudeCodeAuth(claudeCode), signal);
+    await checkClaudeCodeAuth(claudeCode, signal);
     if (!recoveredApproval && (input.approval || input.declinePendingApprovals)) {
       const outcome = await applyApprovals(session, writer);
       if (outcome) return outcome;

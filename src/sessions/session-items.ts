@@ -273,7 +273,7 @@ export function createSessionItems(deps: {
         const appended = await insertItems(client, writer.sessionId, items, writer.turnId, writer.claudeCodeChat);
         if (appended.length && writer.claudeCodeReplySaved && writer.turnId && writer.runLeaseToken)
           await client.query(
-            "UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text WHERE id = $1",
+            "UPDATE runs SET request = jsonb_set(request::jsonb, '{claudeCodeReplySaved}', 'true')::text, execution_class = 'regular' WHERE id = $1",
             [writer.turnId],
           );
         return appended;
