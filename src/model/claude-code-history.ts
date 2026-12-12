@@ -1,3 +1,6 @@
+import type { ReplyVerdict } from "../agent/agent.ts";
+import { COMPACT_KEEP_PERCENT } from "../agent/context-compaction.ts";
+import { countTokens } from "../util/tokens.ts";
 import type { Tenant } from "../tenants/context.ts";
 import type { SessionStore } from "../sessions/session-store.ts";
 
@@ -106,4 +109,75 @@ export async function screenClaudeCodeHistory(
   }
   const allowed = await review(messages.slice(start));
   return { allowed, unavailable, ...(deferred ? { deferred: true as const } : {}) };
+}
+
+type ChatMessage = { role: "user" | "assistant"; text: string | null };
+
+function fittingHistoryStart(length: number, fits: (start: number) => boolean): number {
+  let start = 0;
+  let end = length;
+  while (start < end) {
+    const next = Math.floor((start + end) / 2);
+    if (fits(next)) end = next;
+    else start = next + 1;
+  }
+  return start;
+}
+
+export async function claudeCodePrompt(
+  history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
+  text: string,
+  maxTokens: number,
+  admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
+  historyScreenChars = Infinity,
+  onHistorySizeLimit?: () => void,
+): Promise<string | null> {
+  const current = JSON.stringify({ role: "user", text });
+  const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
+  const required = envelope([]);
+  const currentTokens = countTokens(required);
+  if (currentTokens > maxTokens) return null;
+  const historyBudget = Math.min(maxTokens - currentTokens, (maxTokens * COMPACT_KEEP_PERCENT.default) / 100);
+  let historyTokens = 0;
+  const candidates: string[] = [];
+  let screenChars = claudeCodeHistoryPayload([], current).length;
+  for await (const item of history) {
+    const message = JSON.stringify({ role: item.role, text: item.text });
+    if (Number.isFinite(historyScreenChars)) {
+      screenChars += claudeCodeHistoryEntryChars(message, candidates.length > 0);
+      if (screenChars > historyScreenChars) {
+        onHistorySizeLimit?.();
+        break;
+      }
+    }
+    historyTokens += countTokens(`${message},`);
+    if (historyTokens > historyBudget) break;
+    candidates.push(message);
+  }
+  const chronological = candidates.reverse();
+  const fits = (start: number) => countTokens(envelope(chronological.slice(start))) <= maxTokens;
+  const prior = fits(0) ? chronological : chronological.slice(fittingHistoryStart(chronological.length, fits));
+  return envelope(prior.length ? await admitHistory(prior) : prior);
+}
+
+export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdict: ReplyVerdict, maxTokens: number) {
+  const revision = JSON.stringify({
+    role: "user",
+    text:
+      verdict.action === "prod"
+        ? `QM's reply check requested that you continue. ${verdict.message} Return the complete reply, including the draft above.`
+        : `QM's reply check requested a revision. ${verdict.message} Write the full reply again.`,
+  });
+  const messages = JSON.parse(prepared) as Array<{ role: string; text: string | null }>;
+  const guidance = messages[0]?.role === "system" ? messages.shift() : undefined;
+  const current = messages.pop();
+  const required = [JSON.stringify(current), JSON.stringify({ role: "assistant", text: draft }), revision];
+  const instructions = guidance ? [JSON.stringify(guidance)] : [];
+  const history = messages.map((message) => JSON.stringify(message));
+  const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
+  const fits = (prompt: string) => countTokens(prompt) <= maxTokens;
+  const full = envelope(0);
+  if (fits(full)) return full;
+  if (!fits(envelope(history.length))) return null;
+  return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }

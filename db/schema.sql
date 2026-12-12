@@ -158,21 +158,7 @@ CREATE FUNCTION public.claim_available_runs(now bigint) RETURNS TABLE(tenant_id 
 CREATE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$
-      WITH eligible AS NOT MATERIALIZED (
-        SELECT candidate.* FROM runs candidate
-        WHERE candidate.status='pending' AND candidate.retry_after <= $1
-          AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
-      )
-      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-        WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
-      UNION ALL
-      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-        WHERE candidate.tenant_id=$2 AND candidate.execution_class = 'claude-code'
-          AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
-      LIMIT 1
-    $_$;
+    AS $_$ SELECT * FROM claim_eligible_runs($1, $2, NULL) $_$;
 
 CREATE FUNCTION public.claim_aws_deploy_bodies() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -439,6 +425,26 @@ CREATE FUNCTION public.claim_egress_policies_tenants() RETURNS TABLE(tenant_id u
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$ SELECT DISTINCT tenant_id, 'egress_policies'::text FROM egress_policies WHERE true AND tenant_id IN (SELECT qm_serving_tenants()) $$;
+
+CREATE FUNCTION public.claim_eligible_runs(now bigint, claude_tenant uuid, person_created_before bigint) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      WITH eligible AS NOT MATERIALIZED (
+        SELECT candidate.* FROM runs candidate
+        WHERE candidate.status='pending' AND candidate.retry_after <= $1
+          AND candidate.tenant_id IN (SELECT qm_serving_tenants())
+          AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
+          AND ($3 IS NULL OR (candidate.claim_priority=0 AND candidate.created_at <= $3))
+      )
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
+      UNION ALL
+      (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
+        WHERE candidate.tenant_id=$2 AND candidate.execution_class = 'claude-code'
+          AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
+      LIMIT 1
+    $_$;
 
 CREATE FUNCTION public.claim_expired_ephemeral_sessions(cutoff bigint, lim integer, after_id text DEFAULT ''::text) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -1331,19 +1337,7 @@ CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint) RET
 CREATE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH eligible AS NOT MATERIALIZED (
-      SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-         AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false))
-         AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-         AND candidate.claim_priority=0 AND candidate.created_at <= $1
-    )
-    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
-    UNION ALL
-    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE candidate.tenant_id=$3 AND candidate.execution_class = 'claude-code'
-        AND (SELECT qm_claude_code_slot_available($3, true)) LIMIT 1)
-    LIMIT 1 $_$;
+    AS $_$ SELECT * FROM claim_eligible_runs($2, $3, $1) $_$;
 
 CREATE FUNCTION public.claim_web_activity() RETURNS TABLE(tenant_id uuid, id text)
     LANGUAGE sql SECURITY DEFINER
@@ -5894,6 +5888,8 @@ ALTER TABLE public.webhooks ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.webui_model_configs ENABLE ROW LEVEL SECURITY;
 
+REVOKE ALL ON FUNCTION public.claim_eligible_runs(now bigint, claude_tenant uuid, person_created_before bigint) FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.qm_claim_regular_runs(lease_until bigint, worker text, now bigint, lim integer, serving_ids uuid[], before_priority integer, before_created bigint, before_seq bigint) FROM PUBLIC;
@@ -5937,7 +5933,7 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0031-i
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0032-channel-messages-memory-claimed', '7239e496c803c4bf9c6df78a89339bbe0c36525d9d3dc24e1c8c7e7a5d4ffd66');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0033-channel-messages-unclaimed-memory-index', 'd44bf885e4edb236f1bef4ba12fb963ade8bf606bcbeb27f80ad45a0705348d5');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0034-channel-messages-unclaimed-memory-latest-index', 'cd99653d9cedd00314085dac3b05c72b16272ba0b41030b069a10c41782dc9ac');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', '9b04f0b76fe97826d7938df669889b86d15a95800a064ac4cb16dd94cebf6107');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0035-classify-claude-code-execution', 'ab1b5cbf146e4bfeffd119dc5027ca84be3ed7250a8961fe43beccbe1d80e10b');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0036-index-claude-code-claims', '91253d70ad17c786afcb215d04e51007109c79972de096cc38d7aa6c125dd419');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0037-index-pending-claude-code-claims', '097f5baf80741d14a1dbcccdeb92265be9416eb4371f533731632cbcb91fe16a');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0038-serialize-claude-code-claims', '0b35939b090c76b9d402cd8d5d1971e90b0a9cd04716fcbaa3acaacf13ca25e1');
@@ -5950,4 +5946,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0044-b
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-unblock-claude-code-decline-chains', 'ec4892c6809821fee3310b863b9456a06cac0ac06586f289bf538478ec61940d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', '9fd7cdd4ef76ed6010ad98e36a7f602bea1ded78d57c053696aa86fdba4579e3');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');
-INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', '78bfafba21d7159247c48b369306de5f632dc915af56d70d28b245b3229e3469');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', '144bd748ceb21aed678e21d09d69e425a9ced050f68317b0d08070405ec8929f');

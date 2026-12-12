@@ -1,3 +1,4 @@
+import { isUuid } from "../../../plugins/chassis/src/uuid.ts";
 import { fromJSONSchema, z, ZodObject } from "zod";
 import type { ClientToolDeclaration, SurfaceBriefing, TurnRequest } from "../../types.ts";
 import { promptText } from "../../util/text.ts";
@@ -276,10 +277,7 @@ async function getActiveRunForThread(ctx: ApiCtx): Promise<void> {
   const { res, app, url, actor } = ctx;
   const threadRef = url.searchParams.get("threadRef") ?? "";
   if (!threadRef) return sendJson(res, 400, { error: "bad_request", message: "threadRef required" });
-  const ids = [...new Set(url.searchParams.getAll("recover").filter((id) => /^[a-f0-9-]{36}$/i.test(id)))].slice(
-    0,
-    120,
-  );
+  const ids = [...new Set(url.searchParams.getAll("recover").filter(isUuid))].slice(0, 120);
   const recovery =
     ids.length && actor?.p && !actor.imp && usesBrowserSession(ctx.req, { browser: "embed" })
       ? await app.queuedRunRecovery(tenantOf(ctx), threadRef, actor.p, ids)

@@ -4,17 +4,12 @@ import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import { CONFIG_DEFAULTS, type claudeCodeForTenant } from "../../config.ts";
 import { samePerson } from "../../directory/person.ts";
-import {
-  CLAUDE_CODE_MODEL,
-  ClaudeCodeError,
-  checkClaudeCodeAuth,
-  claudeCodePrompt,
-  claudeCodeRevisionPrompt,
-  runClaudeCode,
-} from "../../model/claude-code-cli.ts";
+import { CLAUDE_CODE_MODEL, ClaudeCodeError, checkClaudeCodeAuth, runClaudeCode } from "../../model/claude-code-cli.ts";
 import {
   claudeCodeHistory,
   claudeCodeHistoryPayload,
+  claudeCodePrompt,
+  claudeCodeRevisionPrompt,
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../../model/claude-code-history.ts";

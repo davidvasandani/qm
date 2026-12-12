@@ -82,7 +82,7 @@ export interface Run {
   deliveryState: RunDeliveryState | null;
   turnUserSeq: number | null;
   claudeCodeReplySaved?: true;
-  executionClass?: "regular" | "claude-code" | "claude-code-decline";
+  executionClass: "regular" | "claude-code" | "claude-code-decline";
   dedupKey: string | null;
   attempts: number;
   errorAttempts: number;

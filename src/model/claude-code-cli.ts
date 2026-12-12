@@ -1,6 +1,3 @@
-import { claudeCodeHistoryEntryChars, claudeCodeHistoryPayload } from "./claude-code-history.ts";
-import type { ReplyVerdict } from "../agent/agent.ts";
-import { COMPACT_KEEP_PERCENT } from "../agent/context-compaction.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -9,7 +6,6 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { withAbort } from "../util/async.ts";
-import { countTokens } from "../util/tokens.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
 type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
@@ -128,6 +124,7 @@ async function invoke(
         let result: CliResult | undefined;
         const stderrHash = createHash("sha256");
         let stderrBytes = 0;
+        let stderrPrefix = "";
         let spawnError: NodeJS.ErrnoException | undefined;
         let cliSpawnError: string | undefined;
         let cliSignal: string | undefined;
@@ -152,6 +149,7 @@ async function invoke(
         stderrStream!.on("data", (chunk: Buffer) => {
           stderrBytes += chunk.length;
           stderrHash.update(chunk);
+          if (stderrPrefix.length < 1024) stderrPrefix += chunk.toString("utf8").slice(0, 1024 - stderrPrefix.length);
         });
         child.on("error", (error: NodeJS.ErrnoException) => {
           spawnError = error;
@@ -162,6 +160,7 @@ async function invoke(
           if (stopped) return;
           if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && authOutput))) {
             const spawnCode = validatedErrorCode(spawnError?.code) ?? cliSpawnError;
+            const option = rejectedOption(stderrPrefix, args);
             console.warn("[claude-code] process failed", {
               operation: auth ? "auth-status" : "chat",
               code: spawnCode ?? code,
@@ -169,7 +168,8 @@ async function invoke(
               diagnostic:
                 (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
                 resultDiagnostic(result) ??
-                "unclassified CLI failure",
+                (option ? "unsupported CLI option" : stderrDiagnostic(stderrPrefix)),
+              ...(option ? { rejectedOption: option } : {}),
               ...(stderrBytes ? { stderrBytes, diagnosticId: stderrHash.digest("hex").slice(0, 16) } : {}),
             });
             return reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
@@ -205,6 +205,26 @@ const SPAWN_DIAGNOSTICS = new Map([
   ["EPERM", "CLI local access denied"],
   ["EISDIR", "CLI wrapper or input file could not be opened"],
 ]);
+
+function rejectedOption(stderr: string, args: readonly string[]): string | undefined {
+  for (const line of stderr.split("\n")) {
+    for (const prefix of ["error: unknown option ", "error: unrecognized option "]) {
+      if (!line.startsWith(prefix)) continue;
+      const name = line.slice(prefix.length).trim().split(" ")[0]?.replaceAll("'", "").replaceAll('"', "");
+      if (name?.startsWith("--") && args.includes(name)) return name;
+    }
+  }
+  return undefined;
+}
+
+function stderrDiagnostic(stderr: string): string {
+  const message = stderr.toLowerCase();
+  if (message.includes("authentication") || message.includes("not logged in")) return "CLI authentication failed";
+  if (message.includes("certificate") || message.includes("enotfound") || message.includes("econnrefused"))
+    return "CLI network connection failed";
+  if (message.includes("settings") || message.includes("configuration")) return "CLI configuration failed";
+  return "unclassified CLI failure";
+}
 
 type CliResult = { type?: string; subtype?: string; is_error?: boolean; result?: string };
 
@@ -274,77 +294,6 @@ function parseCliJson(text: string) {
   }
 }
 
-type ChatMessage = { role: "user" | "assistant"; text: string | null };
-
-function fittingHistoryStart(length: number, fits: (start: number) => boolean): number {
-  let start = 0;
-  let end = length;
-  while (start < end) {
-    const next = Math.floor((start + end) / 2);
-    if (fits(next)) end = next;
-    else start = next + 1;
-  }
-  return start;
-}
-
-export async function claudeCodePrompt(
-  history: AsyncIterable<ChatMessage> | readonly ChatMessage[],
-  text: string,
-  maxTokens: number,
-  admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
-  historyScreenChars = Infinity,
-  onHistorySizeLimit?: () => void,
-): Promise<string | null> {
-  const current = JSON.stringify({ role: "user", text });
-  const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
-  const required = envelope([]);
-  const currentTokens = countTokens(required);
-  if (currentTokens > maxTokens) return null;
-  const historyBudget = Math.min(maxTokens - currentTokens, (maxTokens * COMPACT_KEEP_PERCENT.default) / 100);
-  let historyTokens = 0;
-  const candidates: string[] = [];
-  let screenChars = claudeCodeHistoryPayload([], current).length;
-  for await (const item of history) {
-    const message = JSON.stringify({ role: item.role, text: item.text });
-    if (Number.isFinite(historyScreenChars)) {
-      screenChars += claudeCodeHistoryEntryChars(message, candidates.length > 0);
-      if (screenChars > historyScreenChars) {
-        onHistorySizeLimit?.();
-        break;
-      }
-    }
-    historyTokens += countTokens(`${message},`);
-    if (historyTokens > historyBudget) break;
-    candidates.push(message);
-  }
-  const chronological = candidates.reverse();
-  const fits = (start: number) => countTokens(envelope(chronological.slice(start))) <= maxTokens;
-  const prior = fits(0) ? chronological : chronological.slice(fittingHistoryStart(chronological.length, fits));
-  return envelope(prior.length ? await admitHistory(prior) : prior);
-}
-
-export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdict: ReplyVerdict, maxTokens: number) {
-  const revision = JSON.stringify({
-    role: "user",
-    text:
-      verdict.action === "prod"
-        ? `QM's reply check requested that you continue. ${verdict.message} Return the complete reply, including the draft above.`
-        : `QM's reply check requested a revision. ${verdict.message} Write the full reply again.`,
-  });
-  const messages = JSON.parse(prepared) as Array<{ role: string; text: string | null }>;
-  const guidance = messages[0]?.role === "system" ? messages.shift() : undefined;
-  const current = messages.pop();
-  const required = [JSON.stringify(current), JSON.stringify({ role: "assistant", text: draft }), revision];
-  const instructions = guidance ? [JSON.stringify(guidance)] : [];
-  const history = messages.map((message) => JSON.stringify(message));
-  const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) => countTokens(prompt) <= maxTokens;
-  const full = envelope(0);
-  if (fits(full)) return full;
-  if (!fits(envelope(history.length))) return null;
-  return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
-}
-
 export async function runClaudeCode(
   config: Config,
   prompt: string,
@@ -397,6 +346,7 @@ export async function runClaudeCode(
     return result.result;
   console.warn("[claude-code] chat returned no reply", {
     diagnostic: resultDiagnostic(result) ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
+    ...(result?.subtype === "success" ? { resultSubtype: "success" } : {}),
   });
   throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
 }

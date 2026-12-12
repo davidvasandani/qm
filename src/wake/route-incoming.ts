@@ -1,4 +1,3 @@
-import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { samePerson } from "../directory/person.ts";
 import type { Run } from "../runs/run-store.ts";
 import type { TurnOrigin } from "../types.ts";
@@ -68,10 +67,7 @@ export function stopsLiveWork(message: Pick<Incoming, "origin" | "text" | "selfH
 }
 
 export function liveTurnOf(run: Run, handlesThisMessage = false): Extract<LiveTurn, { kind: "run" }> {
-  const interactive =
-    run.executionClass === undefined
-      ? !isClaudeCodeModel(run.request.model)
-      : run.executionClass === "regular" && !run.claudeCodeReplySaved;
+  const interactive = run.executionClass === "regular" && !run.claudeCodeReplySaved;
   return {
     kind: "run",
     origin: run.request.origin.kind,

@@ -141,25 +141,9 @@ CREATE OR REPLACE FUNCTION public.qm_run_blockers(candidate public.runs, now big
     OFFSET 0
     $$;
 
-CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
-    SET search_path TO 'public', 'pg_temp'
-    AS $_$ WITH eligible AS NOT MATERIALIZED (
-      SELECT candidate.* FROM runs candidate WHERE candidate.status='pending' AND candidate.retry_after <= $2
-         AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $2, false))
-         AND candidate.tenant_id IN (SELECT qm_serving_tenants())
-         AND candidate.claim_priority=0 AND candidate.created_at <= $1
-    )
-    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
-    UNION ALL
-    (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
-      WHERE candidate.tenant_id=$3 AND candidate.execution_class = 'claude-code'
-        AND (SELECT qm_claude_code_slot_available($3, true)) LIMIT 1)
-    LIMIT 1 $_$;
-
-CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
-    LANGUAGE sql SECURITY DEFINER
+CREATE FUNCTION public.claim_eligible_runs(now bigint, claude_tenant uuid, person_created_before bigint)
+    RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql STABLE
     SET search_path TO 'public', 'pg_temp'
     AS $$
       WITH eligible AS NOT MATERIALIZED (
@@ -167,6 +151,7 @@ CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint, claude_tenant
         WHERE candidate.status='pending' AND candidate.retry_after <= $1
           AND candidate.tenant_id IN (SELECT qm_serving_tenants())
           AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, $1, false))
+          AND ($3 IS NULL OR (candidate.claim_priority=0 AND candidate.created_at <= $3))
       )
       (SELECT candidate.tenant_id, candidate.id FROM eligible candidate
         WHERE candidate.execution_class <> 'claude-code' LIMIT 1)
@@ -176,6 +161,18 @@ CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint, claude_tenant
           AND (SELECT qm_claude_code_slot_available($2, true)) LIMIT 1)
       LIMIT 1
     $$;
+
+REVOKE ALL ON FUNCTION public.claim_eligible_runs(bigint, uuid, bigint) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.claim_waiting_runs(created_before bigint, now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$ SELECT * FROM claim_eligible_runs($2, $3, $1) $$;
+
+CREATE OR REPLACE FUNCTION public.claim_available_runs(now bigint, claude_tenant uuid) RETURNS TABLE(tenant_id uuid, id text)
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$ SELECT * FROM claim_eligible_runs($1, $2, NULL) $$;
 
 CREATE OR REPLACE FUNCTION public.expire_unclaimed_claude_code_runs(created_before bigint, now bigint)
     RETURNS TABLE(tenant_id uuid, id text)

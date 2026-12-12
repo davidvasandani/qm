@@ -36,7 +36,11 @@ test("a different model account queues; a personal account steers only its owner
     reason: "account",
   });
   assert.equal(routeIncoming({ ...person, actorId: "U2" }, live, steer).kind, "steer");
-  const unrecorded = { request: { origin: { kind: "human" }, actor: { id: "U1" } }, dedupKey: null } as unknown as Run;
+  const unrecorded = {
+    executionClass: "regular",
+    request: { origin: { kind: "human" }, actor: { id: "U1" } },
+    dedupKey: null,
+  } as unknown as Run;
   assert.equal(routeIncoming(person, liveTurnOf(unrecorded), steer).kind, "steer");
 });
 
@@ -96,6 +100,7 @@ test("an empty message is dropped before any reason to run it as its own turn", 
 
 test("an explicit steer to a Claude Code run queues while stop still aborts", () => {
   const run = {
+    executionClass: "claude-code",
     request: { origin: { kind: "human" }, actor: { id: "U1" }, model: "claude-code" },
   } as unknown as Run;
   const cli = liveTurnOf(run);

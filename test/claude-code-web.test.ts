@@ -15,6 +15,8 @@ import { personalScope } from "../src/types.ts";
 import { test } from "node:test";
 import {
   claudeCodeHistoryPayload,
+  claudeCodePrompt,
+  claudeCodeRevisionPrompt,
   claudeCodeHistoryWindow,
   screenClaudeCodeHistory,
 } from "../src/model/claude-code-history.ts";
@@ -24,13 +26,7 @@ import { createPgPool } from "../src/persistence/pg-pool.ts";
 import { testTenant } from "./support/test-tenant.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { screenChunks } from "../src/core/orchestrator/security-screen.ts";
-import {
-  AUTOMATIC_CLAUDE_CODE_MODEL,
-  isClaudeCodeModel,
-  claudeCodePrompt,
-  claudeCodeRevisionPrompt,
-  runClaudeCode,
-} from "../src/model/claude-code-cli.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, isClaudeCodeModel, runClaudeCode } from "../src/model/claude-code-cli.ts";
 import { countTokens } from "../src/util/tokens.ts";
 import { webMeConfig } from "../src/api/routes/web-me.ts";
 import { createServer } from "../src/api/server.ts";
