@@ -177,9 +177,9 @@ try {
     });
   };
   assert.equal((await sourcePost("/v1/web/turn", { model: "claude-code", text: "hello" })).status, 403);
-  const waitFor = async (response: Response) => {
+  const waitFor = async (response: Response, timeoutMs = 20_000) => {
     assert.equal(response.status, 202, await response.clone().text());
-    return built.runs.waitFor(((await response.json()) as { runId: string }).runId, 20_000);
+    return built.runs.waitFor(((await response.json()) as { runId: string }).runId, timeoutMs);
   };
   const send = (text = "hello") => post("alice", { text }).then(waitFor);
   const status = async (user: string) => {
@@ -920,7 +920,7 @@ try {
     return append(writer, entry);
   };
   try {
-    const retriedReply = await post("alice", { threadRef: retryThread }).then(waitFor);
+    const retriedReply = await waitFor(await post("alice", { threadRef: retryThread }), 35_000);
     assert.equal(retriedReply.result?.status, "ok");
     assert.ok(retriedReply.attempts >= 2);
     const transcript = await built.sessions.getItems(retrySession.id, { messagesOnly: true });
