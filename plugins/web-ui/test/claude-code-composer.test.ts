@@ -59,7 +59,7 @@ for (const regularModels of [false, true]) {
       assert.match(queued?.textContent ?? "", /Queued/);
       assert.doesNotMatch(queued?.textContent ?? "", /Steer/);
       assert.doesNotMatch(composer.state.host!.textContent ?? "", /Could not load runtime settings/);
-      assert.equal(composer.state.host!.querySelector<HTMLButtonElement>(".composer-attach")?.disabled, true);
+      assert.equal(composer.state.host!.querySelector(".composer-attach"), null);
       const paste = new window.Event("paste", { bubbles: true, cancelable: true });
       Object.defineProperty(paste, "clipboardData", {
         value: { items: [{ kind: "file", getAsFile: () => new window.File(["a"], "a.txt") }] },
