@@ -1,3 +1,4 @@
+import { NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
 import type { PoolClient } from "pg";
 import type { Tenant } from "../tenants/context.ts";
 import { jsonbStringify } from "../util/text.ts";
@@ -41,7 +42,7 @@ export async function rehomeSharedChatRuns(
            (request::jsonb->>'model' = 'claude-code:auto' AND request::jsonb->'approval' IS NOT NULL))
        RETURNING *
      )
-     SELECT refused.*, pg_notify('qm_run_available', to_json(encode(sha256(convert_to(session_id, 'UTF8')), 'hex'))::text)
+     SELECT refused.*, ${NOTIFY_SESSION_AVAILABLE}
      FROM refused`,
     [tenant.id, threadRefs, Date.now()],
   );
