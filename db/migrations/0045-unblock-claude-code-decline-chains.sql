@@ -1,8 +1,8 @@
 CREATE FUNCTION public.qm_run_declines_claude_code(request text)
     RETURNS boolean LANGUAGE sql IMMUTABLE
     AS $$
-      SELECT COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
-        AND $1::jsonb#>>'{approval,approved}' = 'false', false)
+      SELECT CASE WHEN pg_input_is_valid($1, 'jsonb') THEN COALESCE($1::jsonb->>'model' IN ('claude-code','claude-code:auto')
+        AND $1::jsonb#>>'{approval,approved}' = 'false', false) ELSE false END
     $$;
 
 CREATE OR REPLACE FUNCTION public.qm_run_blockers(candidate public.runs, now bigint, behind_running boolean)

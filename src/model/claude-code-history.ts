@@ -41,7 +41,7 @@ export function claudeCodeHistoryPayload(messages: readonly string[], current: s
   ]);
 }
 
-export function claudeCodeHistoryEntryChars(message: string, needsSeparator: boolean): number {
+function claudeCodeHistoryEntryChars(message: string, needsSeparator: boolean): number {
   return JSON.stringify(message).length - 2 + (needsSeparator ? 2 : 0);
 }
 

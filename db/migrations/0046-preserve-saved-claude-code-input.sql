@@ -5,7 +5,7 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs)
       SELECT ($1).turn_user_seq IS NOT NULL OR EXISTS (
         SELECT 1 FROM items
         WHERE items.tenant_id = ($1).tenant_id
-          AND items.turn_id = CASE WHEN ($1).id ~ '^[0-9a-fA-F-]{36}$' THEN ($1).id::uuid END
+          AND items.turn_id = CASE WHEN pg_input_is_valid(($1).id, 'uuid') THEN ($1).id::uuid END
           AND items.kind IN ('UserMessage', 'SteeringMessage')
       )
     $$;

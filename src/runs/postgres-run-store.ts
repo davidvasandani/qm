@@ -259,7 +259,7 @@ export function createPostgresRunStore(
            THEN (request::jsonb || $4::jsonb) - 'model'
            ELSE request::jsonb || $4::jsonb END::text
          WHERE tenant_id = $1 AND id = $2 AND lease_token = $3 AND status = 'running'`,
-        [tenant.id, runId, leaseToken, pgTextSafe(JSON.stringify(request))],
+        [tenant.id, runId, leaseToken, jsonbStringify(request)],
       );
     },
 
