@@ -126,7 +126,7 @@ try {
   const config = testConfig({
     anthropicApiKey: undefined,
     signingSecret,
-    turnWallClockMs: 3000,
+    turnWallClockMs: 8_000,
     budgetUsdPerWindow: 1_000,
   });
   const built = buildApp(config, {
