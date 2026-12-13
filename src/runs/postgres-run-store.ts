@@ -1,15 +1,12 @@
+import { recoverSavedClaudeReply } from "./claude-code-recovery.ts";
 import type { PoolClient } from "pg";
-import { isPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
-import { rowToSession } from "../sessions/session-rows.ts";
-import { sessionPrivacyLockKey } from "../sessions/session-store.ts";
 import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
-import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
 import { randomUUID } from "node:crypto";
 import { createPgPool } from "../persistence/pg-pool.ts";
 import { jsonbStringify, pgTextSafe } from "../util/text.ts";
 import { isObj } from "../util/objects.ts";
-import { personalScope, type TurnResult } from "../types.ts";
+import type { TurnResult } from "../types.ts";
 import type { EnqueueInput, EnqueueResult, ReapEvent, Run, RunStop, RunStore } from "./run-store.ts";
 import { countedClaims, isTerminal, runPriority, stopErrorCode, withTraceCarrier } from "./run-store.ts";
 import { createRunWatch, NOTIFY_SESSION_AVAILABLE } from "./run-watch.ts";
@@ -355,72 +352,12 @@ export function createPostgresRunStore(
           if (!candidate) return;
           const run = rowToRun(candidate);
           if (run.claudeCodeReplySaved) {
-            const {
-              rows: [saved],
-            } = await client.query(
-              `SELECT i.session_id, i.seq, i.text, i.body, input.seq AS user_seq, i.kind
-               FROM items i
-               LEFT JOIN qm_saved_chat_input_entries($1, ARRAY[$2::uuid]) input ON input.turn_id = i.turn_id
-               WHERE i.tenant_id = $1 AND i.turn_id = $2
-                 AND (i.kind = 'Stop' OR
-                   (i.kind = 'AgentMessage' AND i.variant IS NULL AND i.body->>'model' = 'claude-code'))
-               ORDER BY (i.kind = 'Stop') DESC, i.seq DESC LIMIT 1`,
-              [tenant.id, run.id],
-            );
-            if (saved?.kind === "Stop") {
-              const terminal = await finishRun(
-                run.id,
-                run.leaseToken,
-                { status: "silent", sessionId: String(saved.session_id), stopped: true },
-                client,
-              );
-              return terminal ? { run, recovered: terminal } : undefined;
-            }
-            if (saved && typeof saved.text === "string") {
-              const sessionId = String(saved.session_id);
-              const {
-                rows: [lock],
-              } = await client.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired", [
-                sessionPrivacyLockKey(tenant.id, sessionId),
-              ]);
-              if (!lock?.acquired) return;
-              const {
-                rows: [current],
-              } = await client.query(
-                `SELECT s.*, ARRAY(SELECT p.principal_id FROM participants p
-                   WHERE p.tenant_id = s.tenant_id AND p.session_id = s.id) AS recovery_participants
-                 FROM sessions s WHERE s.tenant_id = $1 AND s.id = $2`,
-                [tenant.id, sessionId],
-              );
-              if (
-                !current ||
-                !isPrivateClaudeCodeChat(
-                  rowToSession(current),
-                  personalScope(run.request.actor.id),
-                  run.request.actor.id,
-                  current.recovery_participants as string[],
-                )
-              ) {
-                const terminal = await finishRun(
-                  run.id,
-                  run.leaseToken,
-                  { status: "refused", sessionId, reason: "Claude Code requires a private personal chat." },
-                  client,
-                );
-                return terminal ? { run, recovered: terminal } : undefined;
-              }
-              const userSeq = run.turnUserSeq ?? (saved.user_seq == null ? null : Number(saved.user_seq));
-              const result: TurnResult = {
-                status: "ok",
-                sessionId: String(saved.session_id),
-                reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
-                sourceAssistantEntrySeq: Number(saved.seq),
-                ...(userSeq === null ? {} : { sourceUserSeq: userSeq }),
-              };
-              const terminal = await finishRun(run.id, run.leaseToken, result, client);
-              return terminal ? { run, recovered: terminal } : undefined;
-            }
-            return { run, retired: await retire(run, "saved Claude Code reply is missing", false, { client }) };
+            const result = await recoverSavedClaudeReply(client, tenant.id, run);
+            if (result === "contended") return;
+            if (result === "missing")
+              return { run, retired: await retire(run, "saved Claude Code reply is missing", false, { client }) };
+            const terminal = await finishRun(run.id, run.leaseToken, result, client);
+            return terminal ? { run, recovered: terminal } : undefined;
           }
           const tooOld = opts?.maxAgeMs !== undefined && run.startedAt !== null && now - run.startedAt > opts.maxAgeMs;
           const reason = tooOld ? "run exceeded max age (reaped)" : "lease expired (reaped)";
