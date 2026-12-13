@@ -290,7 +290,9 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text)");
+    await client.query(
+      "CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text, result text, lease_token text, lease_expires_at bigint, worker_id text, finished_at bigint, returned_at bigint)",
+    );
     const recoverable = JSON.stringify({ text: "before\u0000after", literal: String.raw`\u0000` });
     const literal = JSON.stringify({ text: String.raw`\u0000` });
     const irrecoverable = String.raw`{"text":"\ud800\u0000"}`;
@@ -313,6 +315,25 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
       irrecoverable,
       history: recoverable,
     });
+    const retire = await readFile(
+      new URL("../db/migrations/0052-retire-unusable-legacy-run-requests.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query(
+      "UPDATE runs SET worker_id='worker', lease_token='lease', lease_expires_at=10 WHERE id='irrecoverable'",
+    );
+    assert.equal((await client.query(retire.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 1);
+    assert.equal((await client.query(retire.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 0);
+    const {
+      rows: [failed],
+    } = await client.query("SELECT * FROM runs WHERE id='irrecoverable'");
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.request, irrecoverable);
+    assert.equal(failed.worker_id, null);
+    assert.equal(failed.lease_token, null);
+    assert.equal(failed.lease_expires_at, null);
+    assert.ok(failed.finished_at);
+    assert.equal(failed.finished_at, failed.returned_at);
   } finally {
     await client.query("ROLLBACK");
     client.release();
