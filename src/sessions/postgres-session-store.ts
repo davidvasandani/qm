@@ -1,3 +1,8 @@
+import { rehomeSharedChatRuns } from "../runs/run-rehome.ts";
+import type { Run } from "../runs/run-store.ts";
+import { AUTOMATIC_CLAUDE_CODE_MODEL, CLAUDE_CODE_MODEL } from "../model/claude-code-cli.ts";
+import { bumpDurableMapVersion } from "../persistence/durable-map.ts";
+import { ChatRouteConflict, sessionPrivacyLockKey } from "./session-store.ts";
 import { rosterIds } from "../directory/person.ts";
 import { canonicalJson } from "../../cli/src/canonical-json.ts";
 import { randomUUID } from "node:crypto";
@@ -267,7 +272,20 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
     },
 
     async setPersona(sessionId, personaId): Promise<void> {
-      await q("UPDATE sessions SET persona_id = $2 WHERE id = $1", [sessionId, personaId]);
+      const [result] = await q(
+        `WITH target AS MATERIALIZED (
+           SELECT id, claude_code_chat, type, surface FROM sessions WHERE id = $1 FOR NO KEY UPDATE
+         ), updated AS (
+           UPDATE sessions s SET persona_id = $2 FROM target
+           WHERE s.id = target.id AND
+             ($2::text IS NULL OR target.claude_code_chat IS DISTINCT FROM true
+               OR target.type <> 'dm' OR target.surface <> 'web')
+           RETURNING s.id
+         )
+         SELECT EXISTS(SELECT FROM target) AND NOT EXISTS(SELECT FROM updated) AS conflict`,
+        [sessionId, personaId],
+      );
+      if (result?.conflict) throw new ChatRouteConflict();
     },
 
     async personasOfThreads(threadRefs): Promise<Map<string, Set<string>>> {
@@ -322,9 +340,29 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
       return rows.map((r) => ({ id: r.id as string, threadRef: r.thread_ref as string }));
     },
 
-    async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta) {
-      await db.forTenant(tenant).q(
-        `WITH moved AS (
+    async shareChat(tenant, rosterFrom, sessionIds, memberIds, scopeId, spawnMeta, requests) {
+      return db.forTenant(tenant).transaction(async (client) => {
+        let refused: Run[] = [];
+        if (rosterFrom) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            sessionPrivacyLockKey(tenant.id, rosterFrom),
+          ]);
+          if (requests?.size) refused = await rehomeSharedChatRuns(client, tenant, requests);
+          const privateInput = `tenant_id = $1 AND lower(json->>'sessionId') = ANY($2::text[])
+            AND json->>'kind' = 'input' AND json#>>'{request,model}' = ANY($3::text[])`;
+          const approvalParams = [
+            tenant.id,
+            sessionIds.map((id) => id.toLowerCase()),
+            [CLAUDE_CODE_MODEL, AUTOMATIC_CLAUDE_CODE_MODEL],
+          ];
+          const pending = await client.query(`SELECT 1 FROM approvals WHERE ${privateInput} LIMIT 1`, approvalParams);
+          if (pending.rowCount) {
+            await bumpDurableMapVersion(client, "approvals");
+            await client.query(`DELETE FROM approvals WHERE ${privateInput}`, approvalParams);
+          }
+        }
+        await client.query(
+          `WITH moved AS (
            UPDATE sessions s
               SET type = 'group', fire_and_forget = false, scope_id = $4, spawn_meta = COALESCE(m.meta, s.spawn_meta)
              FROM unnest($3::text[], $5::text[]) AS m(id, meta)
@@ -337,18 +375,20 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
          INSERT INTO participants(tenant_id, session_id, principal_id)
          SELECT $1, moved.id, roster.principal_id FROM moved CROSS JOIN roster
          ON CONFLICT (tenant_id, session_id, principal_id) DO NOTHING`,
-        [
-          tenant.id,
-          rosterFrom,
-          [...sessionIds],
-          scopeId,
-          sessionIds.map((id) => {
-            const meta = spawnMeta.get(id);
-            return meta ? JSON.stringify(meta) : null;
-          }),
-          [...memberIds],
-        ],
-      );
+          [
+            tenant.id,
+            rosterFrom,
+            [...sessionIds],
+            scopeId,
+            sessionIds.map((id) => {
+              const meta = spawnMeta.get(id);
+              return meta ? JSON.stringify(meta) : null;
+            }),
+            [...memberIds],
+          ],
+        );
+        return refused;
+      });
     },
 
     unshareChat: (tenant, sessionIds, memberId) => participants.removeParticipants(sessionIds, [memberId], tenant),
@@ -498,6 +538,15 @@ export function createPostgresSessionStore(connectionString: string, opts: Store
         [tenant.id, principalIds],
       );
       return Boolean(rows[0]?.present);
+    },
+
+    async hasPinnedClaudeCodeChat(tenant, scope) {
+      const [row] = await db.forTenant(tenant).q(
+        `SELECT EXISTS(SELECT 1 FROM sessions
+          WHERE tenant_id = $1 AND scope_id = $2 AND type = 'dm' AND claude_code_chat IS TRUE) AS present`,
+        [tenant.id, scope],
+      );
+      return row?.present === true;
     },
 
     async sessionsByThreadRefs(threadRefs): Promise<SessionRef[]> {

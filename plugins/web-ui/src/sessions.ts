@@ -54,7 +54,6 @@ import {
   type PendingApproval,
   type CoreProject,
   type CoreSession,
-  userSendMessage,
 } from "./core-bridge";
 import { deepLinkPath, isPlainLeftClick, sessionLink, UI_BASE } from "./deep-link";
 import {
@@ -126,7 +125,6 @@ import {
   syncDocumentTitle,
   syncUrlFromState,
 } from "./shell";
-import { newChatDraftKey, saveDraft } from "./drafts";
 import { beginNavigation, endNavigation } from "./url-history";
 import { allConversations, isLiveConversation, mainConversation } from "./conversations";
 import type { Conversation } from "./conv-types";
@@ -695,9 +693,8 @@ export function startTemporaryChat(): Conversation {
 }
 
 export function startChatWithDraft(draft: string, scopeId: string | null = null, name: string | null = null): void {
-  saveDraft(newChatDraftKey(appState.me?.user), draft);
   switchView("chats");
-  startNewChat(scopeId, name);
+  stageRegularDraft(draft, scopeId, name);
 }
 
 export function startNewChat(
@@ -712,6 +709,32 @@ export function startNewChat(
   } finally {
     if (endNavigation(navigation)) syncUrlFromState(undefined, "push");
   }
+}
+
+function stageRegularDraft(
+  text: string,
+  scopeId: string | null = null,
+  name: string | null = null,
+): Conversation | null {
+  const conversation = startNewChat(scopeId, name);
+  if (!conversation) return null;
+  conversation.useRegularChat({ carryDraft: false });
+  conversation.composer.stageGeneratedDraft(text);
+  return conversation;
+}
+
+export async function promptNewRegularChat(text: string): Promise<void> {
+  const conversation = stageRegularDraft(text);
+  const agent = conversation?.state.agent;
+  if (!conversation || !agent) return;
+  await conversation.composer.refreshRuntimeSelection(conversation.state.scopeId, agent);
+  if (
+    conversation.state.agent === agent &&
+    conversation.composer.state.draft === text &&
+    conversation.composer.state.attachments.length === 0 &&
+    conversation.composer.currentModelOption()
+  )
+    await conversation.composer.submit();
 }
 
 export function openNewChat(scopeId: string | null, name: string | null, threadRef?: string): Conversation | null {
@@ -2333,7 +2356,7 @@ export async function openSessionInto(
           void refreshSessions({ silent: true });
           showMeetingsPage();
         },
-        (prompt) => void startNewChat()?.state.agent?.prompt(userSendMessage(prompt)),
+        (prompt) => void promptNewRegularChat(prompt),
       ),
     );
     renderList();
@@ -2451,7 +2474,7 @@ function mountTranscript(
       s.scopeId,
       itemsToMessages(split.current, transcriptModel()),
       s.channelName ?? null,
-      s,
+      { ...s, claudeCodeRoute: page.session?.claudeCodeRoute, claudeCodeChat: page.session?.claudeCodeChat },
       itemsToMessages(split.inherited, transcriptModel()),
     );
     const rawEarlier = page.earlierItems ?? 0;

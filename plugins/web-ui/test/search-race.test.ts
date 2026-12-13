@@ -74,6 +74,7 @@ Object.defineProperty(globalThis, "location", {
 after(env.close);
 
 let openChatSearch: () => void;
+let allConversations: typeof import("../src/conversations.ts").allConversations;
 
 beforeEach(async () => {
   requests = [];
@@ -86,6 +87,7 @@ beforeEach(async () => {
   const { appState } = await env.vite.ssrLoadModule("/src/shell.ts");
   const { sessionsState } = await env.vite.ssrLoadModule("/src/sessions.ts");
   ({ openChatSearch } = await env.vite.ssrLoadModule("/src/search.ts"));
+  ({ allConversations } = await env.vite.ssrLoadModule("/src/conversations.ts"));
   appState.me = { user: "tester", personalScope: "personal:tester", org: "test" };
   appState.currentView = "chats";
   appState.mainEl = document.querySelector("main");
@@ -113,7 +115,7 @@ const chatRows = () => texts(".chat-search-row.hit .chat-search-snippet");
 const chatTitles = () => texts(".chat-search-row.chat .chat-search-title");
 const resourceRows = () => texts(".chat-search-row.resource .chat-search-title");
 const searching = /Searching messages…/;
-const asked = () => document.querySelector("main")!.textContent!.includes("Find the chat");
+const asked = () => allConversations().some(({ composer }) => composer.state.draft.includes("Find the chat"));
 const hit = (sessionId: string) => ({ sessionId, entryType: "user", snippet: `${sessionId} text`, createdAt: 1 });
 const resource = (title: string) => ({ kind: "skills", id: title.toLowerCase(), title, snippet: "" });
 

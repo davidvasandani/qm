@@ -32,6 +32,7 @@ const turn = (text: string, deliveryTarget?: string): OrchestratorInput => ({
 
 function run(over: Partial<Run>): Run {
   return {
+    executionClass: "regular",
     id: "r-1",
     tenantId: TEST_TENANT,
     sessionId: "s-1",

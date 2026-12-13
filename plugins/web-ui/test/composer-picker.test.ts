@@ -211,7 +211,7 @@ test("the personal-account picker preserves composer choices and saves context d
       [...host.querySelectorAll(".loadout-pick .loadout-name")].map((row) => row.textContent);
 
     await mount();
-    assert.match(composer!.state.error, /Could not load runtime settings/);
+    assert.match(host.textContent!, /Could not load runtime settings/);
     await composer!.refreshRuntimeSelection(null, agent);
     assert.equal(composer!.state.error, "", "a successful retry clears the runtime-load notice");
     assert.equal(agent.state.model.id, "alpha", "saved prefixed selection resolves against the current catalog");

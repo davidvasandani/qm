@@ -20,7 +20,7 @@ export interface ApprovalCardOptions {
   typing: boolean;
   busy: boolean;
   decide: (decision: ApprovalDecision) => void;
-  approveAll: () => void;
+  approveAll?: () => void;
   declineAll: () => void;
 }
 
@@ -97,7 +97,7 @@ function approvalBody(a: PendingApproval): TemplateResult {
 
 function scopeLinks(a: PendingApproval, o: ApprovalCardOptions): TemplateResult | typeof nothing {
   const modes = (["session", "always"] as const).filter((m) => a.grantModes?.[m] !== false);
-  if (!modes.length) return nothing;
+  if (!o.approveAll || !modes.length) return nothing;
   return html`<div class="ac-scopes">
     ${modes.map(
       (scope) =>
@@ -113,7 +113,7 @@ function scopeLinks(a: PendingApproval, o: ApprovalCardOptions): TemplateResult 
 }
 
 function footer(count: number, o: ApprovalCardOptions): TemplateResult | typeof nothing {
-  if (o.docked) return nothing;
+  if (o.docked || !o.approveAll) return nothing;
   return html`<div class="ac-actions">
     <button type="button" class="ac-approve" ?disabled=${o.busy} @click=${o.approveAll}>
       ${count > 1 ? `Approve all ${count}` : "Approve"}
@@ -146,7 +146,7 @@ function singleCard(a: PendingApproval, o: ApprovalCardOptions): TemplateResult 
   return card(
     o,
     "",
-    "Needs your approval",
+    o.approveAll ? "Needs your approval" : "Pending decision",
     call,
     html`<h3 class="ac-title" dir="auto">${approvalHeading(a, call)}</h3>
       <div class="ac-body">${approvalBody(a)}</div>
@@ -202,7 +202,7 @@ function rowView(row: Row, i: number, o: ApprovalCardOptions, titled: boolean): 
       </summary>
       <div class="ac-item-body">${approvalBody(row.approval)}</div>
     </details>
-    ${rowButton(row, o, true)} ${rowButton(row, o, false)}
+    ${o.approveAll ? rowButton(row, o, true) : nothing} ${rowButton(row, o, false)}
   </li>`;
 }
 
@@ -234,7 +234,7 @@ function batchCard(approvals: PendingApproval[], o: ApprovalCardOptions): Templa
   return card(
     o,
     "ac-batch",
-    `${approvals.length} calls need your approval`,
+    o.approveAll ? `${approvals.length} calls need your approval` : `${approvals.length} pending decisions`,
     batch?.call ?? null,
     html`${common ? html`<h3 class="ac-title" dir="auto">${common}</h3>` : nothing}${rowsView(rows, o)}`,
     approvals.length,

@@ -10392,6 +10392,7 @@ h3.ambient-field-label {
   :where(html:not(.desktop-embed)) .composer-wrap .composer-right {
     margin-left: auto;
   }
+  :where(html:not(.desktop-embed)) .composer-wrap:has(.pinned-model-label) :is(.composer-input, .composer-toolbar),
   :where(html:not(.desktop-embed)) .inbox-chat-composer .composer-wrap .composer-input,
   :where(html:not(.desktop-embed)) .inbox-chat-composer .composer-wrap .composer-toolbar {
     grid-column: 1 / -1;
@@ -10409,7 +10410,7 @@ h3.ambient-field-label {
   :where(html:not(.desktop-embed)) .composer-wrap .loadout-button .menu-suffix {
     display: none;
   }
-  :where(html:not(.desktop-embed)) .composer-wrap .composer-toolbar .menu-button.loadout-button {
+  :where(html:not(.desktop-embed)) .composer-wrap .composer-toolbar button.menu-button.loadout-button {
     width: 44px;
     padding: 0;
     justify-content: center;
@@ -11519,11 +11520,14 @@ body.app-edit-embed .main {
 }
 
 @container split-pane (max-width: 470px) {
+  .split-canvas:not(.single-pane) .composer-wrap:has(.pinned-model-label) :is(.composer-input, .composer-toolbar) {
+    grid-column: 1 / -1;
+  }
   .composer-wrap .loadout-button .menu-label,
   .composer-wrap .loadout-button .menu-suffix {
     display: none;
   }
-  .composer-wrap .composer-toolbar .menu-button.loadout-button {
+  .composer-wrap .composer-toolbar button.menu-button.loadout-button {
     width: var(--composer-control-size, 34px);
     padding: 0;
     justify-content: center;
@@ -11533,7 +11537,7 @@ body.app-edit-embed .main {
 
 @container split-pane (max-width: 300px) {
   .composer-wrap .composer-toolbar .icon-btn,
-  .composer-wrap .composer-toolbar .menu-button.loadout-button,
+  .composer-wrap .composer-toolbar button.menu-button.loadout-button,
   .composer-wrap .composer-toolbar .send-btn,
   .composer-wrap .composer-toolbar .stop-btn {
     width: 28px;

@@ -31,6 +31,7 @@ export type LiveTurn =
       modelAccount?: string;
       dedupKey?: string | null;
       handlesThisMessage: boolean;
+      steerable?: false;
       bot?: boolean;
     }
   | { kind: "descendants"; actorIds: string[] };
@@ -65,7 +66,8 @@ export function stopsLiveWork(message: Pick<Incoming, "origin" | "text" | "selfH
   );
 }
 
-export function liveTurnOf(run: Run, handlesThisMessage = false): LiveTurn {
+export function liveTurnOf(run: Run, handlesThisMessage = false): Extract<LiveTurn, { kind: "run" }> {
+  const interactive = run.executionClass === "regular" && !run.claudeCodeReplySaved;
   return {
     kind: "run",
     origin: run.request.origin.kind,
@@ -73,6 +75,7 @@ export function liveTurnOf(run: Run, handlesThisMessage = false): LiveTurn {
     modelAccount: run.request.modelAccount ?? "company",
     dedupKey: run.dedupKey ?? null,
     handlesThisMessage,
+    ...(!interactive ? { steerable: false as const } : {}),
     ...(run.request.botActor ? { bot: true } : {}),
   };
 }
@@ -94,6 +97,7 @@ export function routeIncoming(message: Incoming, live: LiveTurn | null, prefs: I
     return { kind: "abort" };
   if (live.kind === "descendants") return { kind: "turn", reason: "only-subagents-live" };
   if (!message.text.trim() && !message.hasFiles) return { kind: "drop", reason: "empty" };
+  if (live.steerable === false) return { kind: "turn", reason: "queue-preference" };
   if (live.bot && message.person && !message.bot && !live.handlesThisMessage)
     return { kind: "turn", reason: "bot-turn" };
   const sameAccount =

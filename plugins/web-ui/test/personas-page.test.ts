@@ -389,13 +389,24 @@ test("opening a bot leaves the list at once, before its details arrive", async (
   assert.equal(main.querySelector(".bot-head-name")?.textContent?.trim(), "Ada");
 });
 
+async function assertHandedOff(text: string): Promise<void> {
+  const { allConversations } = await vite.ssrLoadModule("/src/conversations.ts");
+  const { storedDraft } = await vite.ssrLoadModule("/src/drafts.ts");
+  assert.ok(
+    calls.some((call) => call.path === "/api/turn" && JSON.stringify(call.body).includes(text)) ||
+      allConversations().some(
+        ({ state }: { state: { threadRef: string | null } }) =>
+          state.threadRef && storedDraft(state.threadRef) === text,
+      ),
+  );
+}
+
 test("Fork hands off to QM in a new chat instead of copying on the page", async () => {
   const { main } = await openPersonaPage("Ada");
-  const { storedDraft, newChatDraftKey } = await vite.ssrLoadModule("/src/drafts.ts");
   calls = [];
   button(main, "Fork").click();
   await settle();
-  assert.equal(storedDraft(newChatDraftKey("tester")), "Fork the Ada bot for me.");
+  await assertHandedOff("Fork the Ada bot for me.");
   assert.equal(
     calls.some((c) => c.method === "POST" && c.path === "/api/personas"),
     false,
@@ -657,11 +668,8 @@ test("when Slack refuses the bot's new icon for its Slack app, saving says so an
   document.querySelector<HTMLButtonElement>(".project-icon-cell")!.click();
   await settle();
   main.querySelector<HTMLButtonElement>(".action-notice button")!.click();
-  const { storedDraft, newChatDraftKey } = await vite.ssrLoadModule("/src/drafts.ts");
-  assert.equal(
-    storedDraft(newChatDraftKey("tester")),
-    "Fix the Slack app icon for the Ada bot. Slack app icon not set.",
-  );
+  await settle();
+  await assertHandedOff("Fix the Slack app icon for the Ada bot. Slack app icon not set.");
 });
 
 test("the only owner's row renders a static Owner label with no role menu, until another owner is added", async () => {

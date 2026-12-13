@@ -64,8 +64,8 @@ test("each aliased /api path resolves to the browser-enabled /v1 route that serv
     assert.equal(route, findRoute(apiRoutes, method, concrete(target))?.route, path);
   }
   assert.equal(apiAlias("GET", "/api/sessions/a%2Fb/children"), "/v1/sessions/a%2Fb/children");
+  assert.equal(apiAlias("GET", "/api/turn"), "/v1/web/turn");
   for (const [method, path] of [
-    ["GET", "/api/turn"],
     ["POST", "/api/approvals/1/2"],
     ["POST", "/api/crons"],
     ["PUT", "/api/inbox"],

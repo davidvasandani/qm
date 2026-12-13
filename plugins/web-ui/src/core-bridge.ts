@@ -1,3 +1,4 @@
+import { updateQueuedRecovery } from "./drafts.ts";
 import { desktopTurnId, desktopTurnName, webClientSurface } from "./desktop-computer.ts";
 import { appPageTurnFields } from "./app-page.ts";
 import { CLIENT_SURFACE_HEADER } from "../../chassis/src/client-surface.ts";
@@ -75,6 +76,7 @@ interface PiAttachment {
   size: number;
   content: string;
   extractedText?: string;
+  coreAttachment?: CoreAttachment;
 }
 export interface CoreAttachment {
   name: string;
@@ -115,6 +117,10 @@ export async function uploadAttachments(attachments: readonly PiAttachment[]): P
   const uploaded: CoreAttachment[] = [];
   const skipped: SkippedAttachment[] = [];
   for (const a of attachments) {
+    if (a.coreAttachment) {
+      uploaded.push(a.coreAttachment);
+      continue;
+    }
     const skip = (note: string, permanent: boolean): void => {
       skipped.push({ ...(a.id ? { id: a.id } : {}), name: a.fileName, note, permanent });
     };
@@ -151,6 +157,7 @@ export interface DeliveredFile {
 }
 
 export interface CoreSession {
+  claudeCodeChat?: boolean;
   id: string;
   type: "dm" | "channel" | "group";
   scopeId: string;
@@ -437,7 +444,7 @@ export interface SessionPin {
 }
 
 export interface TranscriptPage {
-  session?: CoreSession;
+  session?: CoreSession & { claudeCodeRoute?: "claude-code" | "unavailable" | "standard" };
   items: Item[];
   earlierItems?: number;
   pins?: SessionPin[];
@@ -588,7 +595,9 @@ export type AssistantWork = AssistantMessage & {
   deliveredFiles?: DeliveredFile[];
   retryableSend?: boolean;
   interruptedRunId?: string;
-  sendBlocked?: "pending_approval" | "resend";
+  sendBlocked?:
+    "pending_approval" | "resend" | "claude_code_route_changed" | "claude_code_expired" | "claude_code_unsent";
+  recoveredAttachments?: CoreAttachment[];
   sendFailed?: "attachments";
   droppedAttachmentIds?: string[];
   continuing?: string;
@@ -643,6 +652,8 @@ export interface RunPoll {
   finishedAt?: number | null;
 }
 export interface TurnOptions {
+  recoverRouteConflict?: boolean;
+  regularChat?: boolean;
   effortLevel?: string;
   fastMode?: boolean;
   scopeId?: string | null;
@@ -666,6 +677,10 @@ export interface ActiveRun {
   runId: string | null;
   run: RunPoll | null;
   queued: QueuedRun[];
+  recovery?: {
+    settled: string[];
+    drafts: Array<{ id: string; text: string; attachments?: CoreAttachment[]; reason?: string; routeChanged: boolean }>;
+  };
 }
 
 export interface QueuedRun {
@@ -1185,14 +1200,37 @@ export function makeCoreStreamFn(
   return fn as unknown as StreamFn;
 }
 
-export async function activeRunForThread(threadRef: string): Promise<ActiveRun> {
-  const q = new URLSearchParams({ threadRef });
-  const r = await api<{ runId?: string | null; run?: RunPoll | null; queued?: QueuedRun[] }>(
-    `/api/runs/active?${q.toString()}`,
+export async function activeRunForThread(threadRef: string, recover: readonly string[] = []): Promise<ActiveRun> {
+  const batchSize = 120;
+  const batches: Array<readonly string[]> = [recover.slice(0, batchSize)];
+  for (let start = batchSize; start < recover.length; start += batchSize) {
+    batches.push(recover.slice(start, start + batchSize));
+  }
+  const [r, ...later] = await Promise.all(
+    batches.map((batch, index) => {
+      const q = new URLSearchParams({ threadRef });
+      if (index > 0) q.set("recoverOnly", "1");
+      for (const id of batch) q.append("recover", id);
+      return api<Partial<ActiveRun>>(`/api/runs/active?${q.toString()}`).catch((error: unknown) => {
+        if (index === 0) throw error;
+        swallow("web-ui: recover queued run batch", error);
+        return {} as Partial<ActiveRun>;
+      });
+    }),
   );
   const live = r.runId && r.run ? { runId: r.runId, run: r.run } : { runId: null, run: null };
-  return { ...live, queued: r.queued ?? [] };
+  const recovery = r.recovery && {
+    settled: [r, ...later].flatMap((part) => part.recovery?.settled ?? []),
+    drafts: [r, ...later].flatMap((part) => part.recovery?.drafts ?? []),
+  };
+  return { ...live, queued: r.queued ?? [], recovery };
 }
+
+export const CLAUDE_CODE_ROUTE_REFUSALS = new Set([
+  "claude_code_route_changed",
+  "claude_code_unavailable",
+  "claude_code_incompatible",
+]);
 
 export const PENDING_APPROVAL_REASON = "Approve or decline the pending call to continue.";
 
@@ -1396,12 +1434,14 @@ function turnRequestBody(
     ...(desktopName ? { desktopName } : {}),
     text,
     threadRef,
-    ...(thinkingLevel && model ? { model, thinkingLevel } : {}),
+    expectedChatRoute: model === "claude-code" ? "claude-code" : "regular",
+    ...(thinkingLevel && model && model !== "claude-code" ? { model, thinkingLevel } : {}),
     ...(typeof turnOptions.fastMode === "boolean" ? { fastMode: turnOptions.fastMode } : {}),
     ...(timezone ? { timezone } : {}),
     ...(turnOptions.scopeId ? { scopeId: turnOptions.scopeId } : {}),
     ...(turnOptions.channelName ? { channelName: turnOptions.channelName } : {}),
     ...(turnOptions.ephemeral ? { ephemeral: true } : {}),
+    ...(turnOptions.regularChat ? { regularChat: true } : {}),
     ...(turnOptions.declinePendingApprovals ? { declinePendingApprovals: true } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
@@ -1450,6 +1490,7 @@ async function drive(
   onSendIssues?: SendIssueObserver,
 ): Promise<void> {
   const gen = beginSubmit(slot);
+  let uploadedReferences: CoreAttachment[] = [];
   const partial = baseAssistant(model);
   const work: WorkBlock = { status: "thinking", activity: [] };
   (partial as AssistantWork).work = work;
@@ -1459,7 +1500,9 @@ async function drive(
     stream.push({ type: "start", partial });
     stream.push({ type: "text_start", contentIndex: 0, partial });
 
+    const options = getTurnOptions?.() ?? {};
     const { text, attachments, idempotencyKey, issues, droppedIds, retryable } = await latestUserTurn(agent);
+    uploadedReferences = attachments;
     if ((!text.trim() && attachments.length === 0) || retryable.length > 0) {
       work.status = "failed";
       work.finishedAt = Date.now();
@@ -1473,12 +1516,18 @@ async function drive(
     }
     if (issues.length) onSendIssues?.(issues, retryable);
 
+    const turn = turnRequestBody(threadRef, text, model?.id, () => options, { idempotencyKey, attachments });
     const submit = await postTurn<{ status?: string; runId?: string; reply?: string; reason?: string }>({
-      ...turnRequestBody(threadRef, text, model?.id, getTurnOptions, { idempotencyKey, attachments }),
+      ...turn,
       midTurn: "queue",
     });
 
     if (submit.runId) {
+      if ((turn.expectedChatRoute === "claude-code" || options.recoverRouteConflict) && !options.ephemeral)
+        updateQueuedRecovery(threadRef, [submit.runId]);
+      const followed = partial as AssistantWork;
+      followed.runId = submit.runId;
+      if (uploadedReferences.length) followed.recoveredAttachments = uploadedReferences;
       const userMessages = agent.state.messages.filter(
         (message) => message.role === "user" || message.role === "user-with-attachments",
       );
@@ -1506,6 +1555,12 @@ async function drive(
     work.status = "failed";
     work.finishedAt = Date.now();
     notify();
+    const refusal = e instanceof ApiError ? (e.body as { error?: unknown } | null)?.error : undefined;
+    if (typeof refusal === "string" && CLAUDE_CODE_ROUTE_REFUSALS.has(refusal)) {
+      const blocked = partial as AssistantWork;
+      blocked.sendBlocked = "claude_code_route_changed";
+      if (uploadedReferences.length) blocked.recoveredAttachments = uploadedReferences;
+    }
     if (e instanceof TypeError) {
       const errorMessage = "Message wasn’t sent. Check your connection and try again.";
       const message = latestUserMessage(agent);
@@ -1752,6 +1807,12 @@ function applyRun(
   }
   if (!paused && !quiet && (run.status === "failed" || (res && res.status !== "ok"))) {
     if (res?.refusalKind === "project_version_changed") (partial as AssistantWork).sendBlocked = "resend";
+    if (
+      res?.refusalKind === "claude_code_route_changed" ||
+      res?.refusalKind === "claude_code_expired" ||
+      res?.refusalKind === "claude_code_unsent"
+    )
+      (partial as AssistantWork).sendBlocked = res.refusalKind;
     fail(stream, partial, userFacingFailureText(res ?? { status: "failed" }));
     return "terminal";
   }
@@ -2554,7 +2615,9 @@ export function itemsToMessages(items: Item[], model?: Model<Api>): AgentMessage
           pending.push({ ...e, variant: "narration", body: { demoted: true } });
           flushWork("", e.createdAt, false, timing, stopped, [e.seq]);
         } else {
-          flushWork(text, e.createdAt, !posted, timing, stopped, [e.seq]);
+          const notice = e.body.claudeCodeHistoryNotice;
+          const displayed = typeof notice === "string" && notice ? `${notice}\n\n${text}` : text;
+          flushWork(displayed, e.createdAt, !posted, timing, stopped, [e.seq]);
         }
       }
       tagPersona(e, out.slice(turn.start));

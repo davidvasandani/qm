@@ -1,9 +1,9 @@
 import "./search.css";
 import { html, nothing, render, type TemplateResult } from "lit";
 import { ChevronDown, MessageSquare, Search, Sparkles } from "lucide";
-import { api, fetchSessionRow, userSendMessage, type CoreSession } from "./core-bridge";
+import { api, fetchSessionRow, type CoreSession } from "./core-bridge";
 import { activityOf, rowIndicators, sidebarSessions } from "./session-list";
-import { isActiveRow, rowLead, sessionPeek, sessionsState, sessionTitle, startNewChat } from "./sessions";
+import { isActiveRow, rowLead, sessionPeek, sessionsState, sessionTitle, promptNewRegularChat } from "./sessions";
 import { mentionName } from "./mention-card";
 import { plainMentions } from "./mention-wire";
 import { slackWireToPlain, stripSlackDirectives } from "./slack-text";
@@ -403,11 +403,8 @@ function askQm(): void {
   const q = searchState.query.trim();
   if (!q) return;
   closeChatSearch();
-  const conv = startNewChat();
-  void conv?.state.agent?.prompt(
-    userSendMessage(
-      `Find the chat, skill, cron, app, or other resource matching this search query and give me a link: ${q}`,
-    ),
+  void promptNewRegularChat(
+    `Find the chat, skill, cron, app, or other resource matching this search query and give me a link: ${q}`,
   );
 }
 

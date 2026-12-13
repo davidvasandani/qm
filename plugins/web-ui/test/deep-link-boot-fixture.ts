@@ -9,6 +9,7 @@ export interface Harness {
   requests: string[];
   setTranscriptStatus: (status: number) => void;
   openSession: (session: CoreSession, prefetch?: Promise<TranscriptPage | null>) => Promise<void>;
+  sendInStartedChat: typeof import("../src/new-chat.ts").sendInStartedChat;
   setConnections: (items: unknown[], status?: number) => void;
   releaseSessions: () => void;
   releaseTranscript: () => void;
@@ -20,6 +21,8 @@ export interface Harness {
   refreshPins: () => Promise<void>;
   boot: () => Promise<void>;
   openChatSearch: () => void;
+  promptNewRegularChat: (text: string) => Promise<void>;
+  startChatWithDraft: (text: string) => void;
   switchView: (view: "chats" | "settings") => void;
   renderList: () => void;
   drawChatsPage: () => void;
@@ -276,6 +279,7 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
   const split = await vite.ssrLoadModule("/src/split.ts");
   const search = await vite.ssrLoadModule("/src/search.ts");
   const pins = await vite.ssrLoadModule("/src/app-pins.ts");
+  const newChat = await vite.ssrLoadModule("/src/new-chat.ts");
   return {
     requests,
     setTranscriptStatus: (status) => {
@@ -283,6 +287,9 @@ export async function harness(opts: HarnessOptions): Promise<Harness> {
       failuresLeft = status === 200 ? 0 : Number.POSITIVE_INFINITY;
     },
     openSession: sessions.openSession as Harness["openSession"],
+    promptNewRegularChat: sessions.promptNewRegularChat as Harness["promptNewRegularChat"],
+    startChatWithDraft: sessions.startChatWithDraft as Harness["startChatWithDraft"],
+    sendInStartedChat: newChat.sendInStartedChat as Harness["sendInStartedChat"],
     setConnections: (items, status = 200) => {
       connectedItems = items;
       connectedStatus = status;

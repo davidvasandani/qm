@@ -435,3 +435,29 @@ test("pg mutex: failed unlock destroys poisoned client and preserves inner error
     await Promise.all([pool.end(), pg.close(), other.close()]);
   }
 });
+
+test("a canceled advisory lock waiter exits while the holder still owns the lock", { skip }, async () => {
+  const pg = createPgPool(URL!);
+  const lock = createPostgresAdvisoryLock(pg);
+  const acquired = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const holder = lock.withLock("claude-code-test", async () => {
+    acquired.resolve();
+    await release.promise;
+  });
+  try {
+    await acquired.promise;
+    const controller = new AbortController();
+    const waiting = lock.withLock(
+      "claude-code-test",
+      async () => assert.fail("canceled turn acquired lock"),
+      controller.signal,
+    );
+    controller.abort();
+    await assert.rejects(waiting, { name: "AbortError" });
+  } finally {
+    release.resolve();
+    await holder;
+    await pg.close();
+  }
+});

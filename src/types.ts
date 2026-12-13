@@ -208,6 +208,7 @@ export interface Session {
   archived?: boolean;
   ephemeral?: true;
   fireAndForget?: true;
+  claudeCodeChat?: boolean;
   pinned?: boolean;
   color?: string;
   unread?: boolean;
@@ -492,6 +493,7 @@ export interface TurnRequest {
   attachments?: IncomingAttachment[];
   inboundNotes?: string[];
   model?: string;
+  claudeCodeFallbackModel?: string | null;
   thinkingLevel?: string;
   fastMode?: boolean;
   readOnly?: boolean;
@@ -610,7 +612,10 @@ export interface TurnResult {
     | "internal_only"
     | "linked_bot"
     | "persona_access"
-    | "project_version_changed";
+    | "project_version_changed"
+    | "claude_code_route_changed"
+    | "claude_code_expired"
+    | "claude_code_unsent";
   errorCode?: string;
   adminUrl?: string;
   runId?: string;

@@ -1,7 +1,10 @@
+import { screenedFields } from "./security-screen.ts";
+import { CLAUDE_CODE_MODEL } from "../../model/claude-code-cli.ts";
+import { claudeCodeApprovalDigest } from "../../model/claude-code-scope.ts";
 import type { ApprovedToolCall, SteeredApproval } from "../../agent/agent.ts";
 import { samePerson } from "../../directory/person.ts";
 import type { DurableMap } from "../../persistence/durable-map.ts";
-import { isUserItem, type Item } from "../../sessions/items.ts";
+import { isUserItem, type Item, type NewItem } from "../../sessions/items.ts";
 import type {
   ApprovalGrantModes,
   CommandApprovalGrant,
@@ -23,6 +26,79 @@ import { approvalCardId, approvedCallId } from "../approval-id.ts";
 import { canonicalJson } from "../../../cli/src/canonical-json.ts";
 import { redactCommandSecrets } from "../../sandbox/exec-process-session.ts";
 import { isSensitiveKey, redactSecrets } from "../../../plugins/chassis/src/redact-secrets.ts";
+
+export async function inspectApprovalReplay({
+  input,
+  session,
+  approvalRecord,
+  isClaudeCode,
+  sessions,
+  actorId,
+  homeChannelName,
+  people,
+}: {
+  input: OrchestratorInput;
+  session: Session | null;
+  approvalRecord: PendingApprovalRecord | null | undefined;
+  isClaudeCode: boolean;
+  sessions: OrchestratorDeps["sessions"];
+  actorId: string;
+  homeChannelName?: string;
+  people: string[];
+}) {
+  const approvalSession = input.approval ? session : null;
+  const recoveredClaudeApproval = !!(
+    isClaudeCode &&
+    approvalSession &&
+    !approvalRecord &&
+    input.runId &&
+    (input.attempt ?? 1) > 1 &&
+    input.approval?.approved &&
+    (await sessions.getItems(approvalSession.id, { turnId: input.runId })).some(
+      (item) =>
+        item.kind === "ElicitationResponse" &&
+        item.approved === true &&
+        item.elicitId === input.approval?.requestId &&
+        item.body.command === "security-screen" &&
+        item.body.claudeCodeApprovalDigest === claudeCodeApprovalDigest(input.text) &&
+        samePerson(item.author, actorId),
+    )
+  );
+  const heldPeople = new Set(approvalRecord?.people);
+  const approvalReplaysFlaggedRequest =
+    !!approvalRecord?.request &&
+    canonicalJson(screenedFields(approvalRecord.request, approvalRecord.homeChannel, [])) ===
+      canonicalJson(screenedFields(input, homeChannelName, []));
+  const approvalReplaysOwnRequest =
+    !!approvalSession && approvalRecord?.sessionId === approvalSession.id && approvalReplaysFlaggedRequest;
+  const heldInputAllowedBy =
+    approvalReplaysOwnRequest &&
+    input.approval?.approved === true &&
+    (approvalRecord?.kind === "input" || samePerson(approvalRecord?.allowedInputBy, actorId))
+      ? actorId
+      : undefined;
+  const replaysHeldInput =
+    recoveredClaudeApproval ||
+    (((approvalReplaysOwnRequest && approvalRecord?.kind === "input") || !!heldInputAllowedBy) &&
+      people.every((name) => heldPeople.has(name)));
+  const unavailable =
+    isClaudeCode &&
+    input.approval &&
+    (input.approval.also?.length ||
+      (!recoveredClaudeApproval &&
+        (!replaysHeldInput ||
+          approvalRecord?.kind !== "input" ||
+          approvalRecord.request?.model !== CLAUDE_CODE_MODEL)));
+  const releasedAttachments = approvalReplaysOwnRequest ? approvalRecord?.classifiedAttachments : undefined;
+  return {
+    recoveredClaudeApproval,
+    heldPeople,
+    heldInputAllowedBy,
+    replaysHeldInput,
+    releasedAttachments,
+    unavailable,
+  };
+}
 
 function grantModesWithin(
   allowed: ApprovalGrantModes,
@@ -373,7 +449,7 @@ export interface ApprovalDecisionTurn {
 export type ApprovalDecisions = ReturnType<typeof createApprovalDecisions>;
 
 export function createApprovalDecisions(turn: ApprovalDecisionTurn) {
-  const { deps, session, writer, audit, withManagedRosterVersion, mirrorRunActivity, commandUses } = turn;
+  const { deps, input, session, writer, audit, withManagedRosterVersion, mirrorRunActivity, commandUses } = turn;
   const pending = deps.approvals;
   const grantOnce = (key: string) => commandUses.set(key, (commandUses.get(key) ?? 0) + 1);
   const recordApprovalDecision = async (
@@ -383,56 +459,65 @@ export function createApprovalDecisions(turn: ApprovalDecisionTurn) {
     author: string,
     call?: ApprovedToolCall,
   ): Promise<boolean> => {
+    const claudeCodeInput = input.model === CLAUDE_CODE_MODEL && record.kind === "input";
+    const entry: NewItem<"ElicitationResponse"> = {
+      kind: "ElicitationResponse",
+      elicitId: requestId,
+      approved: decided.approved,
+      author,
+      body: {
+        command: record.command,
+        ...(claudeCodeInput ? { claudeCodeApprovalDigest: claudeCodeApprovalDigest(input.text) } : {}),
+        ...(record.purpose ? { purpose: record.purpose } : {}),
+        ...(record.summary && record.call ? { summary: record.summary } : {}),
+        ...(decided.scope ? { scope: decided.scope } : {}),
+        ...(call && record.approvalKey ? { call, approvalKey: record.approvalKey } : {}),
+      },
+    };
+    if (claudeCodeInput) {
+      const recorded = await withManagedRosterVersion(() => deps.sessions.consumeApprovalAndAppend(writer, entry));
+      if (!recorded) return false;
+      await mirrorRunActivity(recorded);
+      return true;
+    }
     const claimed = await pending.take(requestId);
     if (!claimed) return false;
-    const decisionEntry = await withManagedRosterVersion(() =>
-      deps.sessions.append(writer, {
-        kind: "ElicitationResponse",
-        elicitId: requestId,
-        approved: decided.approved,
-        author,
-        body: {
-          command: record.command,
-          ...(record.purpose ? { purpose: record.purpose } : {}),
-          ...(record.summary && record.call ? { summary: record.summary } : {}),
-          ...(decided.scope ? { scope: decided.scope } : {}),
-          ...(call && record.approvalKey ? { call, approvalKey: record.approvalKey } : {}),
-        },
-      }),
-    ).catch(async (error: unknown) => {
-      reportFailure("orchestrator: record approval decision", error, requestId);
-      const recheck = await deps.sessions.getItems(session.id).then(
-        (items) =>
-          items.some((item) => item.kind === "ElicitationResponse" && item.elicitId === requestId)
-            ? "recorded"
-            : "absent",
-        (recheckError: unknown) => {
-          reportFailure("orchestrator: recheck approval decision", recheckError, requestId);
-          return "failed" as const;
-        },
-      );
-      let restored = false;
-      if (recheck === "absent")
-        restored = await pending.put(requestId, claimed).then(
-          () => true,
-          (restoreError: unknown) => {
-            reportFailure("orchestrator: restore approval card", restoreError, requestId);
-            return false;
+    const decisionEntry = await withManagedRosterVersion(() => deps.sessions.append(writer, entry)).catch(
+      async (error: unknown) => {
+        reportFailure("orchestrator: record approval decision", error, requestId);
+        const recheck = await deps.sessions.getItems(session.id).then(
+          (items) =>
+            items.some((item) => item.kind === "ElicitationResponse" && item.elicitId === requestId)
+              ? "recorded"
+              : "absent",
+          (recheckError: unknown) => {
+            reportFailure("orchestrator: recheck approval decision", recheckError, requestId);
+            return "failed" as const;
           },
         );
-      audit({
-        action: `command_approval.${decided.approved ? "approve" : "deny"}`,
-        resource: requestId,
-        status: "refused",
-        detail: JSON.stringify({
-          approvalOutcome: "decision_unrecorded",
-          recheck,
-          restored,
-          error: errMessage(error),
-        }),
-      });
-      throw error;
-    });
+        let restored = false;
+        if (recheck === "absent")
+          restored = await pending.put(requestId, claimed).then(
+            () => true,
+            (restoreError: unknown) => {
+              reportFailure("orchestrator: restore approval card", restoreError, requestId);
+              return false;
+            },
+          );
+        audit({
+          action: `command_approval.${decided.approved ? "approve" : "deny"}`,
+          resource: requestId,
+          status: "refused",
+          detail: JSON.stringify({
+            approvalOutcome: "decision_unrecorded",
+            recheck,
+            restored,
+            error: errMessage(error),
+          }),
+        });
+        throw error;
+      },
+    );
     await mirrorRunActivity(decisionEntry);
     return true;
   };

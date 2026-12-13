@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "pg";
 import {
@@ -283,3 +284,108 @@ test(
     }
   },
 );
+
+test("legacy run repair preserves literal escapes, irrecoverable rows and completed history", { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text, result text, lease_token text, lease_expires_at bigint, worker_id text, finished_at bigint, returned_at bigint, session_id text DEFAULT 'thread')",
+    );
+    const recoverable = JSON.stringify({ text: "before\u0000after", literal: String.raw`\u0000` });
+    const literal = JSON.stringify({ text: String.raw`\u0000` });
+    const irrecoverable = String.raw`{"text":"\ud800\u0000"}`;
+    await client.query(
+      "INSERT INTO runs (tenant_id, id, status, request) SELECT 'tenant', * FROM unnest($1::text[], $2::text[], $3::text[])",
+      [
+        ["recoverable", "literal", "irrecoverable", "history", "malformed"],
+        ["pending", "running", "running", "done", "pending"],
+        [recoverable, literal, irrecoverable, recoverable, "{"],
+      ],
+    );
+    const migration = await readFile(
+      new URL("../db/migrations/0050-normalize-legacy-live-run-requests.sql", import.meta.url),
+      "utf8",
+    );
+    const repair = migration.replaceAll("public.runs", "pg_temp.runs");
+    assert.equal((await client.query(repair)).rowCount, 1);
+    assert.equal((await client.query(repair)).rowCount, 0);
+    const { rows } = await client.query("SELECT id, request FROM runs");
+    assert.deepEqual(Object.fromEntries(rows.map(({ id, request }) => [id, request])), {
+      recoverable: JSON.stringify({ text: "beforeafter", literal: String.raw`\u0000` }),
+      literal,
+      irrecoverable,
+      history: recoverable,
+      malformed: "{",
+    });
+    const retire = await readFile(
+      new URL("../db/migrations/0052-retire-unusable-legacy-run-requests.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query(
+      "UPDATE runs SET worker_id='worker', lease_token='lease', lease_expires_at=10 WHERE id='irrecoverable'",
+    );
+    assert.equal((await client.query(retire.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 1);
+    assert.equal((await client.query(retire.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 0);
+    const {
+      rows: [failed],
+    } = await client.query("SELECT * FROM runs WHERE id='irrecoverable'");
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.request, irrecoverable);
+    assert.equal(failed.worker_id, null);
+    assert.equal(failed.lease_token, null);
+    assert.equal(failed.lease_expires_at, null);
+    assert.ok(failed.finished_at);
+    assert.equal(failed.finished_at, failed.returned_at);
+    const isolate = await readFile(
+      new URL("../db/migrations/0053-isolate-unreadable-run-payloads.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query(isolate.replaceAll("public.runs", "pg_temp.runs"));
+    await client.query(isolate.replaceAll("public.runs", "pg_temp.runs"));
+    const { rows: archived } = await client.query(
+      "SELECT id, status, unreadable_request, request::jsonb AS request FROM runs WHERE unreadable_request IS NOT NULL ORDER BY id",
+    );
+    const placeholder = {
+      actor: { id: "" },
+      origin: { kind: "automation" },
+      conversation: { kind: "dm", threadRef: "thread", audience: [] },
+      text: "",
+    };
+    assert.deepEqual(archived, [
+      { id: "irrecoverable", status: "failed", unreadable_request: irrecoverable, request: placeholder },
+      { id: "malformed", status: "failed", unreadable_request: "{", request: placeholder },
+    ]);
+    const remainingActive = await client.query(
+      "SELECT id FROM runs WHERE status IN ('pending', 'running') AND NOT pg_input_is_valid(request, 'jsonb')",
+    );
+    assert.equal(remainingActive.rowCount, 0);
+    const history = await client.query("SELECT request, unreadable_request FROM runs WHERE id='history'");
+    assert.deepEqual(history.rows, [{ request: recoverable, unreadable_request: null }]);
+    const isolateHistory = await readFile(
+      new URL("../db/migrations/0054-isolate-unreadable-run-history.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query("UPDATE runs SET result='{}', finished_at=42, returned_at=43 WHERE id='history'");
+    assert.equal((await client.query(isolateHistory.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 1);
+    assert.equal((await client.query(isolateHistory.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 0);
+    const { rows: terminal } = await client.query(
+      "SELECT status, result, finished_at, returned_at, request::jsonb AS request, unreadable_request FROM runs WHERE id='history'",
+    );
+    assert.deepEqual(terminal, [
+      {
+        status: "done",
+        result: "{}",
+        finished_at: "42",
+        returned_at: "43",
+        request: placeholder,
+        unreadable_request: recoverable,
+      },
+    ]);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+    await pool.end();
+  }
+});

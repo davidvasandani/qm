@@ -1,3 +1,4 @@
+import { isPersonalClaudeCodeSession, isPinnedPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { isSideChatAnchor } from "../sessions/side-chat.ts";
 import { composeSoul } from "../resolution/resolution-service.ts";
 import type { CapabilityClaims } from "../auth/capability-token.ts";
@@ -1512,6 +1513,14 @@ export function createSessionMethods(
       const parsed = parseScopeId(source.scopeId);
       const fork = async (projectMembers?: readonly string[]) => {
         const visible = (await transcripts.forViewer(sessionId, principalId)).items;
+        const routeSource = await deps.sessions.get(sessionId);
+        if (!routeSource || routeSource.scopeId !== source.scopeId) return null;
+        const pinned = isPinnedPrivateClaudeCodeChat(routeSource, personalScope(principalId));
+        const keepClaudeCode = pinned && isPersonalClaudeCodeSession(routeSource, personalScope(principalId));
+        if (pinned && (opts?.sideChat || !keepClaudeCode))
+          throw new SideChatAnchorError(
+            "Start a regular chat before sharing content from this Claude Code conversation.",
+          );
         const upToSeq = opts?.upToSeq;
         const copied = upToSeq === undefined ? visible : visible.filter((item) => placedSeq(item) <= upToSeq);
         if (
@@ -1528,7 +1537,10 @@ export function createSessionMethods(
           source.channelName,
           "web",
         );
-        const copiedItems = await deps.sessions.appendCopies({ sessionId: forked.id }, copied);
+        const copiedItems = await deps.sessions.appendCopies(
+          { sessionId: forked.id, ...(keepClaudeCode ? { claudeCodeChat: true } : {}) },
+          copied,
+        );
         const forkBoundarySeq = copiedItems.at(-1)?.seq ?? null;
         if (forkBoundarySeq !== null) {
           await deps.sessions.updateForkProvenance(forked.id, {

@@ -1,3 +1,4 @@
+import { CONFIG_DEFAULTS } from "../../config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { ScopeId, TurnRequest } from "../../types.ts";
 import type { TurnOrigin } from "../turn-origin.ts";
@@ -6,7 +7,7 @@ import { UNSCREENED_REASON, type SecurityScreenVerdict } from "../../security/se
 import { estimateCostUsd } from "../../ratelimit/budget.ts";
 import type { TurnLlmRequestRecord } from "../../agent/agent.ts";
 import { swallowAs } from "../../util/errors.ts";
-import { sleep } from "../../util/async.ts";
+import { sleep, withAbort } from "../../util/async.ts";
 import { headSlice } from "../../util/text.ts";
 import { SECURITY_FLAGGED, type AuditEvent } from "../../audit/audit-log.ts";
 import {
@@ -49,7 +50,6 @@ import type { Tenant } from "../../tenants/context.ts";
 
 type ApprovalLedger = Awaited<ReturnType<typeof createApprovalLedger>>;
 
-const DEFAULT_SECURITY_SCREEN_TIMEOUT_MS = 15_000;
 const MAX_SCREEN_REQUEST_CHARS = 2_000;
 const MAX_AUDITED_SOURCES = 20;
 
@@ -77,6 +77,7 @@ type Screened = Pick<SecurityScreenClassification, "verdict"> & Partial<Security
 
 export interface SecurityScreenContext {
   mode: "observe" | "enforce";
+  signal?: AbortSignal;
   hook?: SecurityScreenHook;
   surface?: string;
   origin?: TurnOrigin["kind"];
@@ -116,7 +117,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     const model = deps.agent.screenSecurity;
     const observe = context.mode === "observe";
     if (!screener && !model) return observe ? { decision: "auto" } : undefined;
-    const timeoutMs = deps.securityScreenTimeoutMs ?? DEFAULT_SECURITY_SCREEN_TIMEOUT_MS;
+    const timeoutMs = deps.securityScreenTimeoutMs ?? CONFIG_DEFAULTS.securityScreenTimeoutMs;
     const hook = context.hook ?? "user_input";
     let request: { origin: string; text: string; truncated: boolean } | undefined;
     if (hook === "tool_response" && context.request?.trim()) {
@@ -186,8 +187,13 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
         abort.signal.addEventListener("abort", () => resolve(undefined), { once: true }),
       );
       try {
-        const result = await Promise.race([screenOnce(requestId, abort.signal), timedOut]).catch(
-          swallowAs("orchestrator: security screen", undefined),
+        const signal = context.signal ? AbortSignal.any([context.signal, abort.signal]) : abort.signal;
+        const result = await withAbort(
+          () =>
+            Promise.race([screenOnce(requestId, signal), timedOut]).catch(
+              swallowAs("orchestrator: security screen", undefined),
+            ),
+          context.signal,
         );
         return { requestId, result };
       } finally {
@@ -215,7 +221,7 @@ export function createSecurityClassifier(deps: OrchestratorDeps): SecurityClassi
     const startedAt = Date.now();
     const first = await attempt();
     if (first.result || Date.now() - startedAt >= timeoutMs / 2) return settle(first, 1) ?? unscreenedVerdict();
-    await sleep(250);
+    await withAbort(() => sleep(250), context.signal);
     return settle(await attempt(), 2) ?? unscreenedVerdict();
   };
 }
@@ -226,14 +232,34 @@ export const cleanVerdict = (verdict: SecurityScreenVerdict | undefined): boolea
 export async function screenChunks(
   chunks: readonly string[],
   classify: (chunk: string) => Promise<SecurityScreenVerdict | undefined>,
-  { batch = 1, stopUnclean = false, signal }: { batch?: number; stopUnclean?: boolean; signal?: AbortSignal } = {},
+  {
+    batch = 1,
+    stopUnclean = false,
+    stopOnStrict = true,
+    stopOnUnavailable = false,
+    signal,
+  }: {
+    batch?: number;
+    stopUnclean?: boolean;
+    stopOnStrict?: boolean;
+    stopOnUnavailable?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<SecurityScreenVerdict> {
   const verdicts: Array<SecurityScreenVerdict | undefined> = [];
   for (let i = 0; i < chunks.length; i += batch) {
     signal?.throwIfAborted();
     const settled = await Promise.all(chunks.slice(i, i + batch).map(classify));
     verdicts.push(...settled);
-    if (settled.some((verdict) => verdict?.decision === "strict" || (stopUnclean && !cleanVerdict(verdict)))) break;
+    if (
+      settled.some(
+        (verdict) =>
+          (stopOnStrict && verdict?.decision === "strict") ||
+          (stopOnUnavailable && (!verdict || verdict.unscreened === true)) ||
+          (stopUnclean && !cleanVerdict(verdict)),
+      )
+    )
+      break;
   }
   const strict = verdicts.find((verdict) => verdict?.decision === "strict");
   if (strict) return strict;
@@ -258,6 +284,7 @@ export interface InboundScreenTurn {
   screenInbound: boolean;
   replaysHeldInput: boolean;
   enforceScreen: boolean;
+  failClosed?: boolean;
   ambientTurn: boolean;
   sessionTurn: boolean;
   swarmBinding: Awaited<ReturnType<NonNullable<OrchestratorDeps["swarms"]>["binding"]>> | undefined;
@@ -308,10 +335,10 @@ async function buildInboundScreen(turn: InboundScreenTurn) {
   const screened = screenedFields(input, turn.homeChannelName, turn.people);
   const blobTransfer = deps.blobTransfer;
   let overheard: OverheardEntryPayload[] = [];
-  if (screenInbound) {
+  if (screenInbound && conversation.kind !== "dm" && screened.overheard.length) {
     const existingSession = await deps.sessions.getByThread(conversation.threadRef);
     const recorded = recordedMessageTimestamps(existingSession ? await deps.sessions.getItems(existingSession.id) : []);
-    overheard = conversation.kind === "dm" ? [] : selectOverheardToImport(screened.overheard, recorded);
+    overheard = selectOverheardToImport(screened.overheard, recorded);
   }
   let hasUnscreenableAttachment = false;
   const screenedAttachments: string[] = [];
@@ -357,6 +384,7 @@ async function buildInboundScreen(turn: InboundScreenTurn) {
         ...(Object.keys(screened.place).length
           ? [{ source: "conversation-metadata", content: JSON.stringify(screened.place) }]
           : []),
+        ...(turn.failClosed && input.text.trim() ? [{ source: "claude-code-prompt", content: input.text }] : []),
         ...overheard.map((entry) => ({ source: "overheard", content: renderOverheard(entry) })),
         ...attachmentPromptData,
         ...screened.inboundNotes.map((note) => ({ source: "inbound-file-note", content: note })),
@@ -403,10 +431,12 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
   let flaggedScreenedInput:
     { reason: string; sources: string[]; onceOnly: boolean; classifiedAttachments?: string[] } | undefined;
   let inputUnscreened = false;
+  let inputTooLarge = false;
   let screenedClean = false;
   if (replaysHeldInput && enforceScreen) {
     const { screenPayloads, hasUnscreenableAttachment } = await buildInboundScreen({ ...turn, screenInbound: true });
-    inputUnscreened = !screenPayloads || hasUnscreenableAttachment;
+    inputTooLarge = !screenPayloads;
+    inputUnscreened = inputTooLarge || hasUnscreenableAttachment;
   } else if (screenInbound && !enforceScreen) {
     void buildInboundScreen(turn)
       .then(({ screenPayloads }) =>
@@ -418,42 +448,46 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
   } else if (screenInbound) {
     const { hasUnscreenableAttachment, screenedAttachments, externalPromptData, screenPayloads } =
       await buildInboundScreen(turn);
+    inputTooLarge = !screenPayloads;
     if (!screenPayloads || screenPayloads.length || hasUnscreenableAttachment) {
       const canScreenText = !!screenPayloads?.length && (!!deps.securityScreener || !!deps.agent.screenSecurity);
       let verdict = screenPayloads ? undefined : oversizeVerdict();
       const classify = classifyAs({ hook: "user_input", surface: input.surface }, recordScreenRequest);
       let classified = 0;
+      let unavailableChunk = false;
       if (canScreenText && screenPayloads)
         verdict = await screenChunks(
           screenPayloads,
           async (chunk) => {
             const chunkVerdict = await classify(chunk);
+            if (!chunkVerdict || chunkVerdict.unscreened) unavailableChunk = true;
             if (cleanVerdict(chunkVerdict) || chunkVerdict?.decision === "strict") classified += 1;
             return chunkVerdict;
           },
-          { batch: 4 },
+          { batch: 4, stopOnStrict: !turn.failClosed, stopOnUnavailable: turn.failClosed },
         );
       screenedClean = cleanVerdict(verdict);
       let unscreenableCause: "unscreenable-attachment" | "no-screener" | undefined;
       if (hasUnscreenableAttachment) unscreenableCause = "unscreenable-attachment";
       else if (!deps.securityScreener && !deps.agent.screenSecurity) unscreenableCause = "no-screener";
-      if (verdict?.decision === "strict") {
+      const failedClosed = turn.failClosed && (unavailableChunk || verdict?.unscreened || !!unscreenableCause);
+      if (verdict?.decision === "strict" && !failedClosed) {
         const sources = externalPromptData.map((item) => item.source);
         flaggedScreenedInput = {
           reason: verdict.reason ?? "strict security screen verdict",
           sources,
-          onceOnly: verdict.unscreened === true,
+          onceOnly: turn.failClosed || verdict.unscreened === true,
           ...(classified === screenPayloads?.length && screenedAttachments.length
             ? { classifiedAttachments: screenedAttachments }
             : {}),
         };
         audit(flaggedAudit(input.surface ?? "unknown", "pending_approval", flaggedScreenedInput.reason, sources));
-      } else if (unscreenableCause || verdict?.unscreened) {
+      } else if (failedClosed || unscreenableCause || verdict?.unscreened) {
         inputUnscreened = true;
         audit({
-          action: "security_posture.input_failed_open",
+          action: turn.failClosed ? "security_posture.input_failed_closed" : "security_posture.input_failed_open",
           resource: input.surface ?? "unknown",
-          status: "allowed",
+          status: turn.failClosed ? "refused" : "allowed",
           detail: JSON.stringify({ cause: unscreenableCause ?? UNSCREENED_REASON }),
         });
       }
@@ -476,7 +510,7 @@ export async function screenInboundInput(turn: InboundScreenTurn) {
       break;
     }
   }
-  return { flaggedScreenedInput, inputUnscreened, screenedClean };
+  return { flaggedScreenedInput, inputUnscreened, inputTooLarge, screenedClean };
 }
 
 export const countSkills = (listed: { skills: readonly unknown[] }) => ({ "qm.skills": listed.skills.length });

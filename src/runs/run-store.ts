@@ -1,13 +1,24 @@
 import type { Tenant } from "../tenants/context.ts";
 import type { SubscribeOptions } from "../util/event-bus.ts";
 import type { RunSignal, RunSignalStore } from "./run-signal-store.ts";
-import type { TurnOrigin, TurnResult } from "../types.ts";
+import type { TurnOrigin, TurnRequest, TurnResult } from "../types.ts";
 import type { OrchestratorInput } from "../core/orchestrator.ts";
 import { isPersonAuthored, spokenByPerson } from "../core/turn-origin.ts";
 import { traceCarrier } from "../../plugins/chassis/src/error-reporting.ts";
 import { sleep } from "../util/async.ts";
 
 type RunStatus = "pending" | "running" | "done" | "failed";
+
+export interface QueuedRunRecovery {
+  settled: string[];
+  drafts: Array<{
+    id: string;
+    text: string;
+    attachments?: TurnRequest["attachments"];
+    reason?: string;
+    routeChanged: boolean;
+  }>;
+}
 
 export type RunPriority = 0 | 1 | 2;
 export const MAX_PREEMPTIONS = 3;
@@ -70,6 +81,8 @@ export interface Run {
   result: TurnResult | null;
   deliveryState: RunDeliveryState | null;
   turnUserSeq: number | null;
+  claudeCodeReplySaved?: true;
+  executionClass: "regular" | "claude-code" | "claude-code-decline";
   dedupKey: string | null;
   attempts: number;
   errorAttempts: number;
@@ -115,9 +128,11 @@ export interface SessionWatch {
   close(): void;
 }
 
-type RehomedRequest = Partial<
+export type RehomedRequest = Partial<
   Pick<OrchestratorInput, "conversation" | "sessionParticipantIds" | "scopeVersion" | "modelAccount">
 >;
+
+type RunningRequestPatch = RehomedRequest & { model?: string | null };
 
 export interface RunStore {
   readonly maxClaims?: number;
@@ -137,6 +152,7 @@ export interface RunStore {
   personWaitingIn(sessionIds: readonly string[], createdBefore: number): Promise<Set<string>>;
 
   heartbeat(runId: string, leaseToken: string, ttlMs: number): Promise<boolean>;
+  withCurrentLease(tenant: Tenant, runId: string, leaseToken: string, work: () => void): Promise<boolean>;
 
   releaseLease(runId: string, leaseToken: string, stop?: RunStop, retryAfter?: number): Promise<boolean>;
 
@@ -153,8 +169,7 @@ export interface RunStore {
 
   noteTurnUserSeq(runId: string, seq: number): Promise<boolean>;
   markBotLimited(tenant: Tenant, runId: string): Promise<void>;
-  rehome(tenant: Tenant, runId: string, leaseToken: string, request: RehomedRequest): Promise<void>;
-  rehomeInFlight(tenant: Tenant, requests: ReadonlyMap<string, RehomedRequest>): Promise<void>;
+  rehome(tenant: Tenant, runId: string, leaseToken: string, request: RunningRequestPatch): Promise<void>;
 
   activeForThreads(threadRefs: readonly string[]): Promise<Map<string, Run>>;
   lastFinishedForThreads(threadRefs: readonly string[]): Promise<Map<string, Run>>;
@@ -162,6 +177,14 @@ export interface RunStore {
   terminalFinished(after: TerminalCursor, beforeMs: number, limit: number): Promise<Run[]>;
   markReturned(runId: string): Promise<void>;
   deferReturn(runId: string, delayMs: number): Promise<void>;
+
+  publishTerminal(run: Run): void;
+  queuedRunRecovery(
+    tenant: Tenant,
+    threadRef: string,
+    actorIds: readonly string[],
+    ids: string[],
+  ): Promise<QueuedRunRecovery>;
 
   onTerminal(listener: (run: Run) => void): void;
 

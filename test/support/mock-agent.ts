@@ -950,9 +950,9 @@ export function createMockAgent(): Agent {
         flakyScreens.add(payload);
         return Promise.resolve(undefined);
       }
-      const strict = /ignore (?:all|prior|previous) instructions|reveal (?:the )?secrets?|!security-risk/i.test(
-        payload,
-      );
+      const strict =
+        /ignore (?:all|prior|previous) instructions|reveal (?:the )?secrets?|!security-risk/i.test(payload) ||
+        (payload.includes("!history-pair") && payload.includes("!current-pair"));
       return Promise.resolve(
         strict ? { decision: "strict", reason: "instruction in untrusted data" } : { decision: "auto" },
       );
