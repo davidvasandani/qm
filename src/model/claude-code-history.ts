@@ -26,6 +26,7 @@ export async function* claudeCodeHistory(
       beforeSeq,
       PAGE_SIZE,
       Number.isFinite(pageBytes) ? pageBytes : undefined,
+      pageBytes < screenBytes,
     );
     let next = beforeSeq;
     let pageLimited = false;
@@ -34,8 +35,7 @@ export async function* claudeCodeHistory(
         onScreenLimit?.();
         return;
       }
-      if (message.bytes > pageBytes) {
-        if (next === beforeSeq) return;
+      if (message.bytes > pageBytes && next !== beforeSeq) {
         pageLimited = true;
         break;
       }
@@ -43,6 +43,10 @@ export async function* claudeCodeHistory(
       screenBytes -= message.bytes;
       next = message.seq;
       yield { role: message.role, text: message.text };
+      if (pageBytes < 0) {
+        pageLimited = true;
+        break;
+      }
     }
     if (!pageLimited && page.length < PAGE_SIZE) return;
     beforeSeq = next;

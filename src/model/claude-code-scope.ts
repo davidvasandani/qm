@@ -6,6 +6,8 @@ import { hashId } from "../util/crypto.ts";
 import { uuidSchema } from "../util/ids.ts";
 import { personalScope, type Session, type TurnRequest } from "../types.ts";
 
+export const CLAUDE_CODE_SHARED_CHAT_REASON = "This chat is shared. Start a personal chat to send using Claude Code.";
+
 export function allowsClaudeCode(
   owner: string,
   actor: string,

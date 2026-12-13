@@ -519,24 +519,10 @@ try {
     assert.equal(queuedDefaultBeforeShare.status, 202);
     queuedStrictBeforeShare = await post("alice", {
       threadRef: sharedThread,
-      text: "private queued follow-up",
+      text: "private queued follow-up\u0000",
       expectedChatRoute: "claude-code",
     });
     assert.equal(queuedStrictBeforeShare.status, 202);
-    const { runId: legacyRunId } = (await queuedStrictBeforeShare.clone().json()) as { runId: string };
-    const legacyRun = await built.runs.get(legacyRunId);
-    assert.ok(legacyRun);
-    const legacyStore = createPgPool(config.databaseUrl!);
-    try {
-      await legacyStore
-        .forTenant(testTenant)
-        .q("UPDATE runs SET request = $2 WHERE id = $1", [
-          legacyRunId,
-          JSON.stringify({ ...legacyRun.request, text: legacyRun.request.text + "\u0000" }),
-        ]);
-    } finally {
-      await legacyStore.close();
-    }
     const shared = await built.sessions.getByThread(sharedThread);
     assert.ok(shared);
     sharedId = shared.id;
@@ -825,7 +811,7 @@ try {
     "web",
   );
   const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
-  await built.sessions.append(
+  const replayInput = await built.sessions.append(
     { ...replayWriter, claudeCodeChat: true },
     { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
   );
@@ -836,13 +822,15 @@ try {
   delete process.env.CLAUDE_CODE_BIN;
   try {
     await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
-    await built.runs.reapExpired({ maxAgeMs: 0 });
+    await Promise.all([built.runs.reapExpired({ maxAgeMs: 0 }), built.runs.reapExpired({ maxAgeMs: 0 })]);
     const recovery = await built.runs.get(replayId);
     assert.equal(recovery?.status, "done");
     claimRuns = true;
     const replayed = await built.runs.waitFor(replayId, 20_000);
     assert.equal(replayed.result?.status, "ok");
     assert.equal(replayed.result.reply, "already saved");
+    assert.equal(replayed.result.sourceUserSeq, replayInput.seq);
+    assert.equal(await built.runs.complete(replayId, replayLease.leaseToken, { status: "silent" }), false);
   } finally {
     process.env.CLAUDE_CODE_BIN = bin;
   }

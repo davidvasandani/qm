@@ -460,7 +460,7 @@ export function createSessionItems(deps: {
       ).map((row) => ({ sessionId: row.session_id as string, seq: Number(row.seq) }));
     },
 
-    async claudeCodeHistoryPage(tenant, sessionId, beforeSeq, limit, byteBudget) {
+    async claudeCodeHistoryPage(tenant, sessionId, beforeSeq, limit, byteBudget, allowOversizedFirst) {
       const rows = await db.forTenant(tenant).q(
         `WITH messages AS (
            SELECT i.seq, i.kind, i.text
@@ -485,9 +485,9 @@ export function createSessionItems(deps: {
          ), budgeted AS (
            SELECT *, SUM(bytes) OVER (ORDER BY seq DESC) AS total_bytes FROM sized
          )
-         SELECT seq, kind, CASE WHEN $4::bigint IS NULL OR total_bytes <= $4 THEN text END AS text, bytes
+         SELECT seq, kind, CASE WHEN $4::bigint IS NULL OR total_bytes <= $4 OR ($6 AND total_bytes = bytes) THEN text END AS text, bytes
          FROM budgeted WHERE $4::bigint IS NULL OR total_bytes - bytes <= $4 ORDER BY seq DESC`,
-        [sessionId, beforeSeq ?? null, limit, byteBudget ?? null, tenant.id],
+        [sessionId, beforeSeq ?? null, limit, byteBudget ?? null, tenant.id, allowOversizedFirst === true],
       );
       return rows.map((row) => ({
         seq: Number(row.seq),

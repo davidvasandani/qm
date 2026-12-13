@@ -23,6 +23,7 @@ import {
 } from "../../model/claude-code-history.ts";
 import {
   allowsClaudeCode,
+  CLAUDE_CODE_SHARED_CHAT_REASON,
   isPersonalClaudeCodeSession,
   isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
@@ -145,7 +146,7 @@ export async function admitClaudeCodeRoute({
     return refused({
       status: "refused",
       ...(!priorClaudeUser ? { refusalKind: "claude_code_route_changed" as const } : {}),
-      reason: "This chat is shared. Start a personal chat to send using Claude Code.",
+      reason: CLAUDE_CODE_SHARED_CHAT_REASON,
     });
   const cli = wantsClaudeCode && !claudeCodeDeclined ? claudeCodeForTenant(tenantId) : undefined;
   if (

@@ -12,7 +12,7 @@ import { sheenLabel } from "./ui";
 
 type Provider = "anthropic" | "openai";
 type Source = "company" | Provider;
-type ClaudeCodeStatus = "ready" | "sign_in_required" | "unavailable";
+type ClaudeCodeStatus = "ready" | "sign_in_required" | "unavailable" | "timed_out";
 
 interface Status {
   account: Source | "personal";
@@ -645,7 +645,7 @@ class ModelConnect extends LitElement {
     return html`<div class="mc-head">
       <div class="settings-row-title" id="mc-title">AI access</div>
       <div class="settings-row-note">
-        ${this.claudeCode ? html`<div>Claude Code on this server · ${{ ready: "Ready", sign_in_required: "Sign-in required", unavailable: "Unavailable" }[this.claudeCode]}. Personal browser chats support text only.</div>` : nothing}
+        ${this.claudeCode ? html`<div>Claude Code on this server · ${{ ready: "Ready", sign_in_required: "Sign-in required", unavailable: "Unavailable", timed_out: "Sign-in check timed out" }[this.claudeCode]}. Personal browser chats support text only.</div>` : nothing}
         ${note} ${status?.required ? "Your organization requires a personal account." : nothing}
       </div>
     </div>`;

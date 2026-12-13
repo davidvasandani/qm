@@ -62,7 +62,10 @@ async function getClaudeCodeStatus(ctx: ApiCtx): Promise<void> {
     samePerson(cli.owner, principal)
       ? await checkClaudeCodeAuth(cli).then(
           () => "ready" as const,
-          (error: unknown) => (error instanceof ClaudeCodeSignInError ? "sign_in_required" : "unavailable"),
+          (error: unknown) => {
+            if (error instanceof ClaudeCodeSignInError) return "sign_in_required" as const;
+            return error instanceof DOMException && error.name === "TimeoutError" ? "timed_out" : "unavailable";
+          },
         )
       : undefined;
   return sendJson(ctx.res, 200, claudeCode ? { claudeCode } : {});
