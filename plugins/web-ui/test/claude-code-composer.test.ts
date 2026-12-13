@@ -560,3 +560,33 @@ test("Fire and Forget shows and sends the regular model in an owner chat", async
     await h.close();
   }
 });
+
+test("identical unsent messages can be restored by run independently", async () => {
+  const h = await harness({ path: "/", listSessions: [] });
+  try {
+    h.releaseSessions();
+    await h.boot();
+    const conversation = h.visibleConversation();
+    const restored: string[] = [];
+    const send = (id: string) => ({
+      id,
+      text: "same text",
+      restore: () => {
+        restored.push(id);
+        return conversation.composer.restoreQueuedSend(["same text"], [], "Chat changed.", true);
+      },
+    });
+    conversation.composer.setRecoverableSends(conversation.state.threadRef!, [send("first"), send("second")]);
+    conversation.drawActiveChat();
+    const buttons = () =>
+      Array.from(conversation.state.host!.querySelectorAll<HTMLButtonElement>(".queued-strip button"));
+    await settle(() => buttons().length === 2);
+    buttons()[1]!.click();
+    assert.deepEqual(restored, ["second"]);
+    assert.equal(conversation.composer.state.draft, "same text");
+    assert.equal(buttons().length, 1);
+    assert.equal(buttons()[0]!.disabled, true);
+  } finally {
+    await h.close();
+  }
+});

@@ -1255,15 +1255,37 @@ export function createChatSurface(
     if (agent !== chatState.agent || threadRef !== chatState.threadRef) return;
     const tracked = new Set(trackedQueueIds(threadRef));
     const recovered = active.recovery?.drafts.filter(({ id }) => tracked.has(id)) ?? [];
+    const separate = recovered.some(({ routeChanged }) => routeChanged);
     const saved =
       !recovered.length ||
-      ctx.composer.restoreQueuedSend(
-        recovered.map((run) => run.text),
-        recovered.flatMap((run) => run.attachments ?? []),
-        [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
-        recovered.some((run) => run.routeChanged),
-      );
+      (!separate &&
+        ctx.composer.restoreQueuedSend(
+          recovered.map((run) => run.text),
+          recovered.flatMap((run) => run.attachments ?? []),
+          [...new Set(recovered.map((run) => run.reason ?? "A queued message was not sent."))].join(" "),
+          recovered.some((run) => run.routeChanged),
+        ));
     const unsaved = new Set(saved ? [] : recovered.map(({ id }) => id));
+    ctx.composer.setRecoverableSends(
+      threadRef,
+      separate
+        ? recovered.map((run) => ({
+            id: run.id,
+            text: run.text,
+            restore: () => {
+              if (agent !== chatState.agent || threadRef !== chatState.threadRef) return false;
+              const persisted = ctx.composer.restoreQueuedSend(
+                [run.text],
+                run.attachments ?? [],
+                run.reason ?? "A queued message was not sent.",
+                !!run.routeChanged,
+              );
+              if (persisted && !chatState.ephemeral) updateQueuedRecovery(threadRef, [], [run.id]);
+              return persisted;
+            },
+          }))
+        : [],
+    );
     if (
       !chatState.ephemeral &&
       (tracked.size || appState.me?.claudeCodeOwner || chatState.claudeCodeRoute !== "standard")

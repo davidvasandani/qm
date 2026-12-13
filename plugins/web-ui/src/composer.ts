@@ -415,6 +415,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
 
   const pastedTextIds = new Set<string>();
 
+  let recoverableSends: Parameters<ComposerSurface["setRecoverableSends"]> | undefined;
   const queuedRuns = new Map<string, QueuedRun[]>();
   let queuedEdit: { runId: string; threadRef: string; original: string; text: string; saving: boolean } | null = null;
 
@@ -1127,14 +1128,40 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     const queued = queuedRunsFor(threadRef).filter((q) => !pendingSteers.has(q.runId));
     if (queuedEdit?.threadRef === ctx.chat.state.threadRef && !queued.some((q) => q.runId === queuedEdit?.runId))
       queued.push({ runId: queuedEdit.runId, text: queuedEdit.original });
-    if (!queued.length) return nothing;
+    const recoverable = recoverableSends?.[0] === threadRef ? (recoverableSends?.[1] ?? []) : [];
+    if (!queued.length && !recoverable.length) return nothing;
     const steerable = canSteer(agent);
     const steerTip = (): string => {
       if (steerable) return "Steer the running task with this instead of waiting";
       return "Nothing running can take this. It will go out as its own turn";
     };
     return html`
-      <div class="queued-strip" role="list" aria-label="Queued messages">
+      <div
+        class="queued-strip"
+        role="list"
+        aria-label=${recoverable.length ? "Queued and unsent messages" : "Queued messages"}
+      >
+        ${recoverable.map(
+          (send) =>
+            html` <div class="queued-chip" role="listitem">
+              <span class="queued-tag">Unsent</span>
+              <span class="queued-text" dir="auto" ${tip(send.text || "Files, no text")}
+                >${send.text || "(files)"}</span
+              >
+              <button
+                type="button"
+                class="queued-steer"
+                ?disabled=${!!composerState.draft || composerState.attachments.length > 0}
+                @click=${() => {
+                  if (!threadRef || !send.restore()) return;
+                  recoverableSends = [threadRef, recoverable.filter(({ id }) => id !== send.id)];
+                  ctx.chat.drawActiveChat(agent);
+                }}
+              >
+                Restore
+              </button>
+            </div>`,
+        )}
         ${queued.map((q) =>
           queuedEdit?.runId === q.runId && queuedEdit.threadRef === ctx.chat.state.threadRef
             ? html` <div class="queued-chip queued-editing" role="listitem">
@@ -2612,6 +2639,9 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
     },
     loadRecoveredAttachments: (refs) => {
       composerState.attachments = refs.map(recoveredAttachment);
+    },
+    setRecoverableSends: (thread, sends) => {
+      recoverableSends = [thread, sends];
     },
     restoreQueuedSend: (texts, refs, reason, routeChanged) => {
       const draft = composerState.draft;
