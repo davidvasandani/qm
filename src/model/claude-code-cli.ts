@@ -18,7 +18,6 @@ const CHAT_SYSTEM_PROMPT =
 const CHAT_SETTINGS = { disableAllHooks: true, enabledPlugins: {}, autoMemoryEnabled: false };
 const EMPTY_MCP = '{"mcpServers":{}}';
 
-// Matches MAX_PROMPT in homelab’s packages/qm/claude-broker.py, enforced by the client and server.
 export const CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES = 512 * 1024;
 
 export const CLAUDE_CODE_MODEL = "claude-code";
