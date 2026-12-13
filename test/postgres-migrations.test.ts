@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "pg";
 import {
@@ -283,3 +284,38 @@ test(
     }
   },
 );
+
+test("legacy run repair preserves literal escapes, irrecoverable rows and completed history", { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text)");
+    const recoverable = JSON.stringify({ text: "before\u0000after", literal: String.raw`\u0000` });
+    const literal = JSON.stringify({ text: String.raw`\u0000` });
+    const irrecoverable = String.raw`{"text":"\ud800\u0000"}`;
+    await client.query("INSERT INTO runs SELECT 'tenant', * FROM unnest($1::text[], $2::text[], $3::text[])", [
+      ["recoverable", "literal", "irrecoverable", "history"],
+      ["pending", "running", "running", "done"],
+      [recoverable, literal, irrecoverable, recoverable],
+    ]);
+    const migration = await readFile(
+      new URL("../db/migrations/0050-normalize-legacy-live-run-requests.sql", import.meta.url),
+      "utf8",
+    );
+    const repair = migration.replaceAll("public.runs", "pg_temp.runs");
+    assert.equal((await client.query(repair)).rowCount, 1);
+    assert.equal((await client.query(repair)).rowCount, 0);
+    const { rows } = await client.query("SELECT id, request FROM runs");
+    assert.deepEqual(Object.fromEntries(rows.map(({ id, request }) => [id, request])), {
+      recoverable: JSON.stringify({ text: "beforeafter", literal: String.raw`\u0000` }),
+      literal,
+      irrecoverable,
+      history: recoverable,
+    });
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+    await pool.end();
+  }
+});
