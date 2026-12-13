@@ -5938,3 +5938,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-h
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', 'b38f83038111ccc9a26df9eb3133a3c4312e6295f38a2706e7bfb681f3631e4f');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-share-saved-chat-input-predicate', 'c5d59c5a4918ce0b267f1cee27675c9218bea876ee858d24614b2129bb1b2db7');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-normalize-legacy-live-run-requests', 'cb507945782ace2a133f113f8699a54c2c4657beacfb94fd2bc065e66a1c44b2');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-drop-obsolete-run-classifier', 'a6e881fef4127b61263812b3e7ffceda889cc77527d6b2f964d09dfcc574ff99');
