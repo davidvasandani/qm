@@ -1,4 +1,3 @@
-import type { Query, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -353,83 +352,6 @@ export async function runClaudeCode(
   return inCliDirectory(async (cwd) => {
     const guidanceFile = guidance?.trim() ? join(cwd, "standing-guidance.txt") : undefined;
     if (guidanceFile) await writeFile(guidanceFile, guidance!.trim(), { mode: 0o600 }).catch(cliSetupFailure);
-    if (config.transport !== "sdk") return runTextChat(config, cwd, prompt, signal, dispatch, guidanceFile);
-    const { query } = await import("@anthropic-ai/claude-agent-sdk");
-    const controller = new AbortController();
-    let active: Query | undefined;
-    let process: ReturnType<typeof launchSupervised> | undefined;
-    let inDispatch = false;
-    const output = Promise.withResolvers<string>();
-
-    async function readReply(stream: Query): Promise<string> {
-      let result: SDKResultMessage | undefined;
-      try {
-        for await (const message of stream) if (message.type === "result") result = message;
-        if ((await process?.closed) !== 0) throw new ClaudeCodeError();
-      } catch {
-        if (signal.aborted) throw signal.reason;
-        if (process) {
-          await process.closed;
-          process.failed("chat", result);
-        }
-        throw new ClaudeCodeError("Claude Code on this server did not complete the request.");
-      }
-      return replyText(result as CliResult | undefined);
-    }
-
-    function launch(): void {
-      signal.throwIfAborted();
-      inDispatch = true;
-      try {
-        active = query({
-          prompt,
-          options: {
-            pathToClaudeCodeExecutable: config.bin,
-            cwd,
-            env: cliEnvironment(config),
-            abortController: controller,
-            systemPrompt: CHAT_SYSTEM_PROMPT,
-            tools: [],
-            settingSources: [],
-            mcpServers: {},
-            mcpServersDelivery: "argv",
-            strictMcpConfig: true,
-            settingsDelivery: "argv",
-            settings: CHAT_SETTINGS,
-            permissionMode: "dontAsk",
-            persistSession: false,
-            extraArgs: {
-              "disable-slash-commands": null,
-              "mcp-config": EMPTY_MCP,
-              ...(guidanceFile ? { "append-system-prompt-file": guidanceFile } : {}),
-            },
-            spawnClaudeCodeProcess({ args }) {
-              if (!inDispatch || process) throw new ClaudeCodeError("Claude Code launch escaped the turn dispatch.");
-              process = launchSupervised(config, args, cwd, signal);
-              return process.child;
-            },
-          },
-        });
-        if (!process) throw new ClaudeCodeError("Claude Code did not start within the turn dispatch.");
-        void readReply(active).then(output.resolve, output.reject);
-      } catch (error) {
-        if (error instanceof ClaudeCodeError || signal.aborted) throw error;
-        throw new ClaudeCodeError("Claude Code on this server did not complete the request.");
-      } finally {
-        inDispatch = false;
-      }
-    }
-
-    try {
-      const [reply] = await withAbort(
-        () => Promise.all([output.promise, Promise.resolve().then(() => dispatch(launch))]),
-        signal,
-      );
-      return reply;
-    } finally {
-      process?.stop();
-      controller.abort();
-      active?.close();
-    }
+    return runTextChat(config, cwd, prompt, signal, dispatch, guidanceFile);
   });
 }

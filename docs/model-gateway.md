@@ -124,15 +124,15 @@ A single-process deployment on a POSIX server can use the official Claude Code e
 
 During a rolling upgrade from a version without route pins, deploy the new core with Claude Code disabled. Enable the profile variables only after all older core workers have drained. Older workers cannot enforce a Claude Code pin when choosing a model.
 
-| Variable                | Value                                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_BIN`       | Absolute path to the official `claude` executable                                                                                                                         |
-| `CLAUDE_CODE_HOME`      | Absolute path to a private, dedicated home owned by the QM service user                                                                                                   |
-| `CLAUDE_CODE_OWNER`     | The owner's authenticated QM principal ID                                                                                                                                 |
-| `CLAUDE_CODE_TENANT`    | UUID of the tenant authorized to use the profile                                                                                                                          |
-| `CLAUDE_CODE_TRANSPORT` | Optional chat transport. Defaults to `text`. Use `sdk` with a stream-JSON executable or transparent exec wrapper. Use `broker-v1` with the fixed text-only socket client. |
+| Variable                | Value                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_BIN`       | Absolute path to the official `claude` executable                                                        |
+| `CLAUDE_CODE_HOME`      | Absolute path to a private, dedicated home owned by the QM service user                                  |
+| `CLAUDE_CODE_OWNER`     | The owner's authenticated QM principal ID                                                                |
+| `CLAUDE_CODE_TENANT`    | UUID of the tenant authorized to use the profile                                                         |
+| `CLAUDE_CODE_TRANSPORT` | Optional chat transport. Defaults to `text`. Set `broker-v1` for the restricted text-only socket client. |
 
-The fixed `broker-v1` client accepts its original one-shot argument list and returns a vetted final result. It cannot carry a system prompt or standing guidance, so QM refuses a broker turn that requires standing guidance before sending it. SDK mode needs bidirectional stream-JSON, including initialization and control responses. An SDK failure does not retry as a text turn.
+The fixed `broker-v1` client accepts its original one-shot argument list and returns a vetted final result. The broker owns the system prompt. It has no standing guidance field, so QM refuses broker turns that require standing guidance.
 
 The owner signs in with `claude auth login` as the service user with that home. Keep the home outside QM backups and use it only for this login. The authenticated owner’s AI access settings and chat report profile failures. The interactive settings check reports a timeout after ten seconds, while a worker’s sign-in check follows the turn deadline. Service readiness remains independent of the CLI profile. Workers need the tenant’s configured profile to claim new Claude Code turns. Pending Claude Code turns expire at QM’s configured run age limit, including when the profile is removed. Active Claude Code turns use the configured turn deadline and fall back to the run age limit when that deadline is disabled. The CLI reads its own profile. QM stores chat messages in the normal session transcript. Claude Code uses the owner’s Anthropic subscription allowance. QM’s metered model spend limits do not apply to Claude Code turns.
 

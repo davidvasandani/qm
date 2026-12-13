@@ -44,7 +44,6 @@ test("the authenticated owner’s browser DM uses Claude Code and refuses withou
     `#!${process.execPath}
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
 import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdirSync } from "node:fs";
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
@@ -62,33 +61,19 @@ if (args[0] === "auth") {
   console.log(JSON.stringify({ loggedIn, authMethod, apiProvider: "firstParty" }));
   process.exit(loggedIn ? 0 : 1);
 }
-assert.ok(args.includes("--tools="));
-assert.ok(args.includes("--setting-sources="));
+assert.equal(args[args.indexOf("--tools") + 1], "");
+assert.equal(args[args.indexOf("--setting-sources") + 1], "");
 assert.ok(args.includes("--strict-mcp-config"));
 assert.deepEqual(JSON.parse(args[args.indexOf("--mcp-config") + 1]), { mcpServers: {} });
 assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), {
   disableAllHooks: true, enabledPlugins: {}, autoMemoryEnabled: false
 });
-assert.ok(args.includes("--permission-mode=dontAsk"));
+assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
 assert.ok(args.includes("--disable-slash-commands"));
 assert.ok(args.includes("--no-session-persistence"));
-const lines = createInterface({ input: process.stdin });
-let messages;
-for await (const line of lines) {
-  const event = JSON.parse(line);
-  if (event.type === "control_request") {
-    console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: event.request_id, response: {} } }));
-    continue;
-  }
-  if (event.type === "user") {
-    assert.deepEqual(event.message.content.map(block => block.type), ["text"]);
-    messages = JSON.parse(event.message.content[0].text);
-    break;
-  }
-}
-lines.close();
-process.stdin.pause();
-assert.ok(messages);
+let stdin = "";
+for await (const chunk of process.stdin) stdin += chunk;
+const messages = JSON.parse(stdin);
 const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
 const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
 if (existsSync(process.env.HOME + "/expect-guidance")) {
@@ -129,7 +114,6 @@ try {
   await writeFile(authMethod, "claude.ai");
   const env = {
     CLAUDE_CODE_BIN: bin,
-    CLAUDE_CODE_TRANSPORT: "sdk",
     CLAUDE_CODE_HOME: home,
     CLAUDE_CODE_OWNER: "alice",
     CLAUDE_CODE_TENANT: TEST_TENANT,
@@ -765,7 +749,7 @@ try {
   try {
     await assert.rejects(
       runClaudeCode(
-        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
         JSON.stringify([{ role: "user", text: "hello" }]),
         { signal: AbortSignal.timeout(600), dispatch: async (spawn) => spawn() },
       ),
@@ -785,7 +769,7 @@ try {
   try {
     await assert.rejects(
       runClaudeCode(
-        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
         JSON.stringify([{ role: "user", text: "hello" }]),
         {
           authChecked: true,
@@ -1285,7 +1269,7 @@ test(
     );
     const warning = t.mock.method(console, "warn");
     const reply = await runClaudeCode(
-      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
       "test",
       { authChecked: true, signal: new AbortController().signal, dispatch: async (launch) => launch() },
     );
@@ -1314,15 +1298,11 @@ process.exitCode = 1;
   );
   const warning = t.mock.method(console, "warn");
   await assert.rejects(
-    runClaudeCode(
-      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
-      "test",
-      {
-        authChecked: true,
-        signal: new AbortController().signal,
-        dispatch: async (launch) => launch(),
-      },
-    ),
+    runClaudeCode({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT }, "test", {
+      authChecked: true,
+      signal: new AbortController().signal,
+      dispatch: async (launch) => launch(),
+    }),
     /did not complete/,
   );
   const failure = warning.mock.calls.find(({ arguments: [message] }) => message === "[claude-code] process failed");
@@ -1356,7 +1336,7 @@ test(
         "--input-type=module",
         "-e",
         `import { runClaudeCode } from ${JSON.stringify(moduleUrl)};
-    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" })}, "test", {
+    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT })}, "test", {
       signal: new AbortController().signal,
       dispatch: async (launch) => launch(),
       authChecked: true,
