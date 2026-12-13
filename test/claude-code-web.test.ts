@@ -565,13 +565,13 @@ try {
   assert.ok(sharedFollowUpRunId);
   assert.ok(queuedBeforeShare);
   const rerouted = await waitFor(queuedBeforeShare);
-  assert.equal(isClaudeCodeModel(rerouted.request.model), false);
+  assert.equal(rerouted.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
   assert.equal(rerouted.result?.status, "refused");
   assert.equal(rerouted.result?.refusalKind, "claude_code_route_changed");
   assert.ok(queuedDefaultBeforeShare);
   const defaultFallback = await waitFor(queuedDefaultBeforeShare);
-  assert.equal(defaultFallback.request.claudeCodeFallbackModel, null);
-  assert.equal(isClaudeCodeModel(defaultFallback.request.model), false);
+  assert.equal(defaultFallback.request.model, AUTOMATIC_CLAUDE_CODE_MODEL);
+  assert.equal(defaultFallback.result?.refusalKind, "claude_code_route_changed");
   assert.ok(queuedStrictBeforeShare);
   const strictRefusal = await waitFor(queuedStrictBeforeShare);
   assert.equal(strictRefusal.result?.refusalKind, "claude_code_route_changed");
@@ -589,6 +589,8 @@ try {
       routeChanged: true,
     },
   ]);
+  assert.equal((await built.app.getRun(defaultFallback.id, "alice"))?.input?.text, "default fallback");
+  assert.equal(await built.app.getRun(defaultFallback.id, "bob"), null);
   assert.deepEqual((await recoveredOnReload("bob")).recovery.drafts, []);
 
   const sharedFollowUp = await built.runs.waitFor(sharedFollowUpRunId, 20_000);

@@ -28,8 +28,7 @@ export async function rehomeSharedChatRuns(
            'reason', $4::text
          ))::text
        WHERE tenant_id = $1 AND session_id = ANY($2::text[]) AND status = 'pending'
-         AND (request::jsonb->>'model' = 'claude-code' OR
-           (request::jsonb->>'model' = 'claude-code:auto' AND request::jsonb->'approval' IS NOT NULL))
+         AND request::jsonb->>'model' IN ('claude-code', 'claude-code:auto')
        RETURNING *
      )
      SELECT refused.*, ${NOTIFY_SESSION_AVAILABLE}
@@ -37,29 +36,10 @@ export async function rehomeSharedChatRuns(
     [tenant.id, threadRefs, Date.now(), CLAUDE_CODE_SHARED_CHAT_REASON],
   );
   await client.query(
-    `WITH targets AS (
-           SELECT r.id, r.request::jsonb AS prior, m.request::jsonb AS patch,
-             r.status = 'pending' AND r.request::jsonb->>'model' = 'claude-code:auto'
-               AND r.request::jsonb->'approval' IS NULL AND NOT qm_run_saved_chat_input(r)
-               AND m.request::jsonb#>>'{conversation,kind}' = 'group' AS use_fallback
-           FROM runs r JOIN unnest($2::text[], $3::text[]) AS m(thread_ref, request) ON r.session_id = m.thread_ref
-           WHERE r.tenant_id = $1 AND r.status IN ('pending', 'running')
-             AND r.request::jsonb->>'model' IS DISTINCT FROM 'claude-code'
-             AND NOT (r.status = 'pending' AND COALESCE(r.request::jsonb->>'model' = 'claude-code:auto', false)
-               AND qm_run_saved_chat_input(r))
-           FOR UPDATE OF r
-         )
-         UPDATE runs r SET request = (
-           CASE WHEN targets.use_fallback
-             THEN ((targets.prior - 'model') || targets.patch)
-               || CASE WHEN targets.prior->>'claudeCodeFallbackModel' IS NULL
-                       THEN jsonb_build_object('claudeCodeFallbackModel', NULL::text)
-                       ELSE jsonb_build_object('model', targets.prior->>'claudeCodeFallbackModel') END
-             ELSE targets.prior || targets.patch
-           END
-         )::text,
-         execution_class = CASE WHEN targets.use_fallback THEN 'regular' ELSE r.execution_class END
-         FROM targets WHERE r.tenant_id = $1 AND r.id = targets.id`,
+    `UPDATE runs r SET request = (r.request::jsonb || m.request::jsonb)::text
+       FROM unnest($2::text[], $3::text[]) AS m(thread_ref, request)
+       WHERE r.tenant_id = $1 AND r.session_id = m.thread_ref AND r.status IN ('pending', 'running')
+         AND (r.request::jsonb->>'model' IS NULL OR r.request::jsonb->>'model' NOT IN ('claude-code', 'claude-code:auto'))`,
     [tenant.id, threadRefs, [...requests.values()].map((request) => jsonbStringify(request))],
   );
   return rows.map(rowToRun);
