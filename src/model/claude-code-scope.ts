@@ -78,6 +78,17 @@ export function isPersonalClaudeCodeSession(session: Session, scope: string): bo
   );
 }
 
+export function isPrivateClaudeCodeChat(
+  session: Session,
+  scope: string,
+  actor: string,
+  participants: readonly string[],
+): boolean {
+  return (
+    isPersonalClaudeCodeSession(session, scope) && participants.every((participant) => samePerson(participant, actor))
+  );
+}
+
 export function usesClaudeCodeRoute(stored: Session | null, scope: string, includeEmpty = true): boolean {
   if (!stored) return includeEmpty;
   return isPersonalClaudeCodeSession(stored, scope) && (stored.claudeCodeChat ?? includeEmpty);

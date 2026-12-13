@@ -1,6 +1,5 @@
 import type { PoolClient } from "pg";
-import { samePerson } from "../directory/person.ts";
-import { isPersonalClaudeCodeSession } from "../model/claude-code-scope.ts";
+import { isPrivateClaudeCodeChat } from "../model/claude-code-scope.ts";
 import { rowToSession } from "../sessions/session-rows.ts";
 import { sessionPrivacyLockKey } from "../sessions/session-store.ts";
 import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
@@ -395,8 +394,12 @@ export function createPostgresRunStore(
               );
               if (
                 !current ||
-                !isPersonalClaudeCodeSession(rowToSession(current), personalScope(run.request.actor.id)) ||
-                !(current.recovery_participants as string[]).every((person) => samePerson(person, run.request.actor.id))
+                !isPrivateClaudeCodeChat(
+                  rowToSession(current),
+                  personalScope(run.request.actor.id),
+                  run.request.actor.id,
+                  current.recovery_participants as string[],
+                )
               ) {
                 const terminal = await finishRun(
                   run.id,

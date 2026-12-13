@@ -4,7 +4,6 @@ import { USER_STOP } from "../../sessions/session-syscalls.ts";
 import { REPLY_CHECK_LIMITS } from "../../agent/agent.ts";
 import type { AuditEvent } from "../../audit/audit-log.ts";
 import { CONFIG_DEFAULTS, claudeCodeForTenant } from "../../config.ts";
-import { samePerson } from "../../directory/person.ts";
 import {
   AUTOMATIC_CLAUDE_CODE_MODEL,
   CLAUDE_CODE_MODEL,
@@ -26,6 +25,7 @@ import {
   allowsClaudeCode,
   CLAUDE_CODE_SHARED_CHAT_REASON,
   isPersonalClaudeCodeSession,
+  isPrivateClaudeCodeChat,
   isPinnedPrivateClaudeCodeChat,
   usesClaudeCodeRoute,
 } from "../../model/claude-code-scope.ts";
@@ -320,9 +320,7 @@ export function withPrivateClaudeCodeSession<T>(
     async () => {
       const current = await deps.sessions.get(sessionId);
       const privateChat =
-        current &&
-        isPersonalClaudeCodeSession(current, scopeId) &&
-        (await deps.sessions.participantsOf(sessionId)).every((participant) => samePerson(participant, actorId));
+        current && isPrivateClaudeCodeChat(current, scopeId, actorId, await deps.sessions.participantsOf(sessionId));
       signal.throwIfAborted();
       return privateChat ? fn() : null;
     },
