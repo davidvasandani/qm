@@ -1883,14 +1883,6 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
       )
     $_$;
 
-CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    AS $$
-      SELECT CASE WHEN pg_input_is_valid(request, 'jsonb') THEN COALESCE(request::jsonb->>'model' IN ('claude-code','claude-code:auto'), false)
-        AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
-        AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
-    $$;
-
 CREATE FUNCTION public.qm_saved_chat_input_entries(tenant uuid, turns uuid[]) RETURNS TABLE(turn_id uuid, seq bigint)
     LANGUAGE sql STABLE
     SET search_path TO 'public', 'pg_temp'
