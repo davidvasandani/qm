@@ -193,7 +193,7 @@ export function claudeCodeRevisionPrompt(
   verdict: ReplyVerdict,
   maxTokens: number,
   maxBytes = Infinity,
-  onByteLimit?: () => void,
+  onByteLimit?: (outcome: "history-omitted" | "required-too-large") => void,
 ) {
   const revision = JSON.stringify({
     role: "user",
@@ -212,7 +212,12 @@ export function claudeCodeRevisionPrompt(
   const fits = (prompt: string) => Buffer.byteLength(prompt) <= maxBytes && countTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
-  if (!fits(envelope(history.length))) return null;
-  if (Buffer.byteLength(full) > maxBytes) onByteLimit?.();
+  const minimum = envelope(history.length);
+  if (Buffer.byteLength(minimum) > maxBytes) {
+    onByteLimit?.("required-too-large");
+    return null;
+  }
+  if (!fits(minimum)) return null;
+  if (Buffer.byteLength(full) > maxBytes) onByteLimit?.("history-omitted");
   return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }

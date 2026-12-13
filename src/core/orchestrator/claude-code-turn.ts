@@ -381,6 +381,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     const promptBytes = claudeCode.transport === "broker-v1" ? CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES : Infinity;
     let brokerHistoryLimited = false;
+    let brokerRevisionLimited = false;
     const noteBrokerHistoryLimit = () => {
       brokerHistoryLimited = true;
     };
@@ -550,14 +551,19 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, promptBytes, noteBrokerHistoryLimit)
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, promptBytes, (outcome) => {
+                if (outcome === "history-omitted") noteBrokerHistoryLimit();
+                else brokerRevisionLimited = true;
+              })
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;
           return {
             status: "refused",
             sessionId: session.id,
-            reason: "QM's reply check could not get a passing revision. Try rephrasing your request.",
+            reason: brokerRevisionLimited
+              ? "QM’s reply check could not send the revision within the Claude Code broker’s 512 KiB prompt limit."
+              : "QM's reply check could not get a passing revision. Try rephrasing your request.",
           };
         }
         checked[verdict.action]++;
@@ -567,6 +573,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (replyCheck && !replyCheck.enforce)
       void replyCheck.check(reply).catch(swallowAs("orchestrator: observed reply check", undefined));
     const historyNotice = [
+      brokerRevisionLimited && "QM could not continue the reply within the Claude Code broker’s 512 KiB prompt limit.",
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
       brokerHistoryLimited && "QM omitted some earlier messages to fit the Claude Code broker’s 512 KiB prompt limit.",

@@ -1545,5 +1545,12 @@ test("Claude Code broker budgets serialized UTF-8 bytes for history and revision
     required,
   );
   assert.equal(limited, 2);
-  assert.equal(claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required) - 1), null);
+  const outcomes: string[] = [];
+  assert.equal(
+    claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required) - 1, (outcome) => {
+      outcomes.push(outcome);
+    }),
+    null,
+  );
+  assert.deepEqual(outcomes, ["required-too-large"]);
 });
