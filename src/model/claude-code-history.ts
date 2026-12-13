@@ -150,12 +150,14 @@ export async function claudeCodePrompt(
   admitHistory: (messages: readonly string[]) => Promise<readonly string[]> = async (messages) => messages,
   historyScreenChars = Infinity,
   onHistorySizeLimit?: () => void,
+  maxBytes = Infinity,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
   const required = envelope([]);
   const currentTokens = countTokens(required);
-  if (currentTokens > maxTokens) return null;
+  let promptBytes = Buffer.byteLength(required);
+  if (currentTokens > maxTokens || promptBytes > maxBytes) return null;
   const historyBudget = Math.min(maxTokens - currentTokens, (maxTokens * COMPACT_KEEP_PERCENT.default) / 100);
   let historyTokens = 0;
   const candidates: string[] = [];
@@ -169,6 +171,8 @@ export async function claudeCodePrompt(
         break;
       }
     }
+    promptBytes += Buffer.byteLength(message) + 1;
+    if (promptBytes > maxBytes) break;
     historyTokens += countTokens(`${message},`);
     if (historyTokens > historyBudget) break;
     candidates.push(message);
@@ -179,7 +183,13 @@ export async function claudeCodePrompt(
   return envelope(prior.length ? await admitHistory(prior) : prior);
 }
 
-export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdict: ReplyVerdict, maxTokens: number) {
+export function claudeCodeRevisionPrompt(
+  prepared: string,
+  draft: string,
+  verdict: ReplyVerdict,
+  maxTokens: number,
+  maxBytes = Infinity,
+) {
   const revision = JSON.stringify({
     role: "user",
     text:
@@ -194,7 +204,7 @@ export function claudeCodeRevisionPrompt(prepared: string, draft: string, verdic
   const instructions = guidance ? [JSON.stringify(guidance)] : [];
   const history = messages.map((message) => JSON.stringify(message));
   const envelope = (start: number) => `[${[...instructions, ...history.slice(start), ...required].join(",")}]`;
-  const fits = (prompt: string) => countTokens(prompt) <= maxTokens;
+  const fits = (prompt: string) => Buffer.byteLength(prompt) <= maxBytes && countTokens(prompt) <= maxTokens;
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;

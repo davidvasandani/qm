@@ -1520,3 +1520,20 @@ if (args[0] === "auth") {
     /broker does not support standing guidance/,
   );
 });
+
+test("Claude Code broker budgets serialized UTF-8 bytes for history and revisions", async () => {
+  const text = "絵";
+  const history = [{ role: "assistant" as const, text: "🧪".repeat(32) }];
+  const current = await claudeCodePrompt([], text, Infinity);
+  assert.ok(current);
+  const currentBytes = Buffer.byteLength(current);
+  assert.equal(await claudeCodePrompt(history, text, Infinity, undefined, Infinity, undefined, currentBytes), current);
+  assert.equal(await claudeCodePrompt([], text, Infinity, undefined, Infinity, undefined, currentBytes - 1), null);
+  const full = await claudeCodePrompt(history, text, Infinity);
+  assert.ok(full);
+  const verdict = { action: "retry" as const, message: "Fix the reply." };
+  const required = claudeCodeRevisionPrompt(current, "絵", verdict, Infinity);
+  assert.ok(required);
+  assert.equal(claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required)), required);
+  assert.equal(claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required) - 1), null);
+});

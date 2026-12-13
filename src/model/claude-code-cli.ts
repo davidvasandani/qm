@@ -18,6 +18,9 @@ const CHAT_SYSTEM_PROMPT =
 const CHAT_SETTINGS = { disableAllHooks: true, enabledPlugins: {}, autoMemoryEnabled: false };
 const EMPTY_MCP = '{"mcpServers":{}}';
 
+// Matches MAX_PROMPT in the restricted broker-v1 protocol.
+export const CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES = 512 * 1024;
+
 export const CLAUDE_CODE_MODEL = "claude-code";
 export const AUTOMATIC_CLAUDE_CODE_MODEL = "claude-code:auto";
 
@@ -345,6 +348,8 @@ export async function runClaudeCode(
 ) {
   if (config.transport === "broker-v1" && guidance?.trim())
     throw new ClaudeCodeError("The Claude Code broker does not support standing guidance.");
+  if (config.transport === "broker-v1" && Buffer.byteLength(prompt) > CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES)
+    throw new ClaudeCodeError("This message exceeds the Claude Code broker’s 512 KiB prompt limit.");
   if (!authChecked) await checkClaudeCodeAuth(config, signal);
   return inCliDirectory(async (cwd) => {
     const guidanceFile = guidance?.trim() ? join(cwd, "standing-guidance.txt") : undefined;

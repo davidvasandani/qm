@@ -8,6 +8,7 @@ import { samePerson } from "../../directory/person.ts";
 import {
   AUTOMATIC_CLAUDE_CODE_MODEL,
   CLAUDE_CODE_MODEL,
+  CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES,
   ClaudeCodeError,
   checkClaudeCodeAuth,
   isClaudeCodeModel,
@@ -378,6 +379,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     if (claudeCode.transport === "broker-v1" && standingGuidance.trim())
       throw new ClaudeCodeError("The Claude Code broker does not support standing guidance.");
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
+    const promptBytes = claudeCode.transport === "broker-v1" ? CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES : Infinity;
     let historyUnavailable = false;
     let historyScreenLimited = false;
     let historyFlagged = false;
@@ -447,6 +449,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
           () => {
             historyScreenLimited = true;
           },
+          promptBytes,
         ),
       signal,
     );
@@ -455,7 +458,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         status: "refused",
         sessionId: session.id,
         ...(!priorUser ? { refusalKind: "claude_code_unsent" as const } : {}),
-        reason: "This message exceeds the Claude Code context budget.",
+        reason:
+          claudeCode.transport === "broker-v1"
+            ? "This message exceeds the Claude Code context budget or the broker’s 512 KiB prompt limit."
+            : "This message exceeds the Claude Code context budget.",
       };
     if (historyUnavailable)
       return {
@@ -539,7 +545,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget)
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, promptBytes)
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;
