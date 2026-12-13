@@ -151,6 +151,7 @@ export async function claudeCodePrompt(
   historyScreenChars = Infinity,
   onHistorySizeLimit?: () => void,
   maxBytes = Infinity,
+  onByteLimit?: () => void,
 ): Promise<string | null> {
   const current = JSON.stringify({ role: "user", text });
   const envelope = (prior: readonly string[]) => `[${[...prior, current].join(",")}]`;
@@ -172,7 +173,10 @@ export async function claudeCodePrompt(
       }
     }
     promptBytes += Buffer.byteLength(message) + 1;
-    if (promptBytes > maxBytes) break;
+    if (promptBytes > maxBytes) {
+      onByteLimit?.();
+      break;
+    }
     historyTokens += countTokens(`${message},`);
     if (historyTokens > historyBudget) break;
     candidates.push(message);
@@ -189,6 +193,7 @@ export function claudeCodeRevisionPrompt(
   verdict: ReplyVerdict,
   maxTokens: number,
   maxBytes = Infinity,
+  onByteLimit?: () => void,
 ) {
   const revision = JSON.stringify({
     role: "user",
@@ -208,5 +213,6 @@ export function claudeCodeRevisionPrompt(
   const full = envelope(0);
   if (fits(full)) return full;
   if (!fits(envelope(history.length))) return null;
+  if (Buffer.byteLength(full) > maxBytes) onByteLimit?.();
   return envelope(fittingHistoryStart(history.length, (start) => fits(envelope(start))));
 }

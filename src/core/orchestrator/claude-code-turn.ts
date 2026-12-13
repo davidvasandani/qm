@@ -380,6 +380,10 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
       throw new ClaudeCodeError("The Claude Code broker does not support standing guidance.");
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     const promptBytes = claudeCode.transport === "broker-v1" ? CLAUDE_CODE_BROKER_MAX_PROMPT_BYTES : Infinity;
+    let brokerHistoryLimited = false;
+    const noteBrokerHistoryLimit = () => {
+      brokerHistoryLimited = true;
+    };
     let historyUnavailable = false;
     let historyScreenLimited = false;
     let historyFlagged = false;
@@ -450,6 +454,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
             historyScreenLimited = true;
           },
           promptBytes,
+          noteBrokerHistoryLimit,
         ),
       signal,
     );
@@ -545,7 +550,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
         if (!verdict) break;
         const prompt =
           checked[verdict.action] < REPLY_CHECK_LIMITS[verdict.action]
-            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, promptBytes)
+            ? claudeCodeRevisionPrompt(prepared, reply, verdict, promptBudget, promptBytes, noteBrokerHistoryLimit)
             : null;
         if (!prompt) {
           if (verdict.action === "prod") break;
@@ -564,6 +569,7 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     const historyNotice = [
       historyDeferred && "QM omitted some earlier messages because history screening ran out of time.",
       historyFlagged && "QM omitted some earlier messages that did not pass screening.",
+      brokerHistoryLimited && "QM omitted some earlier messages to fit the Claude Code broker’s 512 KiB prompt limit.",
       historyScreenLimited && "QM omitted some earlier messages because they did not fit within one screening request.",
     ]
       .filter(Boolean)

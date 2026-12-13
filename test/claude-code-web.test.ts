@@ -1527,13 +1527,23 @@ test("Claude Code broker budgets serialized UTF-8 bytes for history and revision
   const current = await claudeCodePrompt([], text, Infinity);
   assert.ok(current);
   const currentBytes = Buffer.byteLength(current);
-  assert.equal(await claudeCodePrompt(history, text, Infinity, undefined, Infinity, undefined, currentBytes), current);
+  let limited = 0;
+  const noteLimit = () => limited++;
+  assert.equal(
+    await claudeCodePrompt(history, text, Infinity, undefined, Infinity, undefined, currentBytes, noteLimit),
+    current,
+  );
+  assert.equal(limited, 1);
   assert.equal(await claudeCodePrompt([], text, Infinity, undefined, Infinity, undefined, currentBytes - 1), null);
   const full = await claudeCodePrompt(history, text, Infinity);
   assert.ok(full);
-  const verdict = { action: "retry" as const, message: "Fix the reply." };
+  const verdict = { action: "retry" as const, reason: "incorrect", message: "Fix the reply." };
   const required = claudeCodeRevisionPrompt(current, "絵", verdict, Infinity);
   assert.ok(required);
-  assert.equal(claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required)), required);
+  assert.equal(
+    claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required), noteLimit),
+    required,
+  );
+  assert.equal(limited, 2);
   assert.equal(claudeCodeRevisionPrompt(full, "絵", verdict, Infinity, Buffer.byteLength(required) - 1), null);
 });
