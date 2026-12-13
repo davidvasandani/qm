@@ -855,7 +855,7 @@ export function createComposerSurface(ctx: ConvCtx, options: ComposerOptions = {
         : undefined;
     const runtimeControls =
       selectedModel === claudeCodeOption
-        ? html`<span class="menu-label">${claudeCodeOption.label}</span>
+        ? html`<span class="menu-button loadout-button pinned-model-label"><span>${claudeCodeOption.label}</span></span>
             <button class="btn compact" type="button" @click=${openRegularChat}>
               ${ctx.chat.state.sessionId ? "Start regular chat" : "Use regular chat"}
             </button>`

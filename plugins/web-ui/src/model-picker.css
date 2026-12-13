@@ -19,10 +19,14 @@
   background: transparent;
   cursor: pointer;
 }
-.menu-button:hover,
+.menu-button:not(.pinned-model-label):hover,
 .menu-button[aria-expanded="true"] {
   background: var(--secondary);
   color: var(--foreground);
+}
+.pinned-model-label {
+  cursor: default;
+  white-space: nowrap;
 }
 .menu-button:disabled {
   opacity: 0.55;
