@@ -1,13 +1,22 @@
-import { spawn } from "node:child_process";
+import type { Query, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { withAbort } from "../util/async.ts";
 import type { claudeCodeConfig } from "../config.ts";
 
-type Config = NonNullable<ReturnType<typeof claudeCodeConfig>>;
+type Profile = NonNullable<ReturnType<typeof claudeCodeConfig>>;
+type Config = Omit<Profile, "transport"> & { transport?: Profile["transport"] };
+type CliResult = { subtype?: string; is_error?: boolean; result?: string };
+
+const CHAT_SYSTEM_PROMPT =
+  "You are an assistant in a private QM chat. Read the JSON conversation in order and respond to the final user message.";
+const CHAT_SETTINGS = { disableAllHooks: true, enabledPlugins: {}, autoMemoryEnabled: false };
+const EMPTY_MCP = '{"mcpServers":{}}';
 
 export const CLAUDE_CODE_MODEL = "claude-code";
 export const AUTOMATIC_CLAUDE_CODE_MODEL = "claude-code:auto";
@@ -61,126 +70,10 @@ function cliSetupFailure(error: unknown): never {
   throw new ClaudeCodeError("Claude Code on this server could not prepare the request.");
 }
 
-async function invoke(
-  config: Config,
-  args: string[],
-  signal?: AbortSignal,
-  prompt?: string,
-  dispatch?: Dispatch,
-  guidance?: string,
-) {
+async function inCliDirectory<T>(work: (cwd: string) => Promise<T>): Promise<T> {
   const cwd = await mkdtemp(join(tmpdir(), "qm-claude-")).catch(cliSetupFailure);
-  const auth = args[0] === "auth";
   try {
-    if (guidance?.trim()) {
-      const guidanceFile = join(cwd, "standing-guidance.txt");
-      await writeFile(guidanceFile, guidance.trim(), { mode: 0o600 }).catch(cliSetupFailure);
-      args = [...args, "--append-system-prompt-file", guidanceFile];
-    }
-    let stopLaunched: ((reason: unknown) => void) | undefined;
-    let pendingDispatch: Promise<void> | undefined;
-    const response = new Promise<{ authOutput: string; result?: CliResult }>((resolve, reject) => {
-      const launch = () => {
-        signal?.throwIfAborted();
-        const processGroup = process.platform !== "win32";
-        const child = spawn(process.execPath, ["-e", CLAUDE_CODE_SUPERVISOR, "--", config.bin, ...args], {
-          cwd,
-          env: { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-          detached: processGroup,
-          stdio: ["pipe", "pipe", "pipe", "ipc"],
-        });
-        const { stdin, stdout, stderr: stderrStream } = child;
-        let stopped = false;
-        const stop = (reason: unknown) => {
-          stopped = true;
-          cleanup();
-          try {
-            if (processGroup && child.pid) process.kill(-child.pid, "SIGKILL");
-            else child.kill("SIGKILL");
-          } catch {
-            child.kill("SIGKILL");
-          }
-          stdin!.destroy();
-          stdout!.destroy();
-          stderrStream!.destroy();
-          reject(reason);
-        };
-        stopLaunched = stop;
-        const abort = () => stop(signal?.reason);
-        function cleanup() {
-          signal?.removeEventListener("abort", abort);
-        }
-        signal?.addEventListener("abort", abort, { once: true });
-        let authOutput = "";
-        let result: CliResult | undefined;
-        const stderrHash = createHash("sha256");
-        let stderrBytes = 0;
-        let stderrPrefix = "";
-        let spawnError: NodeJS.ErrnoException | undefined;
-        let cliSpawnError: string | undefined;
-        let cliSignal: string | undefined;
-        child.on("message", (message) => {
-          const diagnostic = message as { spawnError?: unknown; signal?: unknown } | null;
-          cliSpawnError ??= validatedErrorCode(diagnostic?.spawnError);
-          cliSignal ??= validatedErrorCode(diagnostic?.signal);
-        });
-        if (auth) {
-          stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-            authOutput += chunk;
-          });
-        } else {
-          const lines = createInterface({ input: stdout!, crlfDelay: Infinity });
-          lines.on("line", (line) => {
-            result = terminalResult(line) ?? result;
-          });
-          lines.on("error", (error: NodeJS.ErrnoException) => {
-            spawnError ??= error;
-          });
-        }
-        stderrStream!.on("data", (chunk: Buffer) => {
-          stderrBytes += chunk.length;
-          stderrHash.update(chunk);
-          if (stderrPrefix.length < 1024) stderrPrefix += chunk.toString("utf8").slice(0, 1024 - stderrPrefix.length);
-        });
-        child.on("error", (error: NodeJS.ErrnoException) => {
-          spawnError = error;
-        });
-        child.on("close", (code, killedBy) => {
-          stopLaunched = undefined;
-          cleanup();
-          if (stopped) return;
-          if (spawnError || cliSpawnError || (code !== 0 && !(auth && code === 1 && authOutput))) {
-            const spawnCode = validatedErrorCode(spawnError?.code) ?? cliSpawnError;
-            const option = rejectedOption(stderrPrefix, args);
-            console.warn("[claude-code] process failed", {
-              operation: auth ? "auth-status" : "chat",
-              code: spawnCode ?? code,
-              signal: cliSignal ?? killedBy,
-              diagnostic:
-                (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
-                resultDiagnostic(result) ??
-                (option ? "unsupported CLI option" : stderrDiagnostic(stderrPrefix)),
-              ...(option ? { rejectedOption: option } : {}),
-              ...(stderrBytes ? { stderrBytes, diagnosticId: stderrHash.digest("hex").slice(0, 16) } : {}),
-            });
-            return reject(new ClaudeCodeError("Claude Code on this server did not complete the request."));
-          }
-          resolve({ authOutput, result });
-        });
-        stdin!.on("error", () => undefined);
-        stdin!.end(prompt);
-      };
-      if (!dispatch) launch();
-      else
-        pendingDispatch = Promise.resolve()
-          .then(() => dispatch(launch))
-          .catch((error: unknown) => {
-            stopLaunched?.(error);
-            throw error;
-          });
-    });
-    const [output] = await Promise.all([response, pendingDispatch]);
-    return output;
+    return await work(cwd);
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
       console.warn("[claude-code] could not remove the temporary working directory", {
@@ -188,6 +81,72 @@ async function invoke(
       });
     });
   }
+}
+
+function cliEnvironment(config: Config) {
+  return { HOME: config.home, PATH: config.path, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+}
+
+function launchSupervised(config: Config, args: string[], cwd: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const child = spawn(process.execPath, ["-e", CLAUDE_CODE_SUPERVISOR, "--", config.bin, ...args], {
+    cwd,
+    env: cliEnvironment(config),
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe", "ipc"],
+  }) as ChildProcessWithoutNullStreams;
+  const stderrHash = createHash("sha256");
+  let stderrBytes = 0;
+  let stderrPrefix = "";
+  let spawnCode: string | undefined;
+  let cliSignal: string | undefined;
+  child.on("message", (message) => {
+    const diagnostic = message as { spawnError?: unknown; signal?: unknown } | null;
+    spawnCode ??= validatedErrorCode(diagnostic?.spawnError);
+    cliSignal ??= validatedErrorCode(diagnostic?.signal);
+  });
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    spawnCode ??= validatedErrorCode(error.code) ?? "UNKNOWN";
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderrBytes += chunk.length;
+    stderrHash.update(chunk);
+    if (stderrPrefix.length < 1024) stderrPrefix += chunk.toString("utf8").slice(0, 1024 - stderrPrefix.length);
+  });
+  const closed = new Promise<number | null>((resolve) => {
+    child.once("close", (code) => resolve(code));
+  });
+
+  function stop(): void {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+
+  function failed(operation: "auth-status" | "chat", result?: CliResult): never {
+    const option = rejectedOption(stderrPrefix, args);
+    console.warn("[claude-code] process failed", {
+      operation,
+      code: spawnCode ?? child.exitCode,
+      signal: cliSignal ?? child.signalCode,
+      diagnostic:
+        (spawnCode ? SPAWN_DIAGNOSTICS.get(spawnCode) : undefined) ??
+        resultDiagnostic(result) ??
+        (option ? "unsupported CLI option" : stderrDiagnostic(stderrPrefix)),
+      ...(option ? { rejectedOption: option } : {}),
+      ...(stderrBytes ? { stderrBytes, diagnosticId: stderrHash.digest("hex").slice(0, 16) } : {}),
+    });
+    throw new ClaudeCodeError("Claude Code on this server did not complete the request.");
+  }
+
+  return { child, closed, stop, failed };
 }
 
 const SPAWN_DIAGNOSTICS = new Map([
@@ -215,17 +174,6 @@ function stderrDiagnostic(stderr: string): string {
     return "CLI network connection failed";
   if (message.includes("settings") || message.includes("configuration")) return "CLI configuration failed";
   return "unclassified CLI failure";
-}
-
-type CliResult = { type?: string; subtype?: string; is_error?: boolean; result?: string };
-
-function terminalResult(line: string): CliResult | undefined {
-  try {
-    const event = JSON.parse(line) as CliResult | null;
-    return event?.type === "result" ? event : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function resultDiagnostic(result: CliResult | undefined): string | undefined {
@@ -263,7 +211,20 @@ export function checkClaudeCodeAuth(config: Config, turnSignal?: AbortSignal): P
 }
 
 async function probeClaudeCodeAuth(config: Config, signal: AbortSignal) {
-  const { authOutput } = await invoke(config, ["auth", "status"], signal);
+  const authOutput = await inCliDirectory(async (cwd) => {
+    const process = launchSupervised(config, ["auth", "status"], cwd, signal);
+    let output = "";
+    process.child.stdout.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
+    process.child.stdin.on("error", () => undefined);
+    process.child.stdin.end();
+    try {
+      const code = await withAbort(() => process.closed, signal);
+      if (code !== 0 && !(code === 1 && output)) process.failed("auth-status");
+      return output;
+    } finally {
+      process.stop();
+    }
+  });
   const status = parseCliJson(authOutput);
   if (typeof status?.loggedIn !== "boolean") {
     console.warn("[claude-code] auth status returned an invalid response");
@@ -286,6 +247,87 @@ function parseCliJson(text: string) {
   }
 }
 
+function replyText(result: CliResult | undefined): string {
+  if (
+    result?.subtype === "success" &&
+    result.is_error === false &&
+    typeof result.result === "string" &&
+    result.result.trim()
+  )
+    return result.result;
+  console.warn("[claude-code] chat returned no reply", {
+    diagnostic: resultDiagnostic(result) ?? "missing reply",
+    ...(result?.subtype === "success" ? { resultSubtype: "success" } : {}),
+  });
+  throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
+}
+
+async function runTextChat(
+  config: Config,
+  cwd: string,
+  prompt: string,
+  signal: AbortSignal,
+  dispatch: Dispatch,
+  guidanceFile?: string,
+): Promise<string> {
+  const args = [
+    "--print",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    ...(config.transport === "broker-v1" ? [] : ["--system-prompt", CHAT_SYSTEM_PROMPT]),
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    EMPTY_MCP,
+    "--setting-sources",
+    "",
+    "--settings",
+    JSON.stringify(CHAT_SETTINGS),
+    "--permission-mode",
+    "dontAsk",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    ...(guidanceFile ? ["--append-system-prompt-file", guidanceFile] : []),
+  ];
+  const output = Promise.withResolvers<string>();
+  let process: ReturnType<typeof launchSupervised> | undefined;
+  async function readReply(child: NonNullable<typeof process>): Promise<string> {
+    let result: CliResult | undefined;
+    for await (const line of createInterface({ input: child.child.stdout, crlfDelay: Infinity })) {
+      try {
+        const event = JSON.parse(line) as (CliResult & { type?: string }) | null;
+        if (event?.type === "result") result = event;
+      } catch {
+        continue;
+      }
+    }
+    if ((await child.closed) !== 0) child.failed("chat", result);
+    return replyText(result);
+  }
+  try {
+    const [reply] = await withAbort(
+      () =>
+        Promise.all([
+          output.promise,
+          Promise.resolve().then(() =>
+            dispatch(() => {
+              process = launchSupervised(config, args, cwd, signal);
+              process.child.stdin.on("error", () => undefined);
+              void readReply(process).then(output.resolve, output.reject);
+              process.child.stdin.end(prompt);
+            }),
+          ),
+        ]),
+      signal,
+    );
+    return reply;
+  } finally {
+    process?.stop();
+  }
+}
+
 export async function runClaudeCode(
   config: Config,
   prompt: string,
@@ -301,45 +343,89 @@ export async function runClaudeCode(
     guidance?: string;
   },
 ) {
+  if (config.transport === "broker-v1" && guidance?.trim())
+    throw new ClaudeCodeError("The Claude Code broker does not support standing guidance.");
   if (!authChecked) await checkClaudeCodeAuth(config, signal);
-  const { result } = await invoke(
-    config,
-    [
-      "--print",
-      "--verbose",
-      "--output-format",
-      "stream-json",
-      "--system-prompt",
-      "You are an assistant in a private QM chat. Read the JSON conversation in order and respond to the final user message.",
-      "--tools",
-      "",
-      "--strict-mcp-config",
-      "--mcp-config",
-      '{"mcpServers":{}}',
-      "--setting-sources",
-      "",
-      "--settings",
-      '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
-      "--permission-mode",
-      "dontAsk",
-      "--disable-slash-commands",
-      "--no-session-persistence",
-    ],
-    signal,
-    prompt,
-    dispatch,
-    guidance,
-  );
-  if (
-    result?.subtype === "success" &&
-    result.is_error === false &&
-    typeof result.result === "string" &&
-    result.result.trim()
-  )
-    return result.result;
-  console.warn("[claude-code] chat returned no reply", {
-    diagnostic: resultDiagnostic(result) ?? (result?.is_error ? "CLI returned an error result" : "missing reply"),
-    ...(result?.subtype === "success" ? { resultSubtype: "success" } : {}),
+  return inCliDirectory(async (cwd) => {
+    const guidanceFile = guidance?.trim() ? join(cwd, "standing-guidance.txt") : undefined;
+    if (guidanceFile) await writeFile(guidanceFile, guidance!.trim(), { mode: 0o600 }).catch(cliSetupFailure);
+    if (config.transport !== "sdk") return runTextChat(config, cwd, prompt, signal, dispatch, guidanceFile);
+    const { query } = await import("@anthropic-ai/claude-agent-sdk");
+    const controller = new AbortController();
+    let active: Query | undefined;
+    let process: ReturnType<typeof launchSupervised> | undefined;
+    let inDispatch = false;
+    const output = Promise.withResolvers<string>();
+
+    async function readReply(stream: Query): Promise<string> {
+      let result: SDKResultMessage | undefined;
+      try {
+        for await (const message of stream) if (message.type === "result") result = message;
+        if ((await process?.closed) !== 0) throw new ClaudeCodeError();
+      } catch {
+        if (signal.aborted) throw signal.reason;
+        if (process) {
+          await process.closed;
+          process.failed("chat", result);
+        }
+        throw new ClaudeCodeError("Claude Code on this server did not complete the request.");
+      }
+      return replyText(result as CliResult | undefined);
+    }
+
+    function launch(): void {
+      signal.throwIfAborted();
+      inDispatch = true;
+      try {
+        active = query({
+          prompt,
+          options: {
+            pathToClaudeCodeExecutable: config.bin,
+            cwd,
+            env: cliEnvironment(config),
+            abortController: controller,
+            systemPrompt: CHAT_SYSTEM_PROMPT,
+            tools: [],
+            settingSources: [],
+            mcpServers: {},
+            mcpServersDelivery: "argv",
+            strictMcpConfig: true,
+            settingsDelivery: "argv",
+            settings: CHAT_SETTINGS,
+            permissionMode: "dontAsk",
+            persistSession: false,
+            extraArgs: {
+              "disable-slash-commands": null,
+              "mcp-config": EMPTY_MCP,
+              ...(guidanceFile ? { "append-system-prompt-file": guidanceFile } : {}),
+            },
+            spawnClaudeCodeProcess({ args }) {
+              if (!inDispatch || process) throw new ClaudeCodeError("Claude Code launch escaped the turn dispatch.");
+              process = launchSupervised(config, args, cwd, signal);
+              return process.child;
+            },
+          },
+        });
+        if (!process) throw new ClaudeCodeError("Claude Code did not start within the turn dispatch.");
+        void readReply(active).then(output.resolve, output.reject);
+      } catch (error) {
+        if (error instanceof ClaudeCodeError || signal.aborted) throw error;
+        throw new ClaudeCodeError("Claude Code on this server did not complete the request.");
+      } finally {
+        inDispatch = false;
+      }
+    }
+
+    try {
+      const [reply] = await withAbort(
+        () => Promise.all([output.promise, Promise.resolve().then(() => dispatch(launch))]),
+        signal,
+      );
+      return reply;
+    } finally {
+      process?.stop();
+      controller.abort();
+      active?.close();
+    }
   });
-  throw new ClaudeCodeError("Claude Code on this server did not return a reply.");
 }

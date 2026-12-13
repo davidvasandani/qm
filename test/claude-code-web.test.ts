@@ -44,10 +44,12 @@ test("the authenticated owner’s browser DM uses Claude Code and refuses withou
     `#!${process.execPath}
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { appendFileSync, readdirSync, existsSync, readFileSync, mkdirSync, rmdirSync } from "node:fs";
 assert.equal(process.env.HOME, ${JSON.stringify(home)});
 assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
 assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+assert.equal(process.env.CLAUDE_CODE_ENTRYPOINT, undefined);
 const args = process.argv.slice(2);
 const guidanceIndex = args.indexOf("--append-system-prompt-file");
 assert.deepEqual(readdirSync(process.cwd()), guidanceIndex === -1 ? [] : ["standing-guidance.txt"]);
@@ -60,14 +62,33 @@ if (args[0] === "auth") {
   console.log(JSON.stringify({ loggedIn, authMethod, apiProvider: "firstParty" }));
   process.exit(loggedIn ? 0 : 1);
 }
-assert.equal(args[args.indexOf("--tools") + 1], "");
-assert.equal(args[args.indexOf("--setting-sources") + 1], "");
+assert.ok(args.includes("--tools="));
+assert.ok(args.includes("--setting-sources="));
 assert.ok(args.includes("--strict-mcp-config"));
+assert.deepEqual(JSON.parse(args[args.indexOf("--mcp-config") + 1]), { mcpServers: {} });
+assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), {
+  disableAllHooks: true, enabledPlugins: {}, autoMemoryEnabled: false
+});
+assert.ok(args.includes("--permission-mode=dontAsk"));
 assert.ok(args.includes("--disable-slash-commands"));
 assert.ok(args.includes("--no-session-persistence"));
-let stdin = "";
-for await (const chunk of process.stdin) stdin += chunk;
-const messages = JSON.parse(stdin);
+const lines = createInterface({ input: process.stdin });
+let messages;
+for await (const line of lines) {
+  const event = JSON.parse(line);
+  if (event.type === "control_request") {
+    console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: event.request_id, response: {} } }));
+    continue;
+  }
+  if (event.type === "user") {
+    assert.deepEqual(event.message.content.map(block => block.type), ["text"]);
+    messages = JSON.parse(event.message.content[0].text);
+    break;
+  }
+}
+lines.close();
+process.stdin.pause();
+assert.ok(messages);
 const revising = messages.at(-1).text.startsWith("QM's reply check requested a revision.");
 const continuing = messages.at(-1).text.startsWith("QM's reply check requested that you continue.");
 if (existsSync(process.env.HOME + "/expect-guidance")) {
@@ -108,6 +129,7 @@ try {
   await writeFile(authMethod, "claude.ai");
   const env = {
     CLAUDE_CODE_BIN: bin,
+    CLAUDE_CODE_TRANSPORT: "sdk",
     CLAUDE_CODE_HOME: home,
     CLAUDE_CODE_OWNER: "alice",
     CLAUDE_CODE_TENANT: TEST_TENANT,
@@ -743,7 +765,7 @@ try {
   try {
     await assert.rejects(
       runClaudeCode(
-        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
         JSON.stringify([{ role: "user", text: "hello" }]),
         { signal: AbortSignal.timeout(600), dispatch: async (spawn) => spawn() },
       ),
@@ -763,7 +785,7 @@ try {
   try {
     await assert.rejects(
       runClaudeCode(
-        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+        { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
         JSON.stringify([{ role: "user", text: "hello" }]),
         {
           authChecked: true,
@@ -1244,7 +1266,7 @@ test(
     );
     const warning = t.mock.method(console, "warn");
     const reply = await runClaudeCode(
-      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT },
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
       "test",
       { authChecked: true, signal: new AbortController().signal, dispatch: async (launch) => launch() },
     );
@@ -1273,11 +1295,15 @@ process.exitCode = 1;
   );
   const warning = t.mock.method(console, "warn");
   await assert.rejects(
-    runClaudeCode({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT }, "test", {
-      authChecked: true,
-      signal: new AbortController().signal,
-      dispatch: async (launch) => launch(),
-    }),
+    runClaudeCode(
+      { bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" },
+      "test",
+      {
+        authChecked: true,
+        signal: new AbortController().signal,
+        dispatch: async (launch) => launch(),
+      },
+    ),
     /did not complete/,
   );
   const failure = warning.mock.calls.find(({ arguments: [message] }) => message === "[claude-code] process failed");
@@ -1311,7 +1337,7 @@ test(
         "--input-type=module",
         "-e",
         `import { runClaudeCode } from ${JSON.stringify(moduleUrl)};
-    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT })}, "test", {
+    await runClaudeCode(${JSON.stringify({ bin, home, path: process.env.PATH, owner: "alice", tenant: TEST_TENANT, transport: "sdk" })}, "test", {
       signal: new AbortController().signal,
       dispatch: async (launch) => launch(),
       authChecked: true,
@@ -1449,4 +1475,48 @@ test("enforced history keeps only complete newest messages that fit one screen w
   assert.ok(payload.length <= limit);
   assert.ok(claudeCodeHistoryPayload(history.slice(-window.length - 1), current).length > limit);
   assert.deepEqual(claudeCodeHistoryWindow(history, "x".repeat(limit), limit), []);
+});
+
+test("broker transport sends the fixed argv and plain text, and rejects standing guidance", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "qm-claude-broker-test-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = join(home, "broker");
+  await writeFile(
+    bin,
+    `#!${process.execPath}
+import assert from "node:assert/strict";
+const args = process.argv.slice(2);
+if (args[0] === "auth") {
+  assert.deepEqual(args, ["auth", "status"]);
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty" }));
+} else {
+  assert.deepEqual(args, [
+    "--print", "--verbose", "--output-format", "stream-json", "--tools", "",
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "",
+    "--settings", '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
+    "--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence",
+  ]);
+  process.stdin.setEncoding("utf8");
+  let prompt = "";
+  for await (const chunk of process.stdin) prompt += chunk;
+  assert.equal(prompt, "broker prompt");
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "broker reply" }));
+}
+`,
+    { mode: 0o700 },
+  );
+  const config = {
+    bin,
+    home,
+    path: process.env.PATH,
+    owner: "alice",
+    tenant: TEST_TENANT,
+    transport: "broker-v1" as const,
+  };
+  const options = { signal: AbortSignal.timeout(5_000), dispatch: async (launch: () => void) => launch() };
+  assert.equal(await runClaudeCode(config, "broker prompt", options), "broker reply");
+  await assert.rejects(
+    runClaudeCode(config, "broker prompt", { ...options, guidance: "Use this guidance." }),
+    /broker does not support standing guidance/,
+  );
 });

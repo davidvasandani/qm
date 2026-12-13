@@ -451,7 +451,10 @@ export function claudeCodeConfig(env = process.env) {
   if (!bin || !isAbsolute(bin) || !home || !isAbsolute(home) || !owner?.trim()) {
     throw new Error("Claude Code requires absolute binary and home paths, and an owner.");
   }
-  return { bin, home, owner: owner.trim(), path: env.PATH, tenant };
+  const transport = env.CLAUDE_CODE_TRANSPORT ?? "text";
+  if (transport !== "text" && transport !== "sdk" && transport !== "broker-v1")
+    throw new Error("CLAUDE_CODE_TRANSPORT must be text, sdk, or broker-v1.");
+  return { bin, home, owner: owner.trim(), path: env.PATH, tenant, transport };
 }
 
 export function claudeCodeForTenant(tenant: string) {

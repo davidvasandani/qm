@@ -375,6 +375,8 @@ export async function handleClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<TurnRe
     await deps.sessions.addParticipant(session.id, actorId);
     await bindScreenSession(session.id);
     const standingGuidance = await guidance();
+    if (claudeCode.transport === "broker-v1" && standingGuidance.trim())
+      throw new ClaudeCodeError("The Claude Code broker does not support standing guidance.");
     const promptBudget = MAX_CONTEXT_TOKENS - countTokens(standingGuidance?.trim() ?? "");
     let historyUnavailable = false;
     let historyScreenLimited = false;
