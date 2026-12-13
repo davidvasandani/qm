@@ -106,13 +106,11 @@ export function createRunReads(
            FROM runs WHERE tenant_id = $1 AND session_id = $2 AND id = ANY($3::text[])
              AND CASE WHEN pg_input_is_valid(request, 'jsonb') THEN request::jsonb#>>'{actor,id}' = ANY($4::text[]) END
          ), saved AS (
-           SELECT DISTINCT i.turn_id FROM items i
-           WHERE i.tenant_id = $1 AND i.kind IN ('UserMessage', 'SteeringMessage')
-             AND i.turn_id = ANY(ARRAY(
-               SELECT turn_id FROM eligible
-               WHERE turn_user_seq IS NULL
-                 AND outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
-             ))
+           SELECT turn_id FROM qm_saved_chat_input_entries($1, ARRAY(
+             SELECT turn_id FROM eligible
+             WHERE turn_user_seq IS NULL
+               AND outcome->>'refusalKind' IN ('claude_code_route_changed', 'claude_code_expired', 'claude_code_unsent')
+           ))
          )
          SELECT e.id, e.status,
            CASE WHEN e.turn_user_seq IS NULL AND saved.turn_id IS NULL

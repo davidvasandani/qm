@@ -1878,10 +1878,8 @@ CREATE FUNCTION public.qm_run_saved_chat_input(run public.runs) RETURNS boolean
     SET search_path TO 'public', 'pg_temp'
     AS $_$
       SELECT ($1).turn_user_seq IS NOT NULL OR EXISTS (
-        SELECT 1 FROM items
-        WHERE items.tenant_id = ($1).tenant_id
-          AND items.turn_id = CASE WHEN pg_input_is_valid(($1).id, 'uuid') THEN ($1).id::uuid END
-          AND items.kind IN ('UserMessage', 'SteeringMessage')
+        SELECT 1 FROM qm_saved_chat_input_entries(($1).tenant_id,
+          ARRAY[CASE WHEN pg_input_is_valid(($1).id, 'uuid') THEN ($1).id::uuid END])
       )
     $_$;
 
@@ -1892,6 +1890,16 @@ CREATE FUNCTION public.qm_run_uses_claude_code(request text) RETURNS boolean
         AND request::jsonb#>>'{approval,approved}' IS DISTINCT FROM 'false'
         AND request::jsonb->>'claudeCodeReplySaved' IS DISTINCT FROM 'true' ELSE false END
     $$;
+
+CREATE FUNCTION public.qm_saved_chat_input_entries(tenant uuid, turns uuid[]) RETURNS TABLE(turn_id uuid, seq bigint)
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+      SELECT i.turn_id, min(i.seq) FROM items i
+      WHERE i.tenant_id = $1 AND i.turn_id = ANY($2)
+        AND i.kind IN ('UserMessage', 'SteeringMessage')
+      GROUP BY i.turn_id
+    $_$;
 
 CREATE FUNCTION public.qm_self_serve_provisioned(tenant uuid, key text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
@@ -5936,3 +5944,5 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0045-u
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0046-preserve-saved-claude-code-input', 'a9aef125e031dde26cc039a8e50f8ee96471188a55bdde753796ac583c27e0f9');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0047-handle-unreadable-run-requests', '3186f04472e8cc055ef36c4c1fe7f3137681409d60c5d1e3d73dcfdd3655c518');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0048-persist-run-execution-class', 'b38f83038111ccc9a26df9eb3133a3c4312e6295f38a2706e7bfb681f3631e4f');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-share-saved-chat-input-predicate', 'c5d59c5a4918ce0b267f1cee27675c9218bea876ee858d24614b2129bb1b2db7');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-normalize-legacy-live-run-requests', 'cb507945782ace2a133f113f8699a54c2c4657beacfb94fd2bc065e66a1c44b2');

@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { isClaudeCodeModel } from "../model/claude-code-cli.ts";
 import { claudeCodeDisplayReply, type Item } from "../sessions/items.ts";
 import type { Tenant } from "../tenants/context.ts";
@@ -32,8 +33,6 @@ const claimable = (now: string, behindRunning = false) =>
   `candidate.status='pending' AND candidate.retry_after <= ${now}
    AND NOT EXISTS (SELECT 1 FROM qm_run_blockers(candidate, ${now}, ${behindRunning}))`;
 
-const FENCE_HOLD_MS = 600_000;
-
 export function createPostgresRunStore(
   connectionString: string,
   opts?: { maxClaims?: number; claudeCodeTenant?: string },
@@ -59,45 +58,60 @@ export function createPostgresRunStore(
     if (!run || !isTerminal(run.status)) return;
     for (const listener of terminalListeners) listener(run);
   }
+  async function finishRun(
+    runId: string,
+    leaseToken: string | null,
+    result: TurnResult,
+    client?: PoolClient,
+  ): Promise<Run | null> {
+    const write = client ? client.query.bind(client) : q;
+    const { rows } = await write(
+      `UPDATE runs SET status='done', result=$1, lease_token=NULL, lease_expires_at=NULL, finished_at=$2
+       WHERE id=$3 AND lease_token=$4 AND status='running' RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`,
+      [JSON.stringify(result), Date.now(), runId, leaseToken],
+    );
+    return rows[0] ? rowToRun(rows[0]) : null;
+  }
+
   async function retire(
     run: Run,
     error: string,
     retry: boolean,
-    opts?: { ifExpiredAt?: number; countsAsError?: boolean; retryAfterMs?: number; stop?: RunStop },
-  ): Promise<{ requeued: boolean; applied: boolean }> {
-    const ifExpiredAt = opts?.ifExpiredAt ?? null;
+    opts?: { client?: PoolClient; countsAsError?: boolean; retryAfterMs?: number; stop?: RunStop },
+  ): Promise<{ requeued: boolean; applied: boolean; terminal?: Run }> {
+    const write = opts?.client ? opts.client.query.bind(opts.client) : q;
     const countsAsError = opts?.countsAsError ?? false;
     const errorAttemptsAfter = run.errorAttempts + (countsAsError ? 1 : 0);
     const overClaimed = countedClaims(run) >= maxClaims;
     if (retry && errorAttemptsAfter < run.maxAttempts && !overClaimed) {
-      const { rowCount } = await q(
+      const { rowCount } = await write(
         `UPDATE runs SET status='pending', lease_token=NULL, lease_expires_at=NULL, worker_id=NULL,
-           error_attempts=error_attempts+$4, retry_after=$5, last_stop=$6
-         WHERE id=$1 AND lease_token=$2 AND status='running' AND ($3::bigint IS NULL OR lease_expires_at <= $3) RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
+           error_attempts=error_attempts+$3, retry_after=$4, last_stop=$5
+         WHERE id=$1 AND lease_token=$2 AND status='running' RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
         [
           run.id,
           run.leaseToken,
-          ifExpiredAt,
           countsAsError ? 1 : 0,
           Date.now() + Math.max(0, opts?.retryAfterMs ?? 0),
           JSON.stringify(opts?.stop ?? (countsAsError ? { kind: "error" } : { kind: "lease_expired" })),
         ],
       );
-      return { requeued: rowCount > 0, applied: rowCount > 0 };
+      const applied = (rowCount ?? 0) > 0;
+      return { requeued: applied, applied };
     }
     const reason =
       !countsAsError && overClaimed && retry && errorAttemptsAfter < run.maxAttempts
         ? `run parked after ${countedClaims(run)} claims without completing (suspected crash loop)`
         : error;
     const result: TurnResult = { status: "failed", sessionId: run.sessionId, reason, ...stopErrorCode(opts?.stop) };
-    const { rowCount } = await q(
-      `UPDATE runs SET status='failed', result=$4, lease_token=NULL, lease_expires_at=NULL, worker_id=NULL, finished_at=$5,
-         error_attempts=error_attempts+$6
-       WHERE id=$1 AND lease_token=$2 AND status='running' AND ($3::bigint IS NULL OR lease_expires_at <= $3) RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
-      [run.id, run.leaseToken, ifExpiredAt, JSON.stringify(result), Date.now(), countsAsError ? 1 : 0],
+    const { rows } = await write(
+      `UPDATE runs SET status='failed', result=$3, lease_token=NULL, lease_expires_at=NULL, worker_id=NULL, finished_at=$4,
+         error_attempts=error_attempts+$5
+       WHERE id=$1 AND lease_token=$2 AND status='running' RETURNING *, ${NOTIFY_SESSION_AVAILABLE}`,
+      [run.id, run.leaseToken, JSON.stringify(result), Date.now(), countsAsError ? 1 : 0],
     );
-    if (rowCount > 0) settle(await getRun(run.id));
-    return { requeued: false, applied: rowCount > 0 };
+    const terminal = rows[0] ? rowToRun(rows[0]) : undefined;
+    return { requeued: false, applied: !!terminal, terminal };
   }
 
   async function claim(
@@ -217,30 +231,21 @@ export function createPostgresRunStore(
     },
 
     async complete(runId, leaseToken, result): Promise<boolean> {
-      const { rowCount } = await q(
-        `UPDATE runs SET status='done', result=$1, lease_token=NULL, lease_expires_at=NULL, finished_at=$2
-         WHERE id=$3 AND lease_token=$4 RETURNING ${NOTIFY_SESSION_AVAILABLE}`,
-        [JSON.stringify(result), Date.now(), runId, leaseToken],
-      );
-      if (rowCount > 0) {
-        settle(await getRun(runId));
-        return true;
-      }
-      return false;
+      const terminal = await finishRun(runId, leaseToken, result);
+      settle(terminal);
+      return !!terminal;
     },
 
     async fail(runId, leaseToken, error, opts): Promise<{ requeued: boolean }> {
       const run = await getRun(runId);
       if (!run || run.leaseToken !== leaseToken) return { requeued: false };
-      return {
-        requeued: (
-          await retire(run, error, opts?.retry !== false, {
-            countsAsError: true,
-            retryAfterMs: opts?.retryAfterMs,
-            ...(opts?.stop ? { stop: opts.stop } : {}),
-          })
-        ).requeued,
-      };
+      const retired = await retire(run, error, opts?.retry !== false, {
+        countsAsError: true,
+        retryAfterMs: opts?.retryAfterMs,
+        ...(opts?.stop ? { stop: opts.stop } : {}),
+      });
+      settle(retired.terminal ?? null);
+      return { requeued: retired.requeued };
     },
 
     async noteTurnUserSeq(runId: string, seq: number): Promise<boolean> {
@@ -336,36 +341,53 @@ export function createPostgresRunStore(
       let requeued = 0;
       let parked = 0;
       const reap = async (id: string, tenant: Tenant): Promise<void> => {
-        const run = await getRun(id);
-        if (!run) return;
-        const tooOld = opts?.maxAgeMs !== undefined && run.startedAt !== null && now - run.startedAt > opts.maxAgeMs;
-        const reason = tooOld ? "run exceeded max age (reaped)" : "lease expired (reaped)";
-        const fenceToken = randomUUID();
-        const fenced = await q(
-          "UPDATE runs SET lease_token=$1, lease_expires_at=$5 WHERE id=$2 AND lease_token=$3 AND status='running' AND lease_expires_at <= $4 RETURNING *",
-          [fenceToken, run.id, run.leaseToken, now, now + FENCE_HOLD_MS],
-        );
-        if (!fenced.rows[0]) return;
-        const fencedRun = rowToRun(fenced.rows[0]);
-        if (fencedRun.claudeCodeReplySaved) {
-          const [saved] = await pg.forTenant(tenant).q(
-            `SELECT session_id, seq, text, body FROM items WHERE tenant_id = $1 AND turn_id = $2
-               AND kind = 'AgentMessage' AND variant IS NULL AND body->>'model' = 'claude-code'
-               ORDER BY seq DESC LIMIT 1`,
-            [tenant.id, fencedRun.id],
+        const outcome = await pg.forTenant(tenant).transaction(async (client) => {
+          const {
+            rows: [candidate],
+          } = await client.query(
+            `SELECT * FROM runs WHERE tenant_id=$1 AND id=$2 AND status='running' AND lease_expires_at <= $3
+             FOR UPDATE SKIP LOCKED`,
+            [tenant.id, id, now],
           );
-          if (saved && typeof saved.text === "string") {
-            await runs.complete(fencedRun.id, fenceToken, {
-              status: "ok",
-              sessionId: String(saved.session_id),
-              reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
-              sourceAssistantEntrySeq: Number(saved.seq),
-              ...(fencedRun.turnUserSeq !== null ? { sourceUserSeq: fencedRun.turnUserSeq } : {}),
-            });
-            return;
+          if (!candidate) return;
+          const run = rowToRun(candidate);
+          if (run.claudeCodeReplySaved) {
+            const {
+              rows: [saved],
+            } = await client.query(
+              `SELECT i.session_id, i.seq, i.text, i.body, input.seq AS user_seq
+               FROM items i
+               LEFT JOIN qm_saved_chat_input_entries($1, ARRAY[$2::uuid]) input ON input.turn_id = i.turn_id
+               WHERE i.tenant_id = $1 AND i.turn_id = $2 AND i.kind = 'AgentMessage'
+                 AND i.variant IS NULL AND i.body->>'model' = 'claude-code'
+               ORDER BY i.seq DESC LIMIT 1`,
+              [tenant.id, run.id],
+            );
+            if (saved && typeof saved.text === "string") {
+              const userSeq = run.turnUserSeq ?? (saved.user_seq == null ? null : Number(saved.user_seq));
+              const result: TurnResult = {
+                status: "ok",
+                sessionId: String(saved.session_id),
+                reply: claudeCodeDisplayReply(saved as Pick<Item, "body" | "text">),
+                sourceAssistantEntrySeq: Number(saved.seq),
+                ...(userSeq === null ? {} : { sourceUserSeq: userSeq }),
+              };
+              const terminal = await finishRun(run.id, run.leaseToken, result, client);
+              return terminal ? { run, recovered: terminal } : undefined;
+            }
+            return { run, retired: await retire(run, "saved Claude Code reply is missing", false, { client }) };
           }
+          const tooOld = opts?.maxAgeMs !== undefined && run.startedAt !== null && now - run.startedAt > opts.maxAgeMs;
+          const reason = tooOld ? "run exceeded max age (reaped)" : "lease expired (reaped)";
+          return { run, retired: await retire(run, reason, !tooOld, { client }) };
+        });
+        if (!outcome) return;
+        const { run, retired: r, recovered } = outcome;
+        if (!r) {
+          settle(recovered);
+          return;
         }
-        const r = await retire(fencedRun, reason, !tooOld);
+        settle(r.terminal ?? null);
         if (!r.applied) return;
         if (r.requeued) requeued++;
         else parked++;
