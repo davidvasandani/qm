@@ -38,13 +38,9 @@ export function createRunReads(
     async requestSources(tenant, runIds) {
       if (!runIds.length) return new Map();
       const rows = await pg.forTenant(tenant).q(
-        `WITH sources AS (
-           SELECT id, CASE WHEN pg_input_is_valid(request, 'jsonb') THEN request::jsonb END AS payload
-           FROM runs WHERE tenant_id = $1 AND id = ANY($2::text[])
-         )
-         SELECT id, payload -> 'actor' ->> 'id' AS actor, payload -> 'origin' ->> 'kind' AS origin,
-                payload ->> 'surface' AS surface
-         FROM sources WHERE COALESCE(payload -> 'actor' ->> 'id', '') <> ''`,
+        `SELECT id, request::jsonb -> 'actor' ->> 'id' AS actor, request::jsonb -> 'origin' ->> 'kind' AS origin,
+                request::jsonb ->> 'surface' AS surface
+         FROM runs WHERE tenant_id = $1 AND id = ANY($2::text[]) AND unreadable_request IS NULL`,
         [tenant.id, [...new Set(runIds)]],
       );
       return new Map(

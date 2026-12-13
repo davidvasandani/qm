@@ -5942,3 +5942,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-n
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-drop-obsolete-run-classifier', 'a6e881fef4127b61263812b3e7ffceda889cc77527d6b2f964d09dfcc574ff99');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-retire-unusable-legacy-run-requests', 'cb58c1b94c0a07c3fd9c1be8cca5356587d079eb542e0cb7a52cce431fffea2d');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-isolate-unreadable-run-payloads', '62450dc8824a93e6af66ac46b40e38978d3cce198d0c1b030e06bc39e9af7c85');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0054-isolate-unreadable-run-history', '8eee1253c1654f1c0619424aefd5a0365b777ddd4b45fff4225664646c870e27');

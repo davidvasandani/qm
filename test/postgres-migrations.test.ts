@@ -363,6 +363,26 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
     assert.equal(remainingActive.rowCount, 0);
     const history = await client.query("SELECT request, unreadable_request FROM runs WHERE id='history'");
     assert.deepEqual(history.rows, [{ request: recoverable, unreadable_request: null }]);
+    const isolateHistory = await readFile(
+      new URL("../db/migrations/0054-isolate-unreadable-run-history.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query("UPDATE runs SET result='{}', finished_at=42, returned_at=43 WHERE id='history'");
+    assert.equal((await client.query(isolateHistory.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 1);
+    assert.equal((await client.query(isolateHistory.replaceAll("public.runs", "pg_temp.runs"))).rowCount, 0);
+    const { rows: terminal } = await client.query(
+      "SELECT status, result, finished_at, returned_at, request::jsonb AS request, unreadable_request FROM runs WHERE id='history'",
+    );
+    assert.deepEqual(terminal, [
+      {
+        status: "done",
+        result: "{}",
+        finished_at: "42",
+        returned_at: "43",
+        request: placeholder,
+        unreadable_request: recoverable,
+      },
+    ]);
   } finally {
     await client.query("ROLLBACK");
     client.release();
