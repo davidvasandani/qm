@@ -155,7 +155,7 @@ interface ComposerState {
 
 export type SteeringRun = QueuedRun & { attachments?: Attachment[] };
 
-export type RecoverableSend = { id: string; text: string; restore: () => boolean };
+type RecoverableSend = { id: string; text: string; restore: () => boolean };
 
 export interface ComposerSurface {
   setRecoverableSends(threadRef: string, sends: RecoverableSend[]): void;
