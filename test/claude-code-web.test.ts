@@ -11,7 +11,7 @@ import { signRequest } from "../src/auth/source-auth.ts";
 import { mintPortalIdentity, PORTAL_IDENTITY_HEADER } from "../src/auth/portal-identity.ts";
 import type { QueuedRunRecovery } from "../src/runs/run-store.ts";
 import { TEST_TENANT } from "./support/test-tenant-id.ts";
-import { personalScope } from "../src/types.ts";
+import { personalScope, scopeId } from "../src/types.ts";
 import { test } from "node:test";
 import {
   claudeCodeHistoryPayload,
@@ -818,43 +818,62 @@ try {
     await rm(join(home, "chat-active"), { recursive: true, force: true });
   }
 
-  claimRuns = false;
-  const replayThread = claimThread();
-  const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
-  assert.equal(replayRequest.status, 202);
-  const { runId: replayId } = (await replayRequest.json()) as { runId: string };
-  const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
-  assert.ok(replayLease?.leaseToken);
-  const persisted = await built.sessions.getOrCreateByThread(
-    replayThread,
-    "dm",
-    personalScope("alice"),
-    undefined,
-    "web",
-  );
-  const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
-  const replayInput = await built.sessions.append(
-    { ...replayWriter, claudeCodeChat: true },
-    { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
-  );
-  await built.sessions.append(
-    { ...replayWriter, claudeCodeReplySaved: true },
-    { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
-  );
-  delete process.env.CLAUDE_CODE_BIN;
-  try {
-    await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
-    await Promise.all([built.runs.reapExpired({ maxAgeMs: 0 }), built.runs.reapExpired({ maxAgeMs: 0 })]);
-    const recovery = await built.runs.get(replayId);
-    assert.equal(recovery?.status, "done");
-    claimRuns = true;
-    const replayed = await built.runs.waitFor(replayId, 20_000);
-    assert.equal(replayed.result?.status, "ok");
-    assert.equal(replayed.result.reply, "already saved");
-    assert.equal(replayed.result.sourceUserSeq, replayInput.seq);
-    assert.equal(await built.runs.complete(replayId, replayLease.leaseToken, { status: "silent" }), false);
-  } finally {
-    process.env.CLAUDE_CODE_BIN = bin;
+  for (const replay of ["private", "stopped", "shared"]) {
+    claimRuns = false;
+    const replayThread = claimThread();
+    const replayRequest = await post("alice", { threadRef: replayThread, text: "!security-screen-unavailable" });
+    assert.equal(replayRequest.status, 202);
+    const { runId: replayId } = (await replayRequest.json()) as { runId: string };
+    const replayLease = await built.runs.claimById(replayId, "interrupted-reply-worker", 500);
+    assert.ok(replayLease?.leaseToken);
+    const persisted = await built.sessions.getOrCreateByThread(
+      replayThread,
+      "dm",
+      personalScope("alice"),
+      undefined,
+      "web",
+    );
+    const replayWriter = { sessionId: persisted.id, turnId: replayId, runLeaseToken: replayLease.leaseToken };
+    const replayInput = await built.sessions.append(
+      { ...replayWriter, claudeCodeChat: true },
+      { kind: "UserMessage", author: "alice", text: "!security-screen-unavailable" },
+    );
+    await built.sessions.append(
+      { ...replayWriter, claudeCodeReplySaved: true },
+      { kind: "AgentMessage", text: "already saved", body: { model: "claude-code" } },
+    );
+    if (replay === "stopped") await built.sessions.append(replayWriter, { kind: "Stop", body: { reason: "by user" } });
+    if (replay === "shared")
+      await built.sessions.shareChat(
+        testTenant,
+        persisted.id,
+        [persisted.id],
+        ["bob"],
+        scopeId("group", "recovery"),
+        new Map(),
+      );
+    delete process.env.CLAUDE_CODE_BIN;
+    try {
+      await delay(Math.max(0, replayLease.leaseExpiresAt! - Date.now() + 1));
+      await Promise.all([built.runs.reapExpired({ maxAgeMs: 0 }), built.runs.reapExpired({ maxAgeMs: 0 })]);
+      const recovery = await built.runs.get(replayId);
+      assert.equal(recovery?.status, "done");
+      claimRuns = true;
+      const replayed = await built.runs.waitFor(replayId, 20_000);
+      if (replay === "stopped") {
+        assert.deepEqual(replayed.result, { status: "silent", sessionId: persisted.id, stopped: true });
+      } else if (replay === "shared") {
+        assert.equal(replayed.result?.status, "refused");
+        assert.equal(replayed.result.reply, undefined);
+      } else {
+        assert.equal(replayed.result?.status, "ok");
+        assert.equal(replayed.result.reply, "already saved");
+        assert.equal(replayed.result.sourceUserSeq, replayInput.seq);
+      }
+      assert.equal(await built.runs.complete(replayId, replayLease.leaseToken, { status: "silent" }), false);
+    } finally {
+      process.env.CLAUDE_CODE_BIN = bin;
+    }
   }
 
   const queuedThread = claimThread();
