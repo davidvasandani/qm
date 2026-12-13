@@ -1833,6 +1833,7 @@ CREATE TABLE public.runs (
     handbacks integer DEFAULT 0 NOT NULL,
     bot_limited boolean DEFAULT false NOT NULL,
     execution_class text DEFAULT 'regular'::text NOT NULL,
+    unreadable_request text,
     CONSTRAINT runs_execution_class_check CHECK ((execution_class = ANY (ARRAY['regular'::text, 'claude-code'::text, 'claude-code-decline'::text])))
 );
 
@@ -5940,3 +5941,4 @@ INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0049-s
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0050-normalize-legacy-live-run-requests', 'cb507945782ace2a133f113f8699a54c2c4657beacfb94fd2bc065e66a1c44b2');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0051-drop-obsolete-run-classifier', 'a6e881fef4127b61263812b3e7ffceda889cc77527d6b2f964d09dfcc574ff99');
 INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0052-retire-unusable-legacy-run-requests', 'cb58c1b94c0a07c3fd9c1be8cca5356587d079eb542e0cb7a52cce431fffea2d');
+INSERT INTO public.qm_schema_migrations(id, checksum) VALUES ('migrations/0053-isolate-unreadable-run-payloads', '62450dc8824a93e6af66ac46b40e38978d3cce198d0c1b030e06bc39e9af7c85');

@@ -291,16 +291,19 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
   try {
     await client.query("BEGIN");
     await client.query(
-      "CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text, result text, lease_token text, lease_expires_at bigint, worker_id text, finished_at bigint, returned_at bigint)",
+      "CREATE TEMP TABLE runs (tenant_id text, id text PRIMARY KEY, status text, request text, result text, lease_token text, lease_expires_at bigint, worker_id text, finished_at bigint, returned_at bigint, session_id text DEFAULT 'thread')",
     );
     const recoverable = JSON.stringify({ text: "before\u0000after", literal: String.raw`\u0000` });
     const literal = JSON.stringify({ text: String.raw`\u0000` });
     const irrecoverable = String.raw`{"text":"\ud800\u0000"}`;
-    await client.query("INSERT INTO runs SELECT 'tenant', * FROM unnest($1::text[], $2::text[], $3::text[])", [
-      ["recoverable", "literal", "irrecoverable", "history"],
-      ["pending", "running", "running", "done"],
-      [recoverable, literal, irrecoverable, recoverable],
-    ]);
+    await client.query(
+      "INSERT INTO runs (tenant_id, id, status, request) SELECT 'tenant', * FROM unnest($1::text[], $2::text[], $3::text[])",
+      [
+        ["recoverable", "literal", "irrecoverable", "history", "malformed"],
+        ["pending", "running", "running", "done", "pending"],
+        [recoverable, literal, irrecoverable, recoverable, "{"],
+      ],
+    );
     const migration = await readFile(
       new URL("../db/migrations/0050-normalize-legacy-live-run-requests.sql", import.meta.url),
       "utf8",
@@ -314,6 +317,7 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
       literal,
       irrecoverable,
       history: recoverable,
+      malformed: "{",
     });
     const retire = await readFile(
       new URL("../db/migrations/0052-retire-unusable-legacy-run-requests.sql", import.meta.url),
@@ -334,6 +338,31 @@ test("legacy run repair preserves literal escapes, irrecoverable rows and comple
     assert.equal(failed.lease_expires_at, null);
     assert.ok(failed.finished_at);
     assert.equal(failed.finished_at, failed.returned_at);
+    const isolate = await readFile(
+      new URL("../db/migrations/0053-isolate-unreadable-run-payloads.sql", import.meta.url),
+      "utf8",
+    );
+    await client.query(isolate.replaceAll("public.runs", "pg_temp.runs"));
+    await client.query(isolate.replaceAll("public.runs", "pg_temp.runs"));
+    const { rows: archived } = await client.query(
+      "SELECT id, status, unreadable_request, request::jsonb AS request FROM runs WHERE unreadable_request IS NOT NULL ORDER BY id",
+    );
+    const placeholder = {
+      actor: { id: "" },
+      origin: { kind: "automation" },
+      conversation: { kind: "dm", threadRef: "thread", audience: [] },
+      text: "",
+    };
+    assert.deepEqual(archived, [
+      { id: "irrecoverable", status: "failed", unreadable_request: irrecoverable, request: placeholder },
+      { id: "malformed", status: "failed", unreadable_request: "{", request: placeholder },
+    ]);
+    const remainingActive = await client.query(
+      "SELECT id FROM runs WHERE status IN ('pending', 'running') AND NOT pg_input_is_valid(request, 'jsonb')",
+    );
+    assert.equal(remainingActive.rowCount, 0);
+    const history = await client.query("SELECT request, unreadable_request FROM runs WHERE id='history'");
+    assert.deepEqual(history.rows, [{ request: recoverable, unreadable_request: null }]);
   } finally {
     await client.query("ROLLBACK");
     client.release();
